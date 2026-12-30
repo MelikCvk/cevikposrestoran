@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS = {
   qr_ordering: false,
   web_ordering: false,
   quick_pay: false, // adisyonda Nakit/Kart tek dokunuşla kapatır
+  quick_notes: ['Az pişmiş', 'Çok pişmiş', 'Acısız', 'Acılı', 'Soğansız', 'Tuzsuz'], // ürün notunda dokunarak seçilir
   ask_guests: false, // masa açılırken kişi sayısı sorulur
   serve_tracking: false, // mutfak "hazır" dedikten sonra garson "teslim edildi" der
   display_enabled: false, // giriş istemeyen salon ekranları (/ekran/)

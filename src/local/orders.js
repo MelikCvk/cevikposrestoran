@@ -155,7 +155,7 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
   const productId = uuid(body?.product_id);
   const qty = int(body.qty ?? 1, 1, 999, 'adet');
   await assertNoFiscalJob(c, orderId);
-  const note = text(body.note, 200, 'not', false);
+  const note = text(body.note, 200, 'not', false).replace(/[\s,]+$/, '');
   const product = (await c.query('select p.*, k.course from products p join categories k on k.id = p.category_id where p.id = $1 and p.active', [productId])).rows[0];
   if (!product) throw new HttpError(404, 'Ürün satışta değil');
   if (product.sold_out) throw new HttpError(409, `${product.name} tükendi`);
@@ -231,6 +231,8 @@ export async function foreignDetail(c, foreign, amount) {
   if (Math.round((taken * cur.rate) / 100) < amount) throw new HttpError(409, `${cur.code} tutarı yetersiz`);
   return `${cur.code} ${(taken / 100).toFixed(2).replace('.', ',')}`;
 }
+// Hesap fişi basıldıktan sonra tutar değişmediyse masa hesap bekliyor demektir.
+const BILLED = `exists(select 1 from bill_prints b where b.order_id = o.id and b.total = x.total) billed`;
 const UNSENT = `exists(select 1 from order_items where order_id = o.id and status in ('active', 'comp') and kitchen_status = 'new') unsent`;
 const METHODS = ['cash', 'card', 'meal', 'online', 'account', 'points'];
 
@@ -318,12 +320,12 @@ export const eventToOrder = (db, id, productId, req) => withTx(db, async (c) => 
 export function mountOrders(app, db) {
   app.get('/api/tables', async (req, res) => {
     const [tables, takeaway] = await Promise.all([
-      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due, ${UNSENT},
+      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due, ${UNSENT}, ${BILLED},
           (select json_build_object('name', r.name, 'at', r.at, 'party', r.party) from reservations r where r.table_id = t.id and r.status = 'booked'
              and r.at between now() - interval '30 minutes' and now() + interval '2 hours' order by r.at limit 1) reservation
         from dining_tables t left join orders o on o.table_id = t.id and o.status = 'open'
         left join lateral order_totals(o.id) x on true where t.active or o.id is not null order by t.sort, t.name`),
-      db.query(`select o.id order_id, coalesce(nullif(o.customer_label, ''), o.table_name) name, o.type, o.order_no::int, x.total - x.paid due, ${UNSENT}
+      db.query(`select o.id order_id, coalesce(nullif(o.customer_label, ''), o.table_name) name, o.type, o.order_no::int, x.total - x.paid due, o.opened_at, ${UNSENT}, ${BILLED}
         from orders o, lateral order_totals(o.id) x where o.status = 'open' and o.type <> 'table' order by o.opened_at`),
     ]);
     res.json({ tables: tables.rows, takeaway: takeaway.rows });
@@ -443,7 +445,7 @@ export function mountOrders(app, db) {
   };
   app.post('/api/items/:id/note', need('order'), async (req, res) => {
     const seen = await findItem(req.params.id);
-    const note = text(req.body?.note, 200, 'not', false);
+    const note = text(req.body?.note, 200, 'not', false).replace(/[\s,]+$/, '');
     res.json(await withTx(db, async (c) => {
       await lockOpenOrder(c, seen.order_id);
       const r = await c.query(`update order_items set note = $2 where id = $1 and kitchen_status = 'new' and status = 'active'`, [seen.id, note]);
@@ -726,6 +728,7 @@ export function mountOrders(app, db) {
     const printer = settings.receipt_printer_id
       && (await db.query('select id from printers where id = $1 and active', [settings.receipt_printer_id])).rows[0];
     if (printer) await queuePrint(db, printer.id, `Hesap ${order.table_name}`, lines);
+    if (order.status === 'open') await db.query('insert into bill_prints(order_id, total) values ($1, $2) on conflict (order_id) do update set total = excluded.total, at = now()', [order.id, order.total]);
     res.json({ queued: !!printer, lines });
   });
 

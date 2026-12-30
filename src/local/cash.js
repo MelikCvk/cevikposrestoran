@@ -66,6 +66,11 @@ export function mountCash(app, db) {
     }));
   });
 
+  // Ana Sayfa: bugünkü tahsilat ve geçen hafta aynı günün bu saate kadarki tahsilatı.
+  app.get('/api/reports/today', need('reports'), async (req, res) => {
+    res.json((await db.query(`select coalesce(sum(amount) filter (where business_day = d), 0)::float8 total, coalesce(sum(amount) filter (where business_day = d - 7 and created_at <= now() - interval '7 days'), 0)::float8 last_week,
+      (select count(*)::int from orders where business_day = d and status = 'paid') orders from (select ${BUSINESS_DAY_SQL} d) x left join payments on business_day in (d, d - 7) group by d`)).rows[0]);
+  });
   app.get('/api/reports/day', need('reports'), async (req, res) => {
     const day = await dayParam(db, req.query.day);
     const q = (sql) => db.query(sql, [day]).then((r) => r.rows);

@@ -22,6 +22,7 @@ import { mountPayroll } from './bordro.js';
 import { mountDepots } from './depo.js';
 import { mountCentralLink } from './merkez.js';
 import { mountDisplay } from './ekran.js';
+import { mountPrices } from './fiyat.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
 export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db) } = {}) {
@@ -43,6 +44,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   caller.mount(app);
   mountAdmin(app, db);
   mountMenuImport(app, db);
+  mountPrices(app, db);
   mountLoyalty(app, db);
   mountCustomers(app, db);
   mountStock(app, db);

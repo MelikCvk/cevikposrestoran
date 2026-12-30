@@ -1,6 +1,7 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
 import { editInvoicing, editCourier, editCaller } from './invoices.js';
+import { keyboardMode, setKeyboardMode } from './klavye.js';
 import { campaignPanel, voucherPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
@@ -38,11 +39,35 @@ function importMenu(ui) {
   }, 'Kontrol et');
 }
 
-export async function loadMenu() {
-  const [menu, admin, campaigns, vouchers] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns'), api('/vouchers')]);
-  return { ...menu, campaigns, vouchers, printers: admin?.printers ?? null };
+// Toplu zam/indirim: önce liste gösterilir, sonra hemen ya da seçilen tarihte uygulanır.
+function bulkPrices(categories, ui) {
+  const kind = select([['percent', 'Yüzde (%)'], ['amount', 'Tutar (TL)']]); const way = select([['1', 'Zam'], ['-1', 'İndirim']]); const value = text('10', { inputmode: 'decimal' });
+  const step = select([['100', '1 TL'], ['500', '5 TL'], ['1000', '10 TL'], ['50', '50 kuruş']], '500'); const boxes = categories.map((c) => [c.id, check(c.name, true)]);
+  const all = h('button', { type: 'button', onclick: () => { const on = boxes.some(([, b]) => !b.value); boxes.forEach(([, b]) => { b.el.querySelector('input').checked = on; }); } }, 'Hepsini seç / kaldır');
+  formDialog('Toplu fiyat değişikliği', [h('div', { class: 'columns two' }, field('Yön', way), field('Tür', kind), field('Miktar', value), field('Şuna yuvarla', step)), h('div', { class: 'spread' }, h('b', {}, 'Kategoriler'), all), h('div', { class: 'columns two' }, boxes.map(([, b]) => b.el))], async () => {
+    const n = needTl(value, 'Miktar'); const body = { kind: kind.value, value: Number(way.value) * (kind.value === 'percent' ? n / 100 : n), step: Number(step.value), category_ids: boxes.filter(([, b]) => b.value).map(([id]) => id) };
+    const { items } = await api('/price-plans/preview', body);
+    const when = h('input', { type: 'datetime-local' });
+    formDialog(`${items.length} ürünün fiyatı değişecek`, [h('div', { class: 'scroll', style: 'max-height:42vh;overflow:auto' }, h('table', {}, items.map((i) => h('tr', {}, h('td', {}, i.name), h('td', { class: 'num' }, i.from === i.to ? '' : `${tl(i.from)} → ${tl(i.to)}`, i.tfrom != null && i.tfrom !== i.tto ? h('div', { class: 'muted' }, `paket ${tl(i.tfrom)} → ${tl(i.tto)}`) : null))))),
+      field('Ne zaman (boş = hemen)', when), h('p', { class: 'muted' }, 'Porsiyon ve ekstra farkları değişmez. Açık adisyondaki ürünler eski fiyatla kalır.')], async () => {
+      const r = await api('/price-plans', { ...body, run_at: when.value ? new Date(when.value).toISOString() : null });
+      toast(when.value ? `${r.count} ürün için plan kaydedildi` : `${r.count} fiyat değişti`, when.value ? null : ['Geri al', guard(async () => { await api(`/price-plans/${r.id}/undo`, {}); toast('Eski fiyatlara dönüldü'); ui.reload(); })]); ui.reload();
+    }, 'Uygula');
+  }, 'Listeyi gör');
 }
-export function renderMenu({ categories, products, printers, campaigns, vouchers }, ui) {
+function planPanel(plans, ui) {
+  if (!plans.length) return null;
+  const at = (d) => new Date(d).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }); const STATUS = { waiting: 'bekliyor', done: 'uygulandı', cancelled: 'iptal edildi', undone: 'geri alındı' };
+  const act = (p, a, msg) => guard(async () => { const r = await api(`/price-plans/${p.id}/${a}`, {}); toast(r.skipped.length ? `${msg}. Sonradan değişen ${r.skipped.length} ürüne dokunulmadı.` : msg); ui.reload(); });
+  return h('section', { class: 'panel scroll' }, head('Fiyat değişiklikleri'), h('table', {}, plans.map((p) => h('tr', {}, h('td', {}, `${p.title}, ${p.items.length} ürün`, h('div', { class: 'muted' }, `${at(p.run_at)}, ${STATUS[p.status]} (${p.user_name})`, p.skipped.length && p.status === 'done' ? `. Elle değiştiği için atlanan: ${p.skipped.join(', ')}` : '')),
+    h('td', { class: 'num' }, p.status === 'waiting' ? h('button', { 'aria-label': `${p.title} planını iptal et`, onclick: act(p, 'cancel', 'Plan iptal edildi') }, 'İptal et') : p.status === 'done' ? h('button', { 'aria-label': `${p.title} geri al`, onclick: act(p, 'undo', 'Eski fiyatlara dönüldü') }, 'Geri al') : null)))));
+}
+
+export async function loadMenu() {
+  const [menu, admin, campaigns, vouchers, plans] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns'), api('/vouchers'), api('/price-plans')]);
+  return { ...menu, campaigns, vouchers, plans, printers: admin?.printers ?? null };
+}
+export function renderMenu({ categories, products, printers, campaigns, vouchers, plans }, ui) {
   const editProduct = (p) => {
     const name = text(p?.name, { maxlength: 80 });
     const price = text(p ? plain(p.price) : '', { inputmode: 'decimal' });
@@ -75,8 +100,9 @@ export function renderMenu({ categories, products, printers, campaigns, vouchers
     });
   };
   return [
-    h('div', { class: 'spread head' }, h('h1', {}, 'Menü'), h('div', { class: 'row wrap' }, h('a', { class: 'button', href: '/api/menu/export', download: true }, 'Excel\'e aktar'), h('button', { onclick: () => importMenu(ui) }, 'Excel\'den yükle'), h('button', { onclick: () => editCategory() }, 'Kategori ekle'),
+    h('div', { class: 'spread head' }, h('h1', {}, 'Menü'), h('div', { class: 'row wrap' }, h('a', { class: 'button', href: '/api/menu/export', download: true }, 'Excel\'e aktar'), h('button', { onclick: () => importMenu(ui) }, 'Excel\'den yükle'), h('button', { disabled: !products.length, onclick: () => bulkPrices(categories, ui) }, 'Toplu fiyat'), h('button', { onclick: () => editCategory() }, 'Kategori ekle'),
       h('button', { class: 'primary', disabled: !categories.length, onclick: () => editProduct() }, 'Ürün ekle'))),
+    ...[planPanel(plans, ui)].filter(Boolean),
     ...categories.map((c) => h('section', { class: 'panel scroll' }, head(c.name, edit(c.name, () => editCategory(c))), h('table', {},
       products.filter((p) => p.category_id === c.id).map((p) => h('tr', {},
         h('td', {}, p.name, p.active ? null : h('span', { class: 'muted' }, ' (satışta değil)'), p.sold_out ? h('span', { class: 'bad' }, ' tükendi') : null, p.options.length ? h('div', { class: 'muted' }, p.options.map((g) => g.name).join(', ')) : null),
@@ -148,10 +174,10 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
     const put = async (body) => { state.settings = await api('/settings', body, 'PUT'); ui.reload(); };
     const editService = () => {
       const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const quick = check('Tek dokunuşla ödeme (Nakit ve Kart adisyonda durur, hesap hemen kapanır)', s.quick_pay); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const rez = check('Web menüden rezervasyon talebi alınsın', s.online_reservations); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
-      const cancel = select([['', 'Basılmasın'], ...printers.map((p) => [p.id, p.name])], s.cancel_printer_id ?? ''); const auto = text(String(s.auto_delivered_minutes), { type: 'number', min: 0, max: 600 }); const scale = text(s.scale_prefix, { maxlength: 2, pattern: '2[0-9]' });
+      const notes = h('textarea', { rows: 4 }, (s.quick_notes ?? []).join('\n')); const cancel = select([['', 'Basılmasın'], ...printers.map((p) => [p.id, p.name])], s.cancel_printer_id ?? ''); const auto = text(String(s.auto_delivered_minutes), { type: 'number', min: 0, max: 600 }); const scale = text(s.scale_prefix, { maxlength: 2, pattern: '2[0-9]' });
       const money = h('textarea', { rows: 3, placeholder: 'EUR 50\nUSD 43,20' }, s.currencies.map((c) => `${c.code} ${plain(c.rate)}`).join('\n'));
-      formDialog('Servis ayarları', [quick.el, guests.el, serve.el, display.el, rez.el, survey.el, field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
-        await put({ ask_guests: guests.value, quick_pay: quick.value, serve_tracking: serve.value, display_enabled: display.value, online_reservations: rez.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
+      formDialog('Servis ayarları', [quick.el, guests.el, serve.el, display.el, rez.el, survey.el, field('Hazır ürün notları (her satıra bir tane)', notes), field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
+        await put({ ask_guests: guests.value, quick_pay: quick.value, quick_notes: notes.value.split('\n').map((x) => x.trim()).filter(Boolean), serve_tracking: serve.value, display_enabled: display.value, online_reservations: rez.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
           currencies: money.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const [code, rate] = x.split(/\s+/); const k = parseTl(rate ?? ''); if (!k) throw new Error(`Kur anlaşılamadı: ${x}`); return { code: code.toUpperCase(), rate: k }; }) });
       });
     };
@@ -189,6 +215,11 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
         : h('p', { class: 'muted' }, 'Ağa bağlı (ethernet veya wifi) fiş yazıcılarını buradan ekleyin.')));
   }
 
+  {
+    const mode = select([['auto', 'Otomatik: dokununca açılır'], ['on', 'Her zaman açık'], ['off', 'Kapalı']], keyboardMode());
+    mode.addEventListener('change', () => { setKeyboardMode(mode.value); toast('Bu cihaz için kaydedildi'); });
+    if (admin) out.push(h('section', { class: 'panel' }, head('Ekran klavyesi'), field('Bu cihazda', mode), h('p', { class: 'muted' }, 'Klavyesi olmayan dokunmatik kasada yazı ve rakam girmek için.')));
+  }
   if (tables) {
     const addTables = () => {
       const area = text(tables[0]?.area ?? 'Salon', { maxlength: 40 });

@@ -45,6 +45,15 @@ export function mountCustomers(app, db) {
       [q, q.replace(/[\\%_]/g, '\\$&'), digits]);
     res.json(rows);
   });
+  // Müşteri grupları: ziyaret sayısı, son ziyaret ve harcama üzerinden.
+  app.get('/api/customers/groups/:kind', need('customers'), async (req, res) => {
+    const days = int(Number(req.query.days ?? 30), 1, 730, 'gün');
+    const rule = { lost: `last < now() - make_interval(days => $1) and visits >= 2`, fresh: `first > now() - make_interval(days => $1)`, loyal: `recent >= 4`, top: `spent > 0` }[req.params.kind];
+    if (!rule) throw new HttpError(404, 'Grup bulunamadı');
+    res.json((await db.query(`select * from (select c.id, c.name, c.phone, count(o.id)::int visits, min(o.closed_at) first, max(o.closed_at) last, count(o.id) filter (where o.closed_at > now() - make_interval(days => $1))::int recent,
+        coalesce(sum(o.total) filter (where o.closed_at > now() - make_interval(days => $1)), 0)::float8 spent, coalesce(sum(o.total), 0)::float8 total
+      from customers c join orders o on o.customer_id = c.id and o.status = 'paid' where c.active group by c.id) x where ${rule} order by ${{ lost: 'total desc', fresh: 'first desc', loyal: 'recent desc, spent desc', top: 'spent desc' }[req.params.kind]} limit 200`, [days])).rows);
+  });
   app.get('/api/customers/:id', need('customers'), async (req, res) => {
     const id = uuid(req.params.id);
     const customer = (await db.query(`${VIEW} where c.id = $1`, [id])).rows[0];

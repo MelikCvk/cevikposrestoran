@@ -2,6 +2,7 @@ import { createPool } from '../shared/util.js';
 import { migrate, LOCAL_MIGRATIONS } from '../shared/migrate.js';
 import { createLocalApp } from './app.js';
 import { printLoop } from './printing.js';
+import { priceLoop } from './fiyat.js';
 import { backupLoop } from './system.js';
 import { createFiscal } from './okc/index.js';
 import { createInvoices } from './efatura/index.js';
@@ -21,6 +22,7 @@ createLocalApp(db, { fiscal, invoices, courier, caller }).listen(port, host, (er
 if (!process.env.POS_PROBE) {
   printLoop(db);
   backupLoop(db);
+  priceLoop(db);
   fiscal.start();
   invoices.start();
   courier.start();

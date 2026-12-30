@@ -54,7 +54,16 @@ const views = {
         await api('/menu', { name: p.name, price: v, active: active.value, restaurant_ids: boxes.filter((b) => b.c.value).map((b) => b.id) }); show('menu');
       }, 'Şubelere gönder');
     };
-    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Menü ve fiyat'), waiting ? h('span', { class: 'muted' }, `${waiting} değişiklik şubeye ulaşmayı bekliyor`) : null),
+    const add = guard(async () => {
+      const [cats, branches] = await Promise.all([api('/categories'), api('/branches')]);
+      const name = h('input', { required: true, maxlength: 80 }); const cat = h('input', { required: true, maxlength: 60, list: 'kategoriler' }); const price = h('input', { inputmode: 'decimal', required: true }); const desc = h('input', { maxlength: 300 });
+      const vat = h('select', {}, [10, 1, 20, 0].map((v) => h('option', { value: v }, `%${v}`))); const boxes = branches.filter((b) => b.active !== false).map((b) => ({ id: b.id, c: check(b.name, true) }));
+      form('Yeni ürün', [field('Ürün adı', name), field('Kategori (yoksa açılır)', cat), h('datalist', { id: 'kategoriler' }, cats.map((c) => h('option', { value: c }))), field('Fiyat (KDV dahil, TL)', price), field('KDV', vat), field('Açıklama ve alerjenler', desc), h('p', { class: 'muted' }, 'Eklenecek şubeler'), boxes.map((b) => b.c.el)], async () => {
+        const v = Math.round(Number(price.value.replace(/\.(?=\d{3})/g, '').replace(',', '.')) * 100); if (!Number.isInteger(v)) throw new Error('Fiyatı 120,50 gibi yazın');
+        await api('/products', { name: name.value, category: cat.value, price: v, vat_rate: Number(vat.value), description: desc.value, restaurant_ids: boxes.filter((b) => b.c.value).map((b) => b.id) }); show('menu');
+      }, 'Şubelere gönder');
+    });
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Menü ve fiyat'), h('button', { class: 'primary', onclick: add }, 'Yeni ürün'), waiting ? h('span', { class: 'muted' }, `${waiting} değişiklik şubeye ulaşmayı bekliyor`) : null),
       h('section', {}, table([['Ürün'], ['Şube', 1], ['Fiyat', 1], ['', 1]], products.map((p) => { const prices = [...new Set(p.branches.map((b) => b.price))].sort((a, b) => a - b); return [p.name, p.branches.length, prices.length > 1 ? `${tl(prices[0])} - ${tl(prices.at(-1))}` : tl(prices[0]), h('button', { 'aria-label': `${p.name} fiyatını değiştir`, onclick: () => edit(p) }, 'Değiştir')]; }), 'Şubelerden menü geldiğinde burada görünür.')));
   }],
   branches: ['Şubeler', async (el) => {

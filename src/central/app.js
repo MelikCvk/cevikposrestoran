@@ -200,6 +200,20 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
     [name, price, active, req.body.restaurant_ids.map(branchId)]);
     res.json({ sent: r.rowCount });
   });
+  // Yeni ürün menü kopyası olarak gider: şube kategoriyi bulur, yoksa açar. Aynı adlı ürünün üstüne yazılmaz.
+  app.get('/api/panel/categories', async (req, res) => res.json((await db.query('select distinct name from categories order by name')).rows.map((r) => r.name)));
+  app.post('/api/panel/products', json, async (req, res) => {
+    const b = req.body ?? {}; const name = text(b.name, 80); const category = text(b.category, 60);
+    if (!Number.isInteger(b.price) || b.price < 0 || b.price > 10_000_000) throw new HttpError(400, 'Fiyat hatalı');
+    if (![0, 1, 10, 20].includes(b.vat_rate)) throw new HttpError(400, 'KDV oranı hatalı');
+    if (!Array.isArray(b.restaurant_ids) || !b.restaurant_ids.length) throw new HttpError(400, 'Şube seçin');
+    const ids = [...new Set(b.restaurant_ids.map(branchId))];
+    const has = (await db.query('select r.name from products p join restaurants r on r.id = p.restaurant_id where lower(p.name) = lower($1) and r.id = any($2::uuid[])', [name, ids])).rows.map((r) => r.name);
+    if (has.length) throw new HttpError(409, `Bu ürün zaten var: ${has.join(', ')}. Listeden düzenleyin.`);
+    const product = { name, price: b.price, vat_rate: b.vat_rate, description: typeof b.description === 'string' ? b.description.trim().slice(0, 300) : '' };
+    const r = await db.query(`insert into commands(restaurant_id, type, payload) select id, 'menu_copy', $1 from restaurants where active and id = any($2::uuid[])`, [JSON.stringify({ prices: true, only_new: true, categories: [{ name: category, products: [product] }] }), ids]);
+    res.status(201).json({ sent: r.rowCount });
+  });
   platforms.mountPanel(app);
   mountOwnerAdmin(app, db);
   mountManagement(app, db);

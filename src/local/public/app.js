@@ -1,5 +1,6 @@
 import { $, h, tl, clock, guard, toast, dialog, field, check, pinPad, api, can, state } from './core.js';
 import * as orders from './orders.js';
+import './klavye.js';
 import * as cash from './cash.js';
 import * as admin from './admin.js';
 import * as modules from './modules.js';
@@ -37,14 +38,14 @@ const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
 VIEWS.home = {
   label: 'Ana Sayfa', ok: () => true,
-  load: async () => { const [t, kitchen] = await Promise.all([api('/tables'), api('/kitchen')]); return { ...t, kitchen: kitchen.length, counts }; },
-  render({ tables, takeaway, kitchen }) {
+  load: async () => { const [t, kitchen, today] = await Promise.all([api('/tables'), api('/kitchen'), can('reports') ? api('/reports/today') : null]); return { ...t, today, kitchen: kitchen.length, counts }; },
+  render({ tables, takeaway, kitchen, today }) {
     const open = [...tables.filter((t) => t.order_id), ...takeaway]; const [sales, ...rest] = AREAS.map((a) => ({ ...a, keys: allowed(a) }));
     const tile = (k) => h('button', { class: 'kart', onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, VIEWS[k].label), badge(counts[k]));
     const fact = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', {}, value));
     return [h('div', { class: 'ana' },
       h('div', { class: 'spread wrap' }, h('div', {}, h('h1', {}, `Merhaba, ${state.user.name}`), h('span', { class: 'muted' }, new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-        h('div', { class: 'durum' }, fact('Dolu masa', `${tables.filter((t) => t.order_id).length} / ${tables.length}`), fact('Açık hesap', tl(open.reduce((n, t) => n + t.due, 0))), fact('Mutfakta bekleyen', String(kitchen)))),
+        h('div', { class: 'durum' }, today ? h('div', {}, h('span', { class: 'muted' }, 'Bugünkü tahsilat'), h('b', {}, tl(today.total)), today.last_week ? h('span', { class: 'muted' }, `geçen hafta bu saatte ${tl(today.last_week)}`) : null) : null, fact('Dolu masa', `${tables.filter((t) => t.order_id).length} / ${tables.length}`), fact('Açık hesap', tl(open.reduce((n, t) => n + t.due, 0))), fact('Mutfakta bekleyen', String(kitchen)))),
       h('section', {}, h('h2', {}, sales.label), h('div', { class: 'kartlar buyuk' }, sales.keys.map(tile))),
       h('div', { class: 'alanlar' }, rest.filter((a) => a.keys.length).map((a) => h('section', { class: 'panel' }, h('h2', {}, a.label), h('div', { class: 'kartlar' }, a.keys.map(tile))))))];
   },
@@ -74,7 +75,7 @@ const ui = {
   // Veri değişmediyse ekran yeniden çizilmez; dokunma ve yazma bölünmez.
   show(data, force) {
     generation++;
-    const key = JSON.stringify(data) + (view === 'kitchen' || view === 'reservations' ? Math.floor(Date.now() / 60000) : '');
+    const key = JSON.stringify(data) + (view === 'kitchen' || view === 'reservations' || (view === 'tables' && !orders.isOpen()) ? Math.floor(Date.now() / 60000) : '');
     if (key === lastData && !force) return;
     lastData = key;
     const scroll = ['.lines', '.products'].map((s) => $(s)?.scrollTop ?? 0);

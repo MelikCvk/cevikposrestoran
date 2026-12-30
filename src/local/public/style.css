@@ -123,6 +123,15 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0; }
   #print .b { font-size: 18px; font-weight: 700; } #print .w { font-weight: 700; }
 }
 
+/* Hazır notlar, masa seçimi, ekran klavyesi */
+.notlar { display: flex; flex-wrap: wrap; gap: 8px; } .notlar button { padding: 6px 12px; } .notlar button[aria-pressed=true] { background: var(--main-soft); border-color: var(--main); font-weight: 600; }
+.ust { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; } .ust .muted { white-space: nowrap; } .unsent.istendi { background: var(--info); } .table.billed { border-color: var(--info); background: var(--info-soft); }
+.masalar { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 8px; } .masalar button { min-height: 56px; padding: 4px; font-weight: 600; } .masalar .dolu { background: var(--busy-soft); border-color: var(--busy); color: var(--busy); }
+.klavye { position: fixed; inset: auto 0 0; z-index: 20; display: grid; gap: 6px; padding: 10px; background: var(--dark); color: #fff; font-size: 16px; }
+.klavye > div { display: flex; gap: 6px; justify-content: center; width: 100%; max-width: 1080px; margin: auto; } .klavye.num > div { max-width: 460px; }
+.klavye button { flex: 1; min-width: 0; min-height: 52px; padding: 0; font-size: 21px; background: var(--dark-2); border-color: var(--dark-line); color: #fff; } .klavye .genis { flex: 1.6; font-size: 16px; } .klavye .bosluk { flex: 4; font-size: 16px; } .klavye .secili, .klavye .primary { background: var(--main); }
+.klavyeli dialog { margin-top: 8px; max-height: calc(100dvh - 330px); } .klavyeli main { padding-bottom: 320px; } .klavyeli #toast { bottom: 330px; }
+
 /* Ana Sayfa: satış büyük kartlar, diğer alanlar küçük kartlar. */
 #brand { cursor: pointer; }
 .yan .alan { padding: 16px 12px 6px; font-size: 13px; font-weight: 600; color: var(--copper); } .yan nav button { min-height: 52px; }

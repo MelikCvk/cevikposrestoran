@@ -7,7 +7,7 @@ import { HttpError } from '../shared/util.js';
 const scrypt = promisify(scryptCb);
 export const SECTIONS = { summary: 'Özet', menu: 'Menü ve fiyat', branches: 'Şubeler', platforms: 'Yemek platformları', owners: 'Patronlar', subscriptions: 'Abonelikler', send: 'Şubelere gönder', audits: 'Denetim', feedback: 'Değerlendirme ve destek', royalty: 'Franchise bedeli', releases: 'Güncellemeler' };
 // Adresin ilk parçası -> bölüm. Burada olmayan her uç yalnızca ana şifreyle açılır.
-const PATHS = { summary: 'summary', menu: 'menu', branches: 'branches', platforms: 'platforms', owners: 'owners', subscriptions: 'subscriptions', sent: 'send', messages: 'send', campaigns: 'send', vouchers: 'send', push: 'send', audits: 'audits', 'audit-forms': 'audits', 'audit-photos': 'audits', feedback: 'feedback', tickets: 'feedback', royalty: 'royalty', releases: 'releases' };
+const PATHS = { summary: 'summary', menu: 'menu', products: 'menu', categories: 'menu', branches: 'branches', platforms: 'platforms', owners: 'owners', subscriptions: 'subscriptions', sent: 'send', messages: 'send', campaigns: 'send', vouchers: 'send', push: 'send', audits: 'audits', 'audit-forms': 'audits', 'audit-photos': 'audits', feedback: 'feedback', tickets: 'feedback', royalty: 'royalty', releases: 'releases' };
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const DUMMY = `${'00'.repeat(16)}:${'00'.repeat(32)}`;
 const makeHash = async (password) => { const salt = randomBytes(16); return `${salt.toString('hex')}:${(await scrypt(password, salt, 32)).toString('hex')}`; };

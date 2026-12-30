@@ -195,7 +195,7 @@ export function mountAdmin(app, db) {
       backup_dir2: backupDir(b.backup_dir2),
       central_manage: b.central_manage === true,
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
-      ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
+      ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, quick_notes: Array.isArray(b.quick_notes) ? [...new Set(b.quick_notes.slice(0, 20).map((x) => text(x, 30, 'hazır not')))] : [], serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
       online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,
       cancel_printer_id: await printerExists(optUuid(b.cancel_printer_id)),
       auto_delivered_minutes: int(b.auto_delivered_minutes, 0, 600, 'otomatik teslim süresi'),

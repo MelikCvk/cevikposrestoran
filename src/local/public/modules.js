@@ -56,11 +56,26 @@ export const customers = {
     const cards = () => { const area = h('textarea', { rows: 8, placeholder: 'KART001\tAyşe Yılmaz\t1.500' });
       formDialog('Excel\'den kart yükle', [h('p', {}, 'Sütun sırası: Kart no, Ad, Tutar. Excel\'de tabloyu kopyalayıp yapıştırın.'), field('Tablo', area), h('p', { class: 'muted' }, 'Kasaya para girmez; firmaya bedelini ayrıca faturalayın.')], async () => { const r = await api('/cards/import', { text: area.value }); toast(`${r.count} kart yüklendi`); ui.reload(); }, 'Yükle'); };
     const birthdays = guard(async () => { const b = await api('/customers/birthdays'); dialog('Doğum günleri', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Bu haftaki doğum günleri'), table([['Gün'], ['Ad'], ['Telefon']], b.map((x) => [x.day, x.name, phone(x.phone)]), 'Bu hafta doğum günü yok.'), h('button', { class: 'quiet', onclick: close }, 'Kapat'))); });
-    return [page('Müşteriler', h('button', { onclick: birthdays }, 'Doğum günleri'), state.user.is_owner ? h('button', { onclick: cards }, 'Toplu kart yükle') : null, h('button', { class: 'primary', onclick: () => editCustomer(null, () => ui.reload()) }, 'Müşteri ekle')), h('div', { class: 'head' }, q),
+    return [page('Müşteriler', h('button', { onclick: groups }, 'Müşteri grupları'), h('button', { onclick: birthdays }, 'Doğum günleri'), state.user.is_owner ? h('button', { onclick: cards }, 'Toplu kart yükle') : null, h('button', { class: 'primary', onclick: () => editCustomer(null, () => ui.reload()) }, 'Müşteri ekle')), h('div', { class: 'head' }, q),
       h('section', { class: 'panel scroll' }, table([['Ad'], ['Telefon'], ['Hesap', 1], ['Puan', 1], ['', 1]], list.map((c) => [c.name, phone(c.phone), c.balance < 0 ? `${tl(-c.balance)} kapora` : c.balance ? `${tl(c.balance)} borç` : '–', tl(c.points),
         h('button', { 'aria-label': `${c.name} ayrıntı`, onclick: () => detail(c.id, ui) }, 'Ayrıntı')]), 'Müşteri bulunamadı.'))];
   },
 };
+// Kim gelmez oldu, kim yeni, kim sık geliyor. Liste Excel'e alınabilir.
+const groups = () => dialog('Müşteri grupları', (close) => {
+  const KIND = [['lost', 'Gelmeyenler', 'En az 2 kez gelmiş, seçilen süredir uğramamış.'], ['fresh', 'Yeniler', 'Seçilen sürede ilk kez gelenler.'], ['loyal', 'Müdavimler', 'Seçilen sürede en az 4 kez gelenler.'], ['top', 'En çok harcayanlar', 'Seçilen süredeki harcamaya göre.']];
+  let kind = 'lost'; let rows = []; const days = select([['30', 'Son 30 gün'], ['60', 'Son 60 gün'], ['90', 'Son 90 gün'], ['180', 'Son 180 gün']], '30'); const tabs = h('div', { class: 'cats' }); const body = h('div', { class: 'scroll', style: 'max-height:46vh;overflow:auto' }); const info = h('p', { class: 'muted' });
+  const day = (d) => new Date(d).toLocaleDateString('tr-TR');
+  const load = guard(async () => {
+    tabs.replaceChildren(...KIND.map(([k, t]) => h('button', { 'aria-pressed': String(k === kind), onclick: () => { kind = k; load(); } }, t))); info.textContent = KIND.find(([k]) => k === kind)[2];
+    const asked = kind; const got = await api(`/customers/groups/${kind}?days=${days.value}`); if (asked !== kind) return; rows = got;
+    body.replaceChildren(table([['Ad'], ['Telefon'], ['Ziyaret', 1], ['Son geliş'], ['Toplam', 1]], rows.map((c) => [c.name, phone(c.phone), c.visits, day(c.last), tl(kind === 'top' ? c.spent : c.total)]), 'Bu gruba giren müşteri yok.')); save.disabled = !rows.length;
+  });
+  const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
+  const save = h('button', { onclick: () => { const csv = [['Ad', 'Telefon', 'Ziyaret', 'Son geliş', 'Toplam'], ...rows.map((c) => [c.name, phone(c.phone), c.visits, day(c.last), plain(c.total)])].map((r) => r.map(cell).join(';')).join('\r\n'); const a = h('a', { href: URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv' })), download: `musteri-${kind}.csv` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); } }, 'Excel\'e aktar');
+  days.addEventListener('change', load); load();
+  return h('div', { class: 'stack' }, h('h2', {}, 'Müşteri grupları'), tabs, field('Süre', days), info, body, h('p', { class: 'muted' }, 'Tanıtım mesajı yalnız izin veren müşteriye gönderilebilir (İYS kaydı gerekir).'), h('div', { class: 'actions' }, save, h('button', { onclick: close }, 'Kapat')));
+});
 const balanceLink = guard(async (c, renew = false) => {
   const r = await api(`/customers/${c.id}/balance-link`, { renew }); const box = h('div', { style: 'width:220px;margin:auto' }); box.innerHTML = r.svg;
   dialog('Bakiye bağlantısı', (close) => h('div', { class: 'stack' }, h('h2', {}, `${c.name}: bakiye bağlantısı`), h('p', {}, 'Müşteri kodu telefonuyla okutur; bakiyesini ve puanını her yerden görür. İlk açılış bir dakika sürebilir.'), box, h('p', { class: 'muted', style: 'overflow-wrap:anywhere' }, r.url), h('p', { class: 'muted' }, 'Bağlantıyı bilen herkes bakiyeyi görür; ad ve telefon görünmez.'),

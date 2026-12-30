@@ -75,6 +75,7 @@ RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastir
 - **Patron sayfası (`/patron/`):** Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
 - **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Masalar ve tablet** bağlantı kodu kasadadır.
+- **Toplu ve ileri tarihli fiyat değişikliği** Menü ekranında, **müşteri grupları** Müşteriler ekranında, şubelere **yeni ürün** gönderme merkez panelinde Menü ve fiyat altındadır.
 - **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`, satış için `belgeler/fiyat-onerisi.md`, destek için `belgeler/destek-duzeni.md`, tanıtım sayfası için `tanitim/` (iletişim bilgisi eklenmeli).
 
 ### Yemek platformları
@@ -155,5 +156,5 @@ npm test
 
 - **Dış bağlantılar gerçek hesapla denenmedi.** Yazarkasa, Trendyol, Yemeksepeti, Getir, Nilvera, Vigo ve CIDShow firmaların belgelerine göre yazıldı ve taklit sunucularla sınandı. Her birini önce firmanın deneme ortamında, sonra tek restoranda deneyin. İlk faturaları mali müşavire gösterin.
 - Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
-- **Kurulum gerçek bir Windows bilgisayarda henüz denenmedi.** Windows programları Wine 11 altında uçtan uca sınandı; açılışta otomatik başlama, hizmet hesabı, klasör izinleri ve güvenlik duvarı kuralı sınanamadı. GitHub Actions içindeki `windows` işi bunları dener. Restorandan önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
+- **Kurulum gerçek Windows 11'de yapıldı (0.9.1).** Sonraki sürümler Wine 11 altında uçtan uca denenir. Dokunmatik ekran, yazıcı ve Windows açılışında kendiliğinden başlama her müşteride ayrıca denenmelidir.
 - Restoranla KVKK ve veri işleme sözleşmesi yapın. `belgeler/` altındaki metinler taslaktır, avukata gösterin. Müşterinin silme talebi Müşteriler ekranından yapılır; eski yedeklerdeki kopya, yedek süresi dolunca silinir. Yedeğe dönülürse silme yeniden yapılmalıdır.

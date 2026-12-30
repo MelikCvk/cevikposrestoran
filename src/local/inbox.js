@@ -9,7 +9,7 @@ import { REMOTE, applyRemote } from './uzaktan.js';
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
 // Merkezden gelen menü: adla eşleşen ürün güncellenir, olmayan eklenir. Şubede fazladan olan ürüne dokunulmaz.
-const copyMenu = (db, { categories, prices }) => withTx(db, async (c) => {
+const copyMenu = (db, { categories, prices, only_new: onlyNew }) => withTx(db, async (c) => {
   await c.query('lock table categories, products in share row exclusive mode');
   const later = [];
   for (const k of categories) {
@@ -17,6 +17,7 @@ const copyMenu = (db, { categories, prices }) => withTx(db, async (c) => {
       ?? (await c.query('insert into categories(name, name_en, sort) values ($1, $2, (select coalesce(max(sort), 0) + 1 from categories)) returning id', [k.name, k.name_en ?? ''])).rows[0];
     for (const p of k.products) {
       const old = (await c.query('select id, price from products where lower(name) = lower($1) order by active desc limit 1', [p.name])).rows[0];
+      if (old && onlyNew) continue; // merkezden yeni ürün, şubedekinin üstüne yazmaz
       const f = [cat.id, p.name, old && !prices ? old.price : p.price, p.vat_rate, p.name_en ?? '', p.description ?? '', p.description_en ?? ''];
       const id = old ? (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, name_en = $5, description = $6, description_en = $7, active = true where id = $8 returning id', [...f, old.id])).rows[0].id
         : (await c.query('insert into products(category_id, name, price, vat_rate, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7) returning id', f)).rows[0].id;

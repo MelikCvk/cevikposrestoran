@@ -20,6 +20,18 @@ addEventListener('keydown', (e) => {
 });
 // Tezgâhta gel-al: hesap kapanınca sıradaki müşteri için aynı ekran boş açılır.
 const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Gel-al', counter: true });
+// Hazır notlar: dokununca nota eklenir, yeniden dokununca çıkar.
+const noteParts = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const flip = (s, n) => { const p = noteParts(s); return (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]).join(', '); };
+const noteField = (input) => {
+  const list = state.settings.quick_notes ?? []; if (!list.length) return field('Not', input);
+  const row = h('div', { class: 'notlar' }, list.map((n) => h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => { const v = flip(input.value, n); input.value = v && `${v}, `.slice(0, 200); mark(); } }, n)));
+  const mark = () => { for (const b of row.children) b.setAttribute('aria-pressed', String(noteParts(input.value).includes(b.textContent))); };
+  if (input.value.trim()) input.value = `${input.value}, `; // üstüne yazılan not bitişik olmasın; sondaki virgülü sunucu atar
+  input.addEventListener('input', mark); mark();
+  return [field('Not', input), row];
+};
+const age = (d) => { const m = Math.max(0, Math.floor((Date.now() - new Date(d)) / 60000)); return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${m % 60} dk`; };
 export const isOpen = () => !!table;
 
 export async function load() {
@@ -62,15 +74,16 @@ function renderTables({ tables, takeaway }, ui) {
   };
   const areas = tables.reduce((m, t) => m.set(t.area, [...(m.get(t.area) ?? []), t]), new Map());
   const unsent = h('span', { class: 'unsent' }, 'Gönderilmedi');
-  const card = (name, due, busy, onclick, r, wait) => h('button', { class: `table${busy ? ' busy' : r ? ' reserved' : ''}`, onclick }, h('b', {}, name), wait ? unsent.cloneNode(true) : null,
+  const billed = h('span', { class: 'unsent istendi' }, 'Hesap istendi');
+  const card = (name, due, busy, onclick, r, t = {}) => h('button', { class: `table${busy ? ' busy' : r ? ' reserved' : ''}${t.billed ? ' billed' : ''}`, onclick }, h('div', { class: 'ust' }, h('b', {}, name), busy ? h('span', { class: 'muted' }, age(t.opened_at)) : null), t.unsent ? unsent.cloneNode(true) : t.billed ? billed.cloneNode(true) : null,
     busy ? h('span', { class: 'num' }, tl(due)) : h('span', { class: 'muted' }, r ? `${clock(r.at)} ${r.name}, ${r.party} kişi` : 'Boş'));
   return [
     ...[...areas].map(([area, list]) => h('section', {},
       h('h2', {}, area, ' ', h('span', { class: 'muted' }, `${list.filter((t) => t.order_id).length}/${list.length} dolu`)),
-      h('div', { class: 'tables' }, list.map((t) => card(t.name, t.due, t.order_id, open(t), t.reservation, t.unsent))))),
+      h('div', { class: 'tables' }, list.map((t) => card(t.name, t.due, t.order_id, open(t), t.reservation, t))))),
     h('section', {}, h('h2', {}, 'Gel-al ve paket'), h('div', { class: 'tables' },
       takeaway.map((t) => h('button', { class: 'table busy', onclick: open({ orderId: t.order_id, name: t.name }) },
-        h('span', {}, t.name), t.unsent ? unsent.cloneNode(true) : h('span', { class: 'muted' }, `${t.type === 'delivery' ? 'Paket' : 'Gel-al'} ${t.order_no}`), h('span', { class: 'num' }, tl(t.due)))),
+        h('span', {}, t.name), t.unsent ? unsent.cloneNode(true) : t.billed ? billed.cloneNode(true) : h('span', { class: 'muted' }, `${t.type === 'delivery' ? 'Paket' : 'Gel-al'} ${t.order_no}`), h('span', { class: 'num' }, tl(t.due)))),
       can('order') ? h('button', { class: 'table', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni gel-al')) : null,
       can('order') ? h('button', { class: 'table', onclick: () => newOrder('delivery', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni paket')) : null)),
   ];
@@ -134,7 +147,7 @@ function renderOrder({ order, menu }, ui) {
     const [only] = p.options;
     if (!grams && p.options.length === 1 && only.required && !only.multi) {
       const memo = h('input', { maxlength: 200, autocomplete: 'off', placeholder: 'Örn. az pişmiş' });
-      return dialog(p.name, (close) => h('div', { class: 'stack' }, h('h2', {}, p.name), field('Not', memo), only.choices.map((c, ci) => {
+      return dialog(p.name, (close) => h('div', { class: 'stack' }, h('h2', {}, p.name), noteField(memo), only.choices.map((c, ci) => {
         const out = c.product_id && menu.products.some((x) => x.id === c.product_id && (x.sold_out || !x.active));
         return h('button', { class: 'pick', disabled: out, onclick: () => { close(); add(p, { weight, note: memo.value, options: [[0, ci]] }); } }, h('span', {}, c.name, out ? ' (tükendi)' : ''), h('span', { class: 'num muted' }, tl(priceOf(p) + c.price)));
       }), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
@@ -149,7 +162,7 @@ function renderOrder({ order, menu }, ui) {
       grams ? field('Tartılan (gram)', grams) : null,
       p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name, g.count ? ` (${g.required ? '' : 'en çok '}${g.count} seçin)` : g.required ? '' : ' (isteğe bağlı)'),
         inputs[gi].map((x) => h('label', { class: 'check' }, x.input, x.label, x.price ? h('span', { class: 'muted' }, `+${tl(x.price)}`) : null)))),
-      field('Not', note),
+      noteField(note),
     ], () => add(p, { weight: grams ? Number(grams.value) : weight, note: note.value, options: inputs.flat().filter((x) => x.input.checked).map((x) => x.at) }), 'Ekle');
   };
 
@@ -177,8 +190,9 @@ function renderOrder({ order, menu }, ui) {
     return h('div', { class: 'stack' }, h('h2', {}, `${i.qty} × ${i.product_name}`),
       i.kitchen_status === 'new' && i.status === 'active' ? h('button', { onclick: run(() => {
         const note = h('input', { value: i.note, maxlength: 200, autocomplete: 'off' });
-        formDialog('Ürün notu', [field('Mutfağa not', note)], async () => update(await api(`/items/${i.id}/note`, { note: note.value })));
-      }) }, 'Not ekle') : null,
+        formDialog('Ürün notu', [noteField(note)], async () => update(await api(`/items/${i.id}/note`, { note: note.value })));
+      }) }, 'Not yaz') : null,
+      i.kitchen_status === 'new' && i.status === 'active' && state.settings.quick_notes?.length ? h('div', { class: 'notlar' }, state.settings.quick_notes.map((n) => h('button', { 'aria-pressed': String(noteParts(i.note).includes(n)), onclick: run(act(`/items/${i.id}/note`, { note: flip(i.note, n).slice(0, 200) })) }, n))) : null,
       i.status === 'active' && i.kitchen_status === 'new' && table.id ? h('button', { onclick: run(() => {
         const c = select([1, 2, 3, 4, 5].map((n) => [String(n), `${n}. servis`]), String(i.course));
         formDialog('Servis sırası', [field('Ne zaman çıksın', c), h('p', { class: 'muted' }, 'İlk servis hemen hazırlanır, sonrakiler Marş ver deyince.')], async () => update(await api(`/items/${i.id}/course`, { course: Number(c.value) })));
@@ -207,13 +221,15 @@ function renderOrder({ order, menu }, ui) {
   const move = guard(async () => {
     const { tables } = await api('/tables');
     const targets = tables.filter((t) => t.id !== table.id);
-    const target = select(targets.map((t) => [t.id, `${t.area} ${t.name}${t.order_id ? ' (dolu, birleştirilir)' : ''}`]));
-    const reason = h('input', { maxlength: 200, autocomplete: 'off', placeholder: 'İsteğe bağlı' });
-    formDialog('Masa taşı veya birleştir', [field('Hedef masa', target), field('Sebep', reason)], async () => {
-      await api(`/orders/${order.id}/move`, { table_id: target.value, reason: reason.value });
-      table = targets.find((t) => t.id === target.value);
-      ui.reload();
-    }, 'Taşı');
+    // Dolu masaya taşımak iki hesabı birleştirir; yanlış dokunuşa karşı sorulur.
+    const run = guard(async (t) => {
+      await api(`/orders/${order.id}/move`, { table_id: t.id, reason: '' });
+      table = t; toast(`${t.area} ${t.name} masasına ${t.order_id ? 'birleştirildi' : 'taşındı'}`); ui.reload();
+    });
+    const areas = targets.reduce((m, t) => m.set(t.area, [...(m.get(t.area) ?? []), t]), new Map());
+    dialog('Masa taşı veya birleştir', (close) => h('div', { class: 'stack' }, h('h2', {}, `${order.table_name}: hangi masaya?`), [...areas].map(([a, list]) => [h('b', {}, a), h('div', { class: 'masalar' }, list.map((t) =>
+      h('button', { class: t.order_id && 'dolu', 'aria-label': `${a} ${t.name}${t.order_id ? ', dolu' : ''}`, onclick: () => { close(); if (t.order_id) formDialog(`${a} ${t.name} ile birleştirilsin mi?`, [h('p', {}, `Bu hesap, o masanın ${tl(t.due)} tutarındaki hesabına eklenir.`)], () => run(t), 'Birleştir'); else run(t); } }, t.name)))]),
+      h('p', { class: 'muted' }, 'Renkli masalar dolu.'), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
   });
   const voucher = () => { const code = h('input', { maxlength: 40, autocomplete: 'off', required: true, style: 'text-transform:uppercase' }); formDialog('Kupon', [field('Kupon kodu', code)], async () => update(await api(`/orders/${order.id}/voucher`, { code: code.value })), 'Uygula'); };
   const info = guard(async () => {
@@ -342,6 +358,8 @@ function payDialog(order, due, update) {
         }
         const o = await api(`/orders/${order.id}/payments`, body);
         close(); update(o);
+        // Bölünen hesapta kalan kişi için ödeme penceresi yeniden açılır.
+        if (o.status === 'open' && o.total > o.paid) { toast(`${tl(kurus)} alındı, kalan ${tl(o.total - o.paid)}`); payDialog(o, o.total - o.paid, update); return; }
         if (fiscalOn() && !bill.value) sendReceipt(order.id, (j) => update(j.order))();
       } finally { buttons.forEach((b) => { b.disabled = false; }); }
     });
@@ -364,8 +382,8 @@ function payDialog(order, due, update) {
       h('div', { class: 'spread' }, h('h2', {}, 'Kalan'), h('span', { class: 'total num' }, tl(due))),
       state.settings.invoice_limit && order.total > state.settings.invoice_limit ? h('p', { class: 'bad' }, `Hesap ${tl(state.settings.invoice_limit)} sınırını aşıyor: müşteriye fatura kesilmeli.`) : null,
       fiscalOn() ? bill.el : null, field('Tahsil edilecek tutar', amount),
-      h('div', { class: 'row' }, [['Tamamı', 1], ['Yarısı', 2], ['Üçte biri', 3], ['Dörtte biri', 4]].map(([label, n]) =>
-        h('button', { type: 'button', class: 'split', onclick: () => { amount.value = plain(Math.ceil(due / n)); calc(); } }, label))),
+      h('div', { class: 'row' }, [['Tamamı', due], ['Yarısı', Math.ceil(due / 2)], ['Üçte biri', Math.ceil(due / 3)], order.guests > 1 ? [`Kişi başı (${order.guests})`, Math.min(due, Math.ceil(order.total / order.guests))] : ['Dörtte biri', Math.ceil(due / 4)]].map(([label, v]) =>
+        h('button', { type: 'button', class: 'split', onclick: () => { amount.value = plain(v); calc(); } }, label))),
       h('div', { class: 'notes' }, notes), change, h('div', { class: 'actions' }, buttons),
       units.length > 1 ? h('details', {}, h('summary', {}, 'Ürün seçerek böl'), boxes.map((b) => h('label', { class: 'check' }, b.input, itemName(b.i), h('span', { class: 'muted num' }, tl(b.i.unit_price))))) : null,
       field('Alınan nakit', received), foreign,
