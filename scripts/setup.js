@@ -37,7 +37,7 @@ if (existsSync(envFile)) {
   const { apiKey } = await addRestaurant(central, 'Demo Restoran');
   const values = {
     PG_ADMIN_URL: adminUrl, LOCAL_DATABASE_URL: localUrl, CENTRAL_DATABASE_URL: centralUrl,
-    SYNC_API_KEY: apiKey, PANEL_PASSWORD: randomBytes(12).toString('base64url'),
+    SYNC_API_KEY: apiKey, PANEL_PASSWORD: randomBytes(12).toString('base64url'), PLATFORM_KEY: randomBytes(24).toString('base64url'),
   };
   let env = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
   for (const [k, v] of Object.entries(values)) env = env.replace(new RegExp(`^${k}=.*$`, 'm'), () => `${k}=${v}`);

@@ -149,6 +149,20 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
   if ((await totals(c, orderId)).subtotal > MAX_KURUS) throw new HttpError(400, 'Adisyon tutarı çok yüksek');
 }
 
+// Platformda satılmış ürün: fiyatı ve seçenekleri platformdan gelir. Menüde karşılığı yoksa adıyla yazılır, sipariş kaybolmaz.
+const UNMATCHED = 'Eşleşmemiş platform ürünü';
+async function addPlatformItem(c, orderId, i, user) {
+  let p = i.product_id && (await c.query('select id, name, price, vat_rate from products where id = $1', [uuid(i.product_id)])).rows[0];
+  if (!p) {
+    await c.query(`insert into products(category_id, name, price, vat_rate, active) select (select id from categories order by sort, name limit 1), $1, 0, 10, false where not exists (select 1 from products where name = $1)`, [UNMATCHED]);
+    p = { ...(await c.query('select id, vat_rate from products where name = $1 limit 1', [UNMATCHED])).rows[0], name: text(i.name, 200, 'ürün adı') };
+  }
+  const price = int(i.unit_price, 0, MAX_KURUS, 'fiyat');
+  await c.query(
+    `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by, list_price) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $4)`,
+    [orderId, p.id, p.name, price, p.vat_rate, int(i.qty, 1, 999, 'adet'), text(i.note, 200, 'not', false), JSON.stringify(i.extras.slice(0, 50).map((name) => ({ name: String(name).slice(0, 100), price: 0 }))), user.id]);
+}
+
 // Ürünün tamamını veya bir kısmını iptal/ikram yapar; kısmıysa satırı böler.
 async function markItem(c, item, qty, status, reason) {
   if (qty === item.qty) return c.query('update order_items set status = $2, void_reason = $3 where id = $1', [item.id, status, reason || null]);
@@ -199,7 +213,8 @@ export const acceptIncoming = (db, id, user) => withTx(db, async (c) => {
     }
     orderId = await createOrder(c, { type: o.type, customer: customer || null, label: o.name, phone: o.phone, address: o.address, note: o.note, source: o.source, user });
   }
-  for (const i of o.items) await addItem(c, orderId, i, user, i.unit_price ?? null);
+  for (const i of o.items) await (Array.isArray(i.extras) ? addPlatformItem(c, orderId, i, user) : addItem(c, orderId, i, user, i.unit_price ?? null));
+  if (o.discount) await c.query(`update orders set discount_kind = 'amount', discount_value = $2, discount_reason = 'Platform kampanyası' where id = $1`, [orderId, Math.min(o.discount, (await totals(c, orderId)).subtotal)]);
   const order = await lockOpenOrder(c, orderId);
   await sendToKitchen(c, order, user);
   if (o.prepaid) {

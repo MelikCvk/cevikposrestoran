@@ -124,10 +124,11 @@ async function refreshStatus() {
     $('#subscription').hidden = days == null;
     $('#subscription').textContent = days == null ? '' : days < 0 ? 'Abonelik süresi doldu. Satış yapmaya devam edebilirsiniz; hizmetin kesilmemesi için satıcınızı arayın.' : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
-    $('#incoming').hidden = !s.incoming || !can('order');
-    $('#incoming').textContent = `Yeni sipariş: ${s.incoming}`;
-    if (s.incoming > lastIncoming && can('order')) beep();
-    lastIncoming = s.incoming;
+    const waiting = s.incoming + s.platform_cancels;
+    $('#incoming').hidden = !waiting || !can('order');
+    $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : `Yeni sipariş: ${s.incoming}`;
+    if (waiting > lastIncoming && can('order')) beep();
+    lastIncoming = waiting;
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
       lastCall = s.call.id;
       dialog('Gelen arama', (close) => h('div', { class: 'stack' }, h('h2', {}, `Arayan: ${s.call.customer?.name ?? 'Kayıtsız numara'}`), h('p', {}, `0${s.call.phone}`),

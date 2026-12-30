@@ -38,7 +38,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db) } = {}) {
       db.query('select last_success_at, last_error, (select count(*)::int from outbox where sent_at is null) pending from sync_state'),
       db.query(`select j.title, p.name printer, j.status, j.last_error from print_jobs j join printers p on p.id = j.printer_id
         where j.status = 'failed' or (j.status = 'pending' and j.last_error is not null) order by j.id limit 20`),
-      db.query(`select count(*)::int n from incoming_orders where status = 'pending'`), recentCall(db),
+      db.query(`select count(*) filter (where status = 'pending')::int n, count(*) filter (where cancelled_at is not null and not cancel_seen)::int cancelled from incoming_orders where status = 'pending' or cancelled_at is not null`), recentCall(db),
       db.query('select 1 from time_entries where user_id = $1 and out_at is null', [req.user.id]),
       db.query(`select count(*)::int n from fiscal_jobs where status = 'conflict'`),
     ]);
@@ -46,7 +46,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db) } = {}) {
     const until = req.user.is_owner ? (await getSettings(db)).paid_until : null;
     const days = until ? Math.ceil((Date.parse(`${until}T23:59:59+03:00`) - Date.now()) / 864e5) - 1 : null;
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

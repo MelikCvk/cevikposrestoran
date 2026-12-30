@@ -216,11 +216,12 @@ export async function loadAnalysis(main, isCurrent, from, to) {
 
 // Gelen siparişler ------------------------------------------------------------------------------------
 export const showIncoming = guard(async (after) => {
-  const list = await api('/incoming');
-  if (!list.length) { toast('Bekleyen sipariş yok'); return; }
+  const [list, cancelled] = await Promise.all([api('/incoming'), api('/incoming/cancelled')]);
+  if (!list.length && !cancelled.length) { toast('Bekleyen sipariş yok'); return; }
   dialog('Gelen siparişler', (close) => {
     const act = (fn) => guard(async () => { await fn(); close(); after(); });
-    return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), list.map((o) => h('section', { class: 'panel flat' },
+    return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), cancelled.map((o) => h('section', { class: 'panel flat' }, h('b', { class: 'bad' }, `${SOURCES[o.source] ?? o.source} siparişi iptal etti`),
+      h('p', {}, `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}. Hazırlanıyorsa durdurun, ödemesini iade edip adisyonu iptal edin.`), h('button', { onclick: act(() => api(`/incoming/${o.id}/seen`, {})) }, 'Gördüm'))), list.map((o) => h('section', { class: 'panel flat' },
       h('div', { class: 'spread' }, h('b', {}, o.table_name ?? `${o.type === 'delivery' ? 'Paket' : 'Gel-al'}: ${o.name}`), h('span', { class: 'muted' }, `${SOURCES[o.source] ?? o.source}, ${clock(o.created_at)}`)),
       o.items.map((i) => h('div', {}, `${i.qty} × ${i.name ?? 'Silinmiş ürün'}`, h('span', { class: 'muted' }, [i.options?.filter(Boolean).join(', '), i.note].filter(Boolean).map((x) => ` · ${x}`).join('')))),
       h('p', { class: 'muted' }, [phone(o.phone), o.address, o.note].filter(Boolean).join(' · ')),

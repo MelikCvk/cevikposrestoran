@@ -63,6 +63,35 @@ const views = {
       h('span', { class: b.update_error ? 'stale' : '' }, b.update_error ?? when(b.last_seen_at)), h('a', { href: `/m/${b.slug}`, target: '_blank' }, 'Menüyü aç'),
       h('span', { class: 'row' }, h('button', { onclick: () => edit(b) }, 'Düzenle'), h('button', { onclick: () => key(b, 'sync', 'Şube anahtarını yenile') }, 'Şube anahtarı'), h('button', { onclick: () => key(b, 'integration', 'Entegrasyon anahtarı') }, 'Entegrasyon'))]), 'İlk şubeyi ekleyin.')));
   }],
+  platforms: ['Yemek platformları', async (el) => {
+    const [d, branches] = await Promise.all([api('/platforms'), api('/branches')]);
+    const nameOf = (id) => d.platforms.find((p) => p.id === id)?.name ?? id;
+    const pick = (options, value) => h('select', {}, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
+    const edit = (l, branch, platform) => {
+      const p = d.platforms.find((x) => x.id === platform);
+      const inputs = p.fields.map(([f, label, kind]) => [f, field(label, Array.isArray(kind) ? pick([...(l ? [['', 'Değiştirme']] : []), ...kind.map((k) => [k, { canli: 'Canlı', test: 'Test' }[k] ?? k])], '') : h('input', { type: kind === 'gizli' ? 'password' : 'text', autocomplete: 'off', required: !l, maxlength: 500, placeholder: l ? 'Değişmeyecekse boş bırakın' : null }))]);
+      const prep = h('input', { type: 'number', min: 5, max: 120, required: true, value: String(l?.prep_minutes ?? 30) });
+      const auto = check('Mutfak ekranı yoksa süre dolunca "hazır" bildir', l?.auto_ready ?? false); const active = check('Etkin', l?.active ?? true);
+      form(`${nameOf(platform)}: ${l?.restaurant ?? branches.find((b) => b.id === branch).name}`, [inputs.map(([, e]) => e), field('Hazırlama süresi (dakika)', prep), auto.el, active.el], async () => {
+        await api(`/platforms/${branch}/${platform}`, { credentials: Object.fromEntries(inputs.map(([f, e]) => [f, e.querySelector('input,select').value])), prep_minutes: Number(prep.value), auto_ready: auto.value, active: active.value }, 'PUT'); show('platforms');
+      }, 'Bağlantıyı dene ve kaydet');
+    };
+    const add = () => { const b = pick(branches.filter((x) => x.active).map((x) => [x.id, x.name])); const p = pick(d.platforms.map((x) => [x.id, x.name]));
+      form('Platform bağla', [field('Şube', b), field('Platform', p)], async () => { const [x, y] = [b.value, p.value]; if (d.links.some((l) => l.restaurant_id === x && l.platform === y)) throw new Error('Bu şube zaten bağlı. Listeden düzenleyin.'); setTimeout(() => edit(null, x, y)); }, 'Devam'); };
+    const remove = (l) => form(`${nameOf(l.platform)} bağlantısını kaldır`, [h('p', {}, `${l.restaurant} bu platformdan sipariş almayı bırakır, ürün eşleştirmeleri silinir.`)], async () => { await api(`/platforms/${l.restaurant_id}/${l.platform}`, null, 'DELETE'); show('platforms'); }, 'Kaldır');
+    const match = async (l) => {
+      const r = await api(`/platforms/${l.restaurant_id}/${l.platform}/products`);
+      const rows = r.items.map((i) => ({ i, s: pick([['', 'Eşleşmedi'], ...r.products.map((p) => [p.id, `${p.name} (${tl(p.price)})`])], i.product_id ?? '') }));
+      form(`${l.restaurant}: ${nameOf(l.platform)} ürünleri`, [h('p', { class: 'muted' }, 'Eşleşmeyen ürün yine sipariş olarak gelir, ama stoktan düşmez ve tükenince platformda kapanmaz.'), rows.map(({ i, s }) => field(`${i.name}${i.price == null ? '' : ` (${tl(i.price)})`}`, s))], async () => {
+        const items = rows.filter(({ i, s }) => s.value !== (i.product_id ?? '')).map(({ i, s }) => ({ external_id: i.external_id, product_id: s.value || null }));
+        if (items.length) await api(`/platforms/${l.restaurant_id}/${l.platform}/products`, { items }, 'PUT'); show('platforms'); });
+    };
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Yemek platformları'), d.ready && branches.some((b) => b.active) ? h('button', { class: 'primary', onclick: add }, 'Platform bağla') : null),
+      d.ready ? null : h('p', { class: 'stale' }, 'Sunucu ayarında PLATFORM_KEY yok. Eklenmeden platform bağlanamaz.'),
+      h('section', {}, table([['Şube'], ['Platform'], ['Durum'], ['Son 24 saat', 1], ['Ürün', 1], ['']], d.links.map((l) => [l.restaurant, nameOf(l.platform) + (l.active ? '' : ' (kapalı)'),
+        h('span', { class: l.last_error || l.order_error ? 'stale' : '' }, l.last_error ?? (l.order_error ? `Sipariş bildirimi: ${l.order_error}` : l.last_ok_at ? `Çalışıyor, ${when(l.last_ok_at)}` : 'İlk bağlantı bekleniyor')), `${l.orders} sipariş`, l.unmatched ? h('span', { class: 'stale' }, `${l.unmatched} eşleşmedi`) : l.products,
+        h('span', { class: 'row' }, h('button', { 'aria-label': `${l.restaurant} ${nameOf(l.platform)} ürünleri`, onclick: guard(() => match(l)) }, 'Ürünler'), h('button', { 'aria-label': `${l.restaurant} ${nameOf(l.platform)} düzenle`, onclick: () => edit(l, l.restaurant_id, l.platform) }, 'Düzenle'), h('button', { 'aria-label': `${l.restaurant} ${nameOf(l.platform)} kaldır`, onclick: () => remove(l) }, 'Kaldır'))]), 'Bağlı platform yok.')));
+  }],
   owners: ['Patronlar', async (el) => {
     const [list, all] = await Promise.all([api('/owners'), api('/branches')]);
     const showPass = (username, password) => form('Giriş bilgileri', [h('p', {}, 'Şifre bir daha gösterilmez. Restoran sahibine iletin:'), h('code', {}, `${location.origin}/patron/`), h('code', {}, `Kullanıcı adı: ${username}`), h('code', {}, `Şifre: ${password}`)], async () => {}, 'Kopyaladım');

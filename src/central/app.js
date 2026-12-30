@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { createPlatforms } from './platform/index.js';
 import { rateLimit } from '../shared/incoming.js';
 import { HttpError, withTx, errorHandler, BUSINESS_DAY_SQL } from '../shared/util.js';
 
@@ -44,7 +45,7 @@ export async function addRestaurant(db, name) {
   return { id: rows[0].id, apiKey };
 }
 
-export function createCentralApp(db, { panelPassword }) {
+export function createCentralApp(db, { panelPassword, platforms = createPlatforms(db) }) {
   if (!panelPassword || panelPassword.length < 12) throw new Error('PANEL_PASSWORD en az 12 karakter olmalı');
   const passwordHash = sha256(panelPassword);
   const app = express();
@@ -189,6 +190,7 @@ export function createCentralApp(db, { panelPassword }) {
     [name, price, active, req.body.restaurant_ids.map(branchId)]);
     res.json({ sent: r.rowCount });
   });
+  platforms.mountPanel(app);
   mountOwnerAdmin(app, db);
   mountReleaseAdmin(app, db);
 

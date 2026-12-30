@@ -15,6 +15,7 @@ services:
       CENTRAL_HOST: 0.0.0.0
       PANEL_PASSWORD: "${PANEL_SIFRE:?sunucu/.env içinde PANEL_SIFRE yazın}"
       TRUST_PROXY: "1"
+      PLATFORM_KEY: "${PLATFORM_ANAHTARI:-}"
       BACKUP_DIR: /yedek
     volumes: ["yedek:/yedek"]
   caddy:

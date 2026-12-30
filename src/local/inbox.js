@@ -8,7 +8,8 @@ const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 async function runCommand(db, { type, payload }) {
   if (type === 'incoming_cancel') {
     const r = await db.query(`update incoming_orders set status = 'rejected', reason = 'Platform iptal etti' where id = $1 and status = 'pending'`, [payload.id]);
-    if (!r.rowCount) throw new Error('Sipariş onaylanmış, iptal edilemedi');
+    // Mutfağa gitmiş sipariş kendiliğinden silinmez; kasada uyarı çıkar, kararı kasiyer verir.
+    if (!r.rowCount) await db.query(`update incoming_orders set cancelled_at = now() where id = $1 and status = 'accepted' and cancelled_at is null`, [payload.id]);
     return;
   }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
