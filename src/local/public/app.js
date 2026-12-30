@@ -124,9 +124,9 @@ async function refreshStatus() {
     $('#subscription').hidden = days == null;
     $('#subscription').textContent = days == null ? '' : days < 0 ? 'Abonelik süresi doldu. Satış yapmaya devam edebilirsiniz; hizmetin kesilmemesi için satıcınızı arayın.' : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
-    const waiting = s.incoming + s.platform_cancels;
+    const waiting = s.incoming + s.platform_cancels + s.platform_notices;
     $('#incoming').hidden = !waiting || !can('order');
-    $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : `Yeni sipariş: ${s.incoming}`;
+    $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : s.platform_notices ? `Platform uyarısı: ${s.platform_notices}` : `Yeni sipariş: ${s.incoming}`;
     if (waiting > lastIncoming && can('order')) beep();
     lastIncoming = waiting;
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {

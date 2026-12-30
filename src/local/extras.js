@@ -67,7 +67,7 @@ export function mountExtras(app, db) {
   app.get('/api/incoming', need('order'), async (req, res) => {
     const { rows } = await db.query(
       `select i.id, i.source, i.type, i.name, i.phone, i.address, i.note, i.prepaid, i.total, i.created_at, t.area || ' ' || t.name table_name,
-         (select json_agg(json_build_object('qty', x->'qty', 'note', x->'note', 'name', coalesce(p.name, x->>'name'),
+         (select json_agg(json_build_object('qty', x->'qty', 'line', x->'line', 'removable', x->'removable', 'note', x->'note', 'name', coalesce(p.name, x->>'name'),
             'options', coalesce(x->'extras', (select jsonb_agg(p.options->((s->>0)::int)->'choices'->((s->>1)::int)->>'name') from jsonb_array_elements(x->'options') s))))
           from jsonb_array_elements(i.items) x left join products p on p.id = (x->>'product_id')::uuid) items
        from incoming_orders i left join dining_tables t on t.id = i.table_id where i.status = 'pending' order by i.created_at`);
@@ -75,11 +75,11 @@ export function mountExtras(app, db) {
   });
   // Onaylandıktan sonra platformun iptal ettiği siparişler; kasiyer görene kadar uyarı kalır.
   app.get('/api/incoming/cancelled', need('order'), async (req, res) => res.json((await db.query(
-    `select i.id, i.source, i.name, i.external_ref, i.cancelled_at, o.id order_id, o.order_no::int, o.status from incoming_orders i left join orders o on o.id = i.order_id
-     where i.cancelled_at is not null and not i.cancel_seen order by i.cancelled_at`)).rows));
+    `select i.id, i.source, i.name, i.external_ref, i.cancelled_at, i.notice, o.id order_id, o.order_no::int, o.status from incoming_orders i left join orders o on o.id = i.order_id
+     where (i.cancelled_at is not null or i.notice is not null) and not i.cancel_seen order by i.created_at`)).rows));
   app.post('/api/incoming/:id/seen', need('order'), async (req, res) => res.json(found(await db.query(
-    'update incoming_orders set cancel_seen = true where id = $1 and cancelled_at is not null returning id', [uuid(req.params.id)]), 'Sipariş')));
-  app.post('/api/incoming/:id/accept', need('order'), async (req, res) => res.json(await acceptIncoming(db, uuid(req.params.id), req.user)));
+    'update incoming_orders set cancel_seen = true where id = $1 and (cancelled_at is not null or notice is not null) returning id', [uuid(req.params.id)]), 'Sipariş')));
+  app.post('/api/incoming/:id/accept', need('order'), async (req, res) => res.json(await acceptIncoming(db, uuid(req.params.id), req.user, req.body?.missing)));
   app.post('/api/incoming/:id/reject', need('order'), async (req, res) => {
     const reason = text(req.body?.reason, 100, 'red sebebi');
     const id = uuid(req.params.id);

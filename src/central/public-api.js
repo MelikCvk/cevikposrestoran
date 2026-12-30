@@ -155,7 +155,8 @@ export function mountInbox(sync, db) {
     await db.query('update web_orders set pulled_at = now() where restaurant_id = $1 and id = any($2::uuid[]) and pulled_at is null', [id, list(req.body?.pulled)]);
     for (const s of list(req.body?.statuses)) {
       if (!['accepted', 'rejected'].includes(s?.status)) throw new HttpError(400, 'Geçersiz durum');
-      await db.query('update web_orders set status = $3, reason = $4, order_no = $5, payload = null where restaurant_id = $1 and id = $2', [id, s.id, s.status, s.reason ?? null, s.order_no ?? null]);
+      const missing = list(s.missing).filter((m) => Number.isInteger(m?.line) && Number.isInteger(m.qty) && m.line >= 0 && m.qty > 0).map(({ line, qty }) => ({ line, qty }));
+      await db.query('update web_orders set status = $3, reason = $4, order_no = $5, platform_missing = $6, payload = null where restaurant_id = $1 and id = $2', [id, s.id, s.status, s.reason ?? null, s.order_no ?? null, missing.length ? JSON.stringify(missing) : null]);
     }
     for (const c of list(req.body?.commands)) await db.query('update commands set done_at = now(), error = $3 where restaurant_id = $1 and id = $2', [id, c.id, c.error ?? null]);
     res.json({ ok: true });

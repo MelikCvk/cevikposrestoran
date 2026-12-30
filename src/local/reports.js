@@ -9,6 +9,10 @@ const dailyTotals = (db, from, to) => Promise.all([
       from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
     group by 1, 2 order by 1, 2`, [from, to]),
   db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
+// Veresiye tahsilatı ve kapora: satış değildir, müşteri hesabına alacak yazılır.
+const dailyLedger = (db, from, to) => db.query(`select day::text, method, note, -sum(amount)::float8 total from (
+    select ((created_at at time zone 'Europe/Istanbul') - interval '5 hours')::date as day, method, case when note in ('Kapora', 'Kapora iadesi') then note else 'Veresiye tahsilatı' end note, amount
+    from customer_ledger where method in ('cash', 'card')) x where day between $1 and $2 group by 1, 2, 3 order by 1, 3, 2`, [from, to]);
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
 const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
 const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
@@ -30,15 +34,16 @@ export function mountReports(app, db) {
   app.get('/api/reports/journal', need('reports'), async (req, res) => {
     const from = await dayParam(db, req.query.from); const to = await dayParam(db, req.query.to);
     if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
-    const [[vat, pay], { account_codes: code }] = await Promise.all([dailyTotals(db, from, to), getSettings(db)]);
+    const [[vat, pay], ledger, { account_codes: code }] = await Promise.all([dailyTotals(db, from, to), dailyLedger(db, from, to), getSettings(db)]);
     const lines = [['Tarih', 'Fiş no', 'Hesap kodu', 'Açıklama', 'Borç', 'Alacak']];
-    for (const day of [...new Set([...vat.rows, ...pay.rows].map((r) => r.day))].sort()) {
+    for (const day of [...new Set([...vat.rows, ...pay.rows, ...ledger.rows].map((r) => r.day))].sort()) {
       const rows = []; const add = (c, text, k) => { if (k) rows.push([c, text, k]); };
       for (const p of pay.rows.filter((x) => x.day === day)) add(code[p.method], [METHOD[p.method], p.detail].filter(Boolean).join(' '), p.total);
       for (const v of vat.rows.filter((x) => x.day === day)) {
         const s = code[`sale_${v.rate}`] ?? '600'; add(s, `%${v.rate} KDV'li satış`, -(v.gross - v.vat)); add(code[`vat_${v.rate}`] ?? '391', `Hesaplanan KDV %${v.rate}`, -v.vat);
       }
       add(code.balance, 'Açık adisyon ve iade farkı', -rows.reduce((a, r) => a + r[2], 0));
+      for (const l of ledger.rows.filter((x) => x.day === day)) { add(code[l.method], `${l.note} (${METHOD[l.method]})`, l.total); add(code.account, l.note, -l.total); }
       for (const [c, text, k] of rows) lines.push([day.split('-').reverse().join('.'), day.replaceAll('-', ''), c, text, k > 0 ? tl(k) : '', k < 0 ? tl(-k) : '']);
     }
     res.set('content-type', 'text/csv; charset=utf-8').attachment(`yevmiye-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
@@ -48,11 +53,12 @@ export function mountReports(app, db) {
     const from = await dayParam(db, req.query.from);
     const to = await dayParam(db, req.query.to);
     if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
-    const [vat, pay] = await dailyTotals(db, from, to);
+    const [[vat, pay], ledger] = await Promise.all([dailyTotals(db, from, to), dailyLedger(db, from, to)]);
     const num = (v) => `"${v}"`;
     const lines = [['Tarih', 'Kayıt', 'Açıklama', 'KDV hariç', 'KDV', 'Toplam'].map(cell),
       ...vat.rows.map((v) => [cell(v.day), cell('Satış'), cell(`KDV %${v.rate}`), num(tl(v.gross - v.vat)), num(tl(v.vat)), num(tl(v.gross))]),
-      ...pay.rows.map((p) => [cell(p.day), cell('Tahsilat'), cell(p.detail || METHOD[p.method]), '""', '""', num(tl(p.total))])];
+      ...pay.rows.map((p) => [cell(p.day), cell('Tahsilat'), cell(p.detail || METHOD[p.method]), '""', '""', num(tl(p.total))]),
+      ...ledger.rows.map((l) => [cell(l.day), cell(l.note), cell(METHOD[l.method]), '""', '""', num(tl(l.total))])];
     res.set('content-type', 'text/csv; charset=utf-8').attachment(`muhasebe-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.join(';')).join('\r\n')}`);
   });
   app.get('/api/reports/range', need('reports'), async (req, res) => {

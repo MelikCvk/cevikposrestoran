@@ -47,7 +47,7 @@ test('belgedeki örnek sipariş doğru okunur', () => {
     { unitSellingPrice: 145, productId: 1, name: 'A', items: [item('1'), item('2')] }, { unitSellingPrice: 75, productId: 2, name: 'B', items: [item('3'), item('4')] },
     { unitSellingPrice: 81.35, productId: 3, name: 'C', items: [item('5'), item('6'), item('7', { isCancelled: true })] }] }));
   assert.equal(o.items.reduce((a, i) => a + i.qty * i.unit_price, 0), 60270);
-  assert.deepEqual(o.data, { own: true, items: ['1', '2', '3', '4', '5', '6'] });
+  assert.deepEqual(o.data, { own: true, items: ['1', '2', '3', '4', '5', '6'], lines: [['1', '2'], ['3', '4'], ['5', '6']] });
   const go = parseOrder(pkg('y', { deliveryType: 'GO', payment: { paymentType: 'PAY_WITH_ON_DELIVERY', onDelivery: { paymentType: 'SODEXO_CARD' } }, lines: [{ unitSellingPrice: 10, productId: 1, name: 'A',
     items: [item('1', { coupon: { amount: { seller: 1.72, trendyol: 5 } }, promotions: [{ discountType: 'FREE_SHIPPING', amount: { seller: 3 } }, { amount: { seller: 1 } }] })] }] }));
   assert.deepEqual([go.type, go.address, go.prepaid, go.discount], ['takeaway', '', false, 272]);
@@ -113,6 +113,34 @@ test('platform iptali: bekleyen düşer, onaylanmış olan kasada uyarı verir',
   assert.equal((await s.api(`/incoming/${await ref('p3')}/seen`, {})).status, 200);
   assert.equal((await s.api('/status')).data.platform_cancels, 0);
   assert.equal(sent('/unsupplied').length, 1, 'platformun iptal ettiği sipariş geri reddedilmez');
+});
+
+test('eksik ürün çıkarılıp onaylanır, kısmi iptal platforma gider; yeni paket numarası ikinci sipariş açmaz', async () => {
+  const line2 = { unitSellingPrice: 300, productId: 2, name: 'Şefin Tabağı', items: [item('m3', { coupon: { amount: { seller: 20 } } })] };
+  fake.packages = [pkg('k1', { lines: [{ ...pkg('').lines[0], items: [item('m1', { coupon: { amount: { seller: 5 } } }), item('m2', { coupon: { amount: { seller: 7 } } })] }, line2] })]; fake.calls = [];
+  await cycle();
+  const [o] = (await s.api('/incoming')).data;
+  assert.deepEqual(o.items.map((i) => [i.line, i.removable, i.qty]), [[0, 'any', 2], [1, 'any', 1]]);
+  for (const bad of [[{ line: 0, qty: 3 }], [{ line: 9, qty: 1 }], [{ line: 0, qty: 2 }, { line: 1, qty: 1 }], [{ line: 0, qty: 1 }, { line: 0, qty: 1 }]]) assert.ok((await s.api(`/incoming/${o.id}/accept`, { missing: bad })).status >= 400);
+  const order = (await s.api(`/incoming/${o.id}/accept`, { missing: [{ line: 0, qty: 1 }] })).data;
+  assert.deepEqual([order.status, order.total, order.items.map((i) => i.qty)], ['paid', 14500 + 30000 - 500 - 2000, [1, 1]]);
+  assert.match(order.delivery_note, /Çıkarıldı: 1 × LAHMACUN/);
+  await cycle();
+  assert.deepEqual(sent('/unsupplied').map((c) => c.body), [{ packageId: 'k1', itemIdList: ['m2'], reasonId: 621 }]);
+  assert.equal(sent('/picked').length, 1);
+  fake.packages = [pkg('k2', { lines: [{ ...pkg('').lines[0], items: [item('m1')] }, line2] })]; await cycle();
+  assert.equal((await s.api('/incoming')).data.length, 0);
+  assert.deepEqual([sent('/picked').at(-1).body.packageId, sent('/unsupplied').length], ['k2', 1]);
+});
+
+test('platform kısmi iptali reddederse kasada uyarı çıkar', async () => {
+  fake.packages = [pkg('k5')]; await cycle();
+  const [o] = (await s.api('/incoming')).data;
+  await s.api(`/incoming/${o.id}/accept`, { missing: [{ line: 0, qty: 1 }] });
+  fake.fail = { path: '/unsupplied', reply: [400, { message: 'olmaz' }] }; await cycle(); fake.fail = null; await cycle();
+  assert.equal((await s.api('/status')).data.platform_notices, 1);
+  const [n] = (await s.api('/incoming/cancelled')).data; assert.match(n.notice, /bildirilemedi.*olmaz/); assert.equal(n.cancelled_at, null);
+  await s.api(`/incoming/${n.id}/seen`, {}); assert.equal((await s.api('/status')).data.platform_notices, 0);
 });
 
 test('eşleştirme elle değişir, bağlantı kaldırılır; sipariş geçmişi kalır', async () => {

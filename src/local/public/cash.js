@@ -60,7 +60,7 @@ const ACTIONS = {
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
   price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
-  fiscal_no: 'Yazarkasa fişi', invoice: 'Fatura', invoice_cancel: 'Fatura iptali', courier_call: 'Kurye çağırma', courier_cancel: 'Kurye iptali', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
+  fiscal_no: 'Yazarkasa fişi', invoice: 'Fatura', invoice_cancel: 'Fatura iptali', courier_call: 'Kurye çağırma', courier_cancel: 'Kurye iptali', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi', incoming_missing: 'Siparişten çıkarılan ürün',
 };
 function describe({ action, detail: d }) {
   if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;

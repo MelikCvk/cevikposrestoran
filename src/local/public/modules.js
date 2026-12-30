@@ -226,17 +226,32 @@ export async function loadAnalysis(main, isCurrent, from, to) {
 }
 
 // Gelen siparişler ------------------------------------------------------------------------------------
+// Elde olmayan ürünü çıkarıp kalanıyla onaylar. Neyin çıkarılabileceğini platform belirler.
+function missingDialog(o, done) {
+  const lines = new Map();
+  for (const i of o.items) { const l = lines.get(i.line) ?? { ...i, qty: 0 }; l.qty += i.qty; lines.set(i.line, l); }
+  const rows = [...lines.values()].map((l) => {
+    const max = l.removable === 'reduce' ? l.qty - 1 : l.qty;
+    const options = !l.removable || max < 1 ? [] : l.removable === 'all' ? [l.qty] : Array.from({ length: max }, (_, n) => n + 1);
+    return { line: l.line, el: options.length ? field(`${l.qty} × ${l.name}`, select([['0', 'Var'], ...options.map((n) => [String(n), n === l.qty ? 'Hiç yok' : `${n} adet eksik`])], '0')) : h('p', { class: 'muted' }, `${l.qty} × ${l.name}: çıkarılamaz`) };
+  });
+  formDialog('Eksik ürün', [h('p', { class: 'muted' }, `Kalan ürünlerle onaylanır, değişiklik ${SOURCES[o.source] ?? o.source} tarafına bildirilir.`), ...rows.map((r) => r.el)], async () => {
+    const missing = rows.map((r) => ({ line: r.line, qty: Number(r.el.querySelector('select')?.value ?? 0) })).filter((m) => m.qty);
+    await api(`/incoming/${o.id}/accept`, { missing }); done();
+  }, 'Onayla ve mutfağa gönder');
+}
 export const showIncoming = guard(async (after) => {
   const [list, cancelled] = await Promise.all([api('/incoming'), api('/incoming/cancelled')]);
   if (!list.length && !cancelled.length) { toast('Bekleyen sipariş yok'); return; }
   dialog('Gelen siparişler', (close) => {
     const act = (fn) => guard(async () => { await fn(); close(); after(); });
-    return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), cancelled.map((o) => h('section', { class: 'panel flat' }, h('b', { class: 'bad' }, `${SOURCES[o.source] ?? o.source} siparişi iptal etti`),
-      h('p', {}, `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}. Hazırlanıyorsa durdurun, ödemesini iade edip adisyonu iptal edin.`), h('button', { onclick: act(() => api(`/incoming/${o.id}/seen`, {})) }, 'Gördüm'))), list.map((o) => h('section', { class: 'panel flat' },
+    return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), cancelled.map((o) => h('section', { class: 'panel flat' }, h('b', { class: 'bad' }, `${SOURCES[o.source] ?? o.source} ${o.cancelled_at ? 'siparişi iptal etti' : 'uyarısı'}`),
+      h('p', {}, o.cancelled_at ? `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}. Hazırlanıyorsa durdurun, ödemesini iade edip adisyonu iptal edin.` : `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}: ${o.notice}`), h('button', { onclick: act(() => api(`/incoming/${o.id}/seen`, {})) }, 'Gördüm'))), list.map((o) => h('section', { class: 'panel flat' },
       h('div', { class: 'spread' }, h('b', {}, o.table_name ?? `${o.type === 'delivery' ? 'Paket' : 'Gel-al'}: ${o.name}`), h('span', { class: 'muted' }, `${SOURCES[o.source] ?? o.source}, ${clock(o.created_at)}`)),
       o.items.map((i) => h('div', {}, `${i.qty} × ${i.name ?? 'Silinmiş ürün'}`, h('span', { class: 'muted' }, [i.options?.filter(Boolean).join(', '), i.note].filter(Boolean).map((x) => ` · ${x}`).join('')))),
       h('p', { class: 'muted' }, [phone(o.phone), o.address, o.note].filter(Boolean).join(' · ')),
       h('div', { class: 'spread' }, h('span', {}, o.prepaid ? 'Ödendi' : 'Ödeme alınacak'), h('b', { class: 'num' }, tl(o.total))),
+      o.items.some((i) => i.removable) && [...new Set(o.items.map((i) => i.line))].length + o.items.reduce((a, i) => a + i.qty, 0) > 2 ? h('button', { class: 'quiet', onclick: () => missingDialog(o, () => { close(); after(); }) }, 'Eksik ürün var') : null,
       h('div', { class: 'actions' }, h('button', { class: 'danger', onclick: () => { const reason = select(['Restoran yoğun', 'Ürün tükendi', 'Teslimat bölgesi dışında', 'Geçersiz sipariş'].map((x) => [x, x])); formDialog('Siparişi reddet', [field('Sebep', reason)], async () => { await api(`/incoming/${o.id}/reject`, { reason: reason.value }); close(); after(); }, 'Reddet'); } }, 'Reddet'),
         h('button', { class: 'primary', onclick: act(() => api(`/incoming/${o.id}/accept`, {})) }, 'Onayla ve mutfağa gönder')))),
     h('button', { class: 'quiet', onclick: close }, 'Kapat'));

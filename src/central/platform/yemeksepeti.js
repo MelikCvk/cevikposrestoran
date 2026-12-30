@@ -18,6 +18,8 @@ export function verifyToken(header, secret) {
   } catch { return false; }
 }
 
+// Ürün bulunmadığında ne yapılabileceğini müşteri seçer; kodu olmayan ürün değiştirilemez.
+const removable = (p) => (p.remoteCode && { REMOVE: 'all', REDUCE_QUANTITY: 'reduce' }[p.itemUnavailabilityHandling]) || null;
 const toppings = (list) => (list ?? []).flatMap((t) => [Number(t.quantity) > 1 ? `${t.quantity} × ${t.name}` : t.name, ...toppings(t.children)]).filter(Boolean);
 export function parseOrder(o) {
   const rider = o.expeditionType === 'delivery' && !!o.delivery?.riderPickupTime; // Yemeksepeti kuryesi
@@ -30,7 +32,7 @@ export function parseOrder(o) {
   const fits = (sum) => sum - discounts + fees === grand;
   const sum = lines.reduce((a, l) => a + l.paid, 0); const multiplied = lines.reduce((a, l) => a + l.paid * l.qty, 0);
   const unit = !fits(sum) && fits(multiplied);
-  const items = lines.flatMap(({ p, qty, paid }) => splitLine(unit ? paid * qty : paid, qty).map((x) => ({ ...x, external_id: String(p.remoteCode || `ys:${p.id}`), name: p.name, extras: toppings(p.selectedToppings), note: (p.comment ?? '').slice(0, 200) })));
+  const items = lines.flatMap(({ p, qty, paid }, n) => splitLine(unit ? paid * qty : paid, qty).map((x) => ({ ...x, line: n, removable: removable(p), external_id: String(p.remoteCode || `ys:${p.id}`), name: p.name, extras: toppings(p.selectedToppings), note: (p.comment ?? '').slice(0, 200) })));
   const a = o.delivery?.address ?? {}; const paid = o.payment?.status === 'paid'; const tl = (v) => `${(money(v) / 100).toFixed(2).replace('.', ',')} TL`;
   const vendor = (o.discounts ?? []).flatMap((d) => d.sponsorships ?? []).filter((x) => x.sponsor === 'VENDOR').reduce((s, x) => s + money(x.amount), 0);
   const collect = o.price?.collectFromCustomer || o.price?.grandTotal;
@@ -44,7 +46,7 @@ export function parseOrder(o) {
       rider ? 'Yemeksepeti kuryesi alacak' : !own && 'Müşteri gelip alacak', own && o.customer?.mobilePhone && `Telefon: ${o.customer.mobilePhone}`,
       o.corporateTaxId && `Vergi no: ${o.corporateTaxId}`, `Sipariş no ${o.code}`]).slice(0, 600),
     prepaid: paid, items, discount: Math.min(vendor, items.reduce((s, i) => s + i.unit_price * i.qty, 0)),
-    data: { own, rider, due: o.delivery?.expectedDeliveryTime ?? o.pickup?.pickupTime ?? null, urls: { ready: o.callbackUrls?.orderPreparedUrl ?? null, picked: o.callbackUrls?.orderPickedUpUrl ?? null } },
+    data: { own, rider, lines: lines.map(({ p, qty }) => ({ id: String(p.id), code: p.remoteCode ?? null, qty })), due: o.delivery?.expectedDeliveryTime ?? o.pickup?.pickupTime ?? null, urls: { ready: o.callbackUrls?.orderPreparedUrl ?? null, picked: o.callbackUrls?.orderPickedUpUrl ?? null } },
   };
 }
 
@@ -81,7 +83,11 @@ export function yemeksepeti({ base = TEST } = {}) {
     async check(c) { await token(c, true); },
     accept: (c, o) => status(c, o, { status: 'order_accepted', remoteOrderId: o.id,
       // Belgeye göre kabul saati gönderim anından en az 2 dakika sonra olmalı.
-      acceptanceTime: new Date(Math.max(Date.parse(o.data.due ?? '') || Date.now() + o.prep_minutes * 60_000, Date.now() + 180_000)).toISOString() }),
+      acceptanceTime: new Date(Math.max(Date.parse(o.data.due ?? '') || Date.now() + o.prep_minutes * 60_000, Date.now() + 180_000)).toISOString(),
+      ...(o.missing?.length && { modifications: { products: o.missing.map((m) => {
+        const p = o.data.lines[m.line]; const left = p.qty - m.qty; const item = { id: p.id, remoteCode: p.code };
+        return left ? { ...item, quantity: String(left), modification: { type: 'CHANGE', properties: ['quantity'] } } : { ...item, modification: { type: 'REMOVAL' } };
+      }) } }) }),
     async ready(c, o) {
       if (!o.data.rider || !o.data.urls.ready) return;
       await call(c, `/v2/orders/${line(o.ref)}/preparation-completed`, 'POST').catch((e) => { if (e.status === 409) e.permanent = true; throw e; });

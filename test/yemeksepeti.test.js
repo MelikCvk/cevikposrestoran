@@ -88,6 +88,26 @@ test('Yemeksepeti kuryesinde hazır bildirimi gider, çakışma yeniden denenir'
   assert.deepEqual(calls.map((c) => c.path), ['POST /v2/order/status/t2', 'POST /v2/orders/t2/preparation-completed']);
 });
 
+test('eksik ürün müşterinin seçtiği kurala göre çıkarılır ve onayla birlikte bildirilir', async () => {
+  const p = (id, qty, paid, rule) => ({ id, name: `Ürün ${id}`, paidPrice: paid, quantity: String(qty), remoteCode: `kod-${id}`, itemUnavailabilityHandling: rule });
+  const body = order('t9', { price: { grandTotal: '585.00', deliveryFees: [{ value: 15 }] }, products: [p('a', 3, '100.00', 'REDUCE_QUANTITY'), p('b', 2, '200.00', 'REMOVE'), p('c', 1, '300.00', 'CANCEL_ORDER')] });
+  const id = (await dispatch(body)).data.remoteResponse.remoteOrderId; await cycle();
+  const [i] = (await s.api('/incoming')).data;
+  assert.deepEqual(i.items.map((x) => [x.line, x.removable, x.qty]), [[0, 'reduce', 2], [0, 'reduce', 1], [1, 'all', 2], [2, null, 1]]);
+  for (const bad of [{ line: 0, qty: 3 }, { line: 1, qty: 1 }, { line: 2, qty: 1 }]) assert.equal((await s.api(`/incoming/${i.id}/accept`, { missing: [bad] })).status, 409);
+  const o = (await s.api(`/incoming/${i.id}/accept`, { missing: [{ line: 0, qty: 2 }, { line: 1, qty: 2 }] })).data;
+  assert.equal(o.status, 'paid'); assert.deepEqual(o.items.map((x) => [x.product_name, x.qty]), [['Ürün a', 1], ['Ürün c', 1]]);
+  calls.length = 0; await cycle();
+  assert.deepEqual(calls.find((c) => c.path.endsWith('/status/t9')).body.modifications, { products: [
+    { id: 'a', remoteCode: 'kod-a', quantity: '1', modification: { type: 'CHANGE', properties: ['quantity'] } }, { id: 'b', remoteCode: 'kod-b', modification: { type: 'REMOVAL' } }] });
+  const url = `/api/platform/yemeksepeti/remoteId/${s.branchId}/remoteOrder/${id}/posOrderStatus`; const send = (b) => s.web(url, { method: 'PUT', body: b, headers: { authorization: jwt(creds.secret) } });
+  const notice = async () => (await s.api('/incoming/cancelled')).data[0]?.notice;
+  await send({ status: 'PRODUCT_ORDER_MODIFICATION_SUCCESSFUL', message: '', updatedOrder: order('t9', { discounts: [], price: { grandTotal: String(o.total / 100) }, products: [{ id: 'c', name: 'C', quantity: '1', paidPrice: String(o.total / 100) }] }) }); await cycle();
+  assert.equal(await notice(), undefined, 'tutar aynıysa uyarı çıkmaz');
+  await send({ status: 'PRODUCT_ORDER_MODIFICATION_FAILED', message: 'UNKNOWN_PRODUCT_ID' }); await cycle();
+  assert.match(await notice(), /UNKNOWN_PRODUCT_ID/);
+});
+
 test('iptal bildirimi kasaya ulaşır; tükenen ürün kapanır', async () => {
   const id = (await dispatch(order('t3'))).data.remoteResponse.remoteOrderId; await cycle();
   const url = `/api/platform/yemeksepeti/remoteId/${s.branchId}/remoteOrder/${id}/posOrderStatus`; const headers = { authorization: jwt(creds.secret) };

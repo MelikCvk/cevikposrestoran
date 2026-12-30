@@ -18,7 +18,7 @@ function read(parse, body) {
   } catch (e) { console.error('Platform siparişi okunamadı:', e.message); return null; }
 }
 
-export function mountHooks(app, { db, key, ready, receive, cancel, unsealOr }) {
+export function mountHooks(app, { db, key, ready, receive, cancel, notice, unsealOr }) {
   const json = express.json({ limit: '500kb' });
   const linkBy = async (column, platform, value) => (await db.query(`select l.* from platform_links l join restaurants r on r.id = l.restaurant_id where l.${column} = $1 and l.platform = $2 and l.active and r.active`, [value, platform])).rows[0];
 
@@ -35,9 +35,14 @@ export function mountHooks(app, { db, key, ready, receive, cancel, unsealOr }) {
     res.json({ remoteResponse: { remoteOrderId: await receive(req.link, o) } });
   });
   ys.put('/remoteId/:remote/remoteOrder/:order/posOrderStatus', signed, json, async (req, res) => {
-    const o = UUID.test(req.params.order) && (await db.query(`select external_ref from web_orders where id = $1 and restaurant_id = $2 and source = 'yemeksepeti'`, [req.params.order, req.link.restaurant_id])).rows[0];
+    const o = UUID.test(req.params.order) && (await db.query(`select w.id, w.external_ref, (select x.total from orders x where x.restaurant_id = w.restaurant_id and x.order_no = w.order_no) total from web_orders w where w.id = $1 and w.restaurant_id = $2 and source = 'yemeksepeti'`, [req.params.order, req.link.restaurant_id])).rows[0];
     if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
     if (req.body?.status === 'ORDER_CANCELLED') await cancel(req.link, o.external_ref);
+    if (req.body?.status === 'PRODUCT_ORDER_MODIFICATION_FAILED') await notice(req.link, o.id, `Yemeksepeti eksik ürün değişikliğini kabul etmedi (${String(req.body.message ?? '').slice(0, 100)}). Yemeksepeti ekranından bildirin.`);
+    if (req.body?.status === 'PRODUCT_ORDER_MODIFICATION_SUCCESSFUL') {
+      const now = read(parseYemeksepeti, req.body.updatedOrder); const total = now && now.items.reduce((a, i) => a + i.qty * i.unit_price, 0) - now.discount;
+      if (now && total !== o.total) await notice(req.link, o.id, `Yemeksepeti eksik ürünü çıkardı, yeni tutar ${(total / 100).toFixed(2).replace('.', ',')} TL. Adisyondaki tutarla karşılaştırın.`);
+    }
     res.json({ ok: true });
   });
   ys.put('/remoteId/:remote/availability', signed, json, (req, res) => res.json({ ok: true }));

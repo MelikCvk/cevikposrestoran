@@ -70,6 +70,9 @@ test('kurye hesabı ve muhasebe dosyası', async () => {
   const k = (await s.api('/delivery')).data.summary[0];
   assert.deepEqual([k.to_collect, k.cash, k.packages], [0, 14000, 1]);
   const journal = (await s.api('/reports/journal')).data.replace('\ufeff', '').split('\r\n').slice(1).map((l) => l.slice(1, -1).split('";"')); const sum = (n) => journal.reduce((a, r) => a + Math.round(Number(r[n].replace(',', '.') || 0) * 100), 0);
+  const row = (t) => journal.filter((r) => r[3].startsWith(t)).map((r) => [r[2], r[4], r[5]]);
+  assert.deepEqual(row('Kapora iadesi'), [['100.01', '', '10,00'], ['120.01', '10,00', '']]);
+  assert.deepEqual(row('Kapora ('), [['100.01', '20010,00', '']]); assert.equal(row('Veresiye tahsilatı (Kart)').length, 1);
   assert.ok(sum(4) > 0); assert.equal(sum(4), sum(5), 'yevmiye fişinde borç ve alacak denk');
   const csv = (await s.api('/reports/accounting')).data;
   const num = (v) => Math.round(Number(v.replaceAll('"', '').replace(',', '.')) * 100);

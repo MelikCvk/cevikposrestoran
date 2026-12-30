@@ -17,7 +17,7 @@ const sellerDiscount = (item) => [item.coupon, ...(item.promotions ?? []).filter
 export function parseOrder(p) {
   const own = p.deliveryType === 'STORE' && !p.storePickupSelected; // teslimatı restoranın kuryesi yapar
   const live = (p.lines ?? []).map((l) => ({ ...l, items: (l.items ?? []).filter((i) => !i.isCancelled) })).filter((l) => l.items.length);
-  const items = live.map((l) => ({ external_id: String(l.productId), name: l.name, qty: l.items.length, unit_price: kurus(l.unitSellingPrice ?? l.price), extras: extrasOf(l) }));
+  const items = live.map((l, n) => ({ external_id: String(l.productId), name: l.name, qty: l.items.length, unit_price: kurus(l.unitSellingPrice ?? l.price), extras: extrasOf(l), line: n, removable: 'any', unit_discounts: l.items.map(sellerDiscount) }));
   const a = p.address ?? {};
   const cash = p.payment?.paymentType === 'PAY_WITH_ON_DELIVERY';
   const call = a.phone || p.callCenterPhone;
@@ -31,7 +31,7 @@ export function parseOrder(p) {
       p.storePickupSelected ? 'Müşteri gelip alacak' : !own && 'Trendyol kuryesi alacak',
       own && call && `Müşteriyi arama: ${call}, kod ${a.pinCode ?? p.orderNumber}`, `Sipariş no ${p.orderNumber}`]).slice(0, 600),
     prepaid: !cash, items, discount: live.flatMap((l) => l.items).reduce((s, i) => s + sellerDiscount(i), 0),
-    data: { own, items: live.flatMap((l) => l.items.map((i) => i.packageItemId)) },
+    data: { own, items: live.flatMap((l) => l.items.map((i) => i.packageItemId)), lines: live.map((l) => l.items.map((i) => i.packageItemId)) },
   };
 }
 
@@ -63,6 +63,8 @@ export function trendyol({ base = BASE } = {}) {
     },
     setProduct: (c, id, on) => put(c, `${menu(c)}/${line(id)}/status`, { status: on ? 'ACTIVE' : 'PASSIVE' }),
     accept: (c, o) => put(c, `${orders(c)}/picked`, { packageId: o.ref, preparationTime: o.prep_minutes }),
+    // Kısmi iptal: çıkarılan adetlerin kimlikleri, satırın sonundan başlayarak. 621 = tedarik problemi.
+    missing: (c, o) => put(c, `${orders(c)}/unsupplied`, { packageId: o.ref, itemIdList: o.missing.flatMap((m) => o.data.lines[m.line].slice(-m.qty)), reasonId: 621 }),
     ready: (c, o) => put(c, `${orders(c)}/invoiced`, { packageId: o.ref }),
     on_way: (c, o) => o.data.own && put(c, `${orders(c)}/${line(o.ref)}/manual-shipped`, {}),
     delivered: (c, o) => o.data.own && put(c, `${orders(c)}/${line(o.ref)}/manual-delivered`, {}),

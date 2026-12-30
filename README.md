@@ -70,7 +70,7 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 - **Patron sayfası (`/patron/`):** Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
 - **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Garson tableti** bağlantı kodu kasadadır.
-- **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`.
+- **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`, satış için `belgeler/fiyat-onerisi.md`, destek için `belgeler/destek-duzeni.md`, tanıtım sayfası için `tanitim/` (iletişim bilgisi eklenmeli).
 
 ### Yemek platformları
 
@@ -84,6 +84,8 @@ Bağlantı merkezdedir: panelde **Yemek platformları > Platform bağla**. Sipar
 
 Yemeksepeti ve Getir siparişi sizin sunucunuza gönderir: alan adı ve HTTPS şarttır. Önce **Test** ortamıyla bağlayın. Getir, durum bildirimleri arasında en az bir dakika ister; "hazır" bildirimi bu yüzden gecikebilir.
 
+**Eksik ürün:** Gelen siparişte **Eksik ürün var** denirse ürün çıkarılır, kalanla onaylanır ve platforma bildirilir. Trendyol'da istenen adet çıkar; Yemeksepeti'nde müşterinin izin verdiği ürünler çıkar. Getir'de yoktur. Platform değişikliği kabul etmezse kasada uyarı çıkar. Migros Yemek'in açık geliştirici belgesi yoktur; firmadan belge alınınca eklenir.
+
 ### Yazarkasa, e-Fatura ve kurye firması
 
 Hepsi kasada **Ayarlar** ekranındadır. Anahtarlar yalnız o bilgisayarda (ve yedeğinde) durur, ekrana geri gösterilmez, merkeze gitmez.
@@ -91,7 +93,7 @@ Hepsi kasada **Ayarlar** ekranındadır. Anahtarlar yalnız o bilgisayarda (ve y
 - **Yazarkasa:** [Token başvurusu](https://developer.tokeninc.com/token-developer-portal-1/partner-and-isyeri-basvuru-sureci/surec-bilgilendirmesi) ve [test onayı](https://developer.tokeninc.com/token-developer-portal-1/x-platform/token-x-connect-wire/test-and-onay/test-surecimiz) gerekir. Token'ın verdiği 64 bit dosyaları `C:\ProgramData\CevikPOS\yazarkasa` klasörüne kopyalayın, cihazda **TokenX Connect (Kablolu)** ekranını açın. "Deneme cihazı" gerçek fiş basmaz.
 - **e-Fatura:** [Nilvera](https://developer.nilvera.com/) üyeliği ve API anahtarı gerekir. Hesap kapanınca **Kasa > Fatura kes**. Alıcı mükellefse e-Fatura, değilse e-Arşiv kesilir. İnternet yoksa sırada bekler. Aynı satışa hem fiş hem fatura kesilmez; yazarkasa bağlıysa ödeme alırken **Fatura kesilecek** işaretlenir.
 - **Vigo:** [Vigo iş ortaklığı](https://developers.vigo.ist/docs) ve onaylı alım noktası gerekir. Paket ekranında **Vigo çağır**.
-- **Yevmiye fişi:** Raporlar ekranından CSV iner; hesap kodlarını muhasebeciniz söyler (**Hesap kodları**). Muhasebe programına Excel aktarımıyla alınır. Sonradan alınan veresiye tahsilatı ve kapora dosyada yoktur.
+- **Yevmiye fişi:** Raporlar ekranından CSV iner; hesap kodlarını muhasebeciniz söyler (**Hesap kodları**). Muhasebe programına Excel aktarımıyla alınır. Veresiye tahsilatı ve kapora da dosyadadır; ikisi de Veresiye hesabına alacak yazılır, muhasebeci kaporayı isterse avans hesabına aktarır.
 
 ### Diğer platformlar için sipariş API'si
 

@@ -9,7 +9,7 @@ import { mountHooks, getirKey } from './kancalar.js';
 
 export const ADAPTERS = { trendyol: trendyol(), yemeksepeti: yemeksepeti(), getir: getir() };
 const MENU_EVERY = '6 hours';
-const STEPS = ['accept', 'ready', 'on_way', 'delivered'];
+const STEPS = ['accept', 'missing', 'ready', 'on_way', 'delivered'];
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters = ADAPTERS } = {}) {
@@ -20,6 +20,12 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
     const known = async () => (await db.query('select id from web_orders where restaurant_id = $1 and source = $2 and external_ref = $3', [l.restaurant_id, l.platform, o.ref])).rows[0]?.id;
     const old = await known();
     if (old) return old;
+    // Kısmi iptalden sonra platform kalan ürünleri yeni paket numarasıyla gösterirse aynı sipariş sayılır.
+    if (Array.isArray(o.data?.items)) {
+      const same = (await db.query(`update web_orders set external_ref = $3, platform_sent = '{missing}' where id = (select id from web_orders where restaurant_id = $1 and source = $2 and platform_missing is not null
+        and created_at > now() - interval '1 day' and platform_data->'items' @> $4::jsonb order by created_at desc limit 1) returning id`, [l.restaurant_id, l.platform, o.ref, JSON.stringify(o.data.items)])).rows[0];
+      if (same) return same.id;
+    }
     if (!o.items.length) throw new Error('Siparişte ürün yok');
     const ids = [...new Set(o.items.map((i) => i.external_id))];
     for (const id of ids) {
@@ -42,6 +48,8 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
     const direct = await db.query(`update web_orders set status = 'rejected', reason = 'Platform iptal etti', payload = null where id = $1 and status = 'pending' and pulled_at is null`, [o.id]);
     if (!direct.rowCount) await db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'incoming_cancel', $2)`, [l.restaurant_id, JSON.stringify({ id: o.id })]);
   }
+  // Kasada kasiyerin görmesi gereken uyarı.
+  const notice = (l, id, text) => db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'incoming_notice', $2)`, [l.restaurant_id, JSON.stringify({ id, text })]);
   const matchByName = (l) => db.query(
     `update platform_products x set product_id = (select p.id from products p where p.restaurant_id = x.restaurant_id and p.active and (p.id::text = x.external_id or lower(translate(p.name, 'İI', 'iı')) = lower(translate(x.name, 'İI', 'iı'))) order by p.id::text = x.external_id desc, p.id limit 1)
      where x.restaurant_id = $1 and x.platform = $2 and x.product_id is null and not x.manual`, [l.restaurant_id, l.platform]);
@@ -59,7 +67,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
   // Şubedeki durumu platforma sırayla bildirir. Her adım bir kez başarılı olunca işaretlenir.
   async function report(l, a, c) {
     const { rows } = await db.query(
-      `select w.id, w.external_ref ref, w.status, w.reason, w.platform_data data, w.platform_sent sent, o.status order_status, o.delivery_status,
+      `select w.id, w.external_ref ref, w.status, w.reason, w.platform_data data, w.platform_sent sent, w.platform_missing missing, o.status order_status, o.delivery_status,
          w.status = 'accepted' and (o.delivery_status in ('on_way', 'delivered') or $4 and o.opened_at < now() - make_interval(mins => $3)
            or exists (select 1 from order_items i where i.restaurant_id = o.restaurant_id and i.order_id = o.id and i.status <> 'void')
              and not exists (select 1 from order_items i where i.restaurant_id = o.restaurant_id and i.order_id = o.id and i.status <> 'void' and i.kitchen_status <> 'ready')) is_ready
@@ -70,16 +78,17 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
       [l.restaurant_id, l.platform, l.prep_minutes, l.auto_ready]);
     for (const w of rows) {
       const cancelled = w.status === 'rejected' || w.order_status === 'cancelled';
-      const want = cancelled ? ['reject'] : STEPS.slice(0, w.delivery_status === 'delivered' ? 4 : w.delivery_status === 'on_way' || (w.is_ready && w.data.handover) ? 3 : w.is_ready ? 2 : 1);
+      const want = cancelled ? ['reject'] : STEPS.slice(0, w.delivery_status === 'delivered' ? 5 : w.delivery_status === 'on_way' || (w.is_ready && w.data.handover) ? 4 : w.is_ready ? 3 : 2).filter((s) => s !== 'missing' || (a.missing && w.missing?.length));
       for (const step of want.filter((s) => !w.sent.includes(s))) {
         let error = null; let sent;
-        try { sent = await a[step]?.(c, { id: w.id, ref: w.ref, data: w.data, reason: w.reason, prep_minutes: l.prep_minutes }); } catch (e) {
+        try { sent = await a[step]?.(c, { id: w.id, ref: w.ref, data: w.data, reason: w.reason, missing: w.missing, prep_minutes: l.prep_minutes }); } catch (e) {
           error = e.message;
           if (!e.permanent) {
             await db.query(`update web_orders set platform_error = $2, platform_retry_at = now() + make_interval(secs => $3) where id = $1`, [w.id, error, a.gap ?? 20]);
             if (e.status === 401) throw e;
             break;
           }
+          if (w.missing?.length && ['accept', 'missing'].includes(step)) await notice(l, w.id, `Eksik ürün platforma bildirilemedi (${e.message}). Platformun kendi ekranından bildirin.`);
         }
         const wait = a.gap && sent !== false;
         await db.query('update web_orders set platform_sent = array_append(platform_sent, $2), platform_error = coalesce($3, platform_error), platform_retry_at = now() + make_interval(secs => $4) where id = $1', [w.id, step, error, wait ? a.gap : 0]);
@@ -131,7 +140,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
   return {
     tick,
     start(ms = 10_000) { const t = setInterval(() => tick().catch((e) => console.error('Platform:', e.message)), ms); t.unref(); return () => clearInterval(t); },
-    mountHooks: (app) => mountHooks(app, { db, key, ready, receive, cancel, unsealOr }),
+    mountHooks: (app) => mountHooks(app, { db, key, ready, receive, cancel, notice, unsealOr }),
     mountPanel(app) {
       const json = express.json({ limit: '100kb' });
       app.get('/api/panel/platforms', async (req, res) => {

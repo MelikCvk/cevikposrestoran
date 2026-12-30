@@ -192,11 +192,35 @@ async function createOrder(c, { type, customer, label, phone, address = '', note
     [type, type === 'delivery' ? 'Paket' : 'Gel-al', customer?.id, label ?? '', phone ?? '', address, note, source, type === 'delivery' ? 'preparing' : null, user.id])).rows[0].id;
 }
 
+// Onaylanırken elde olmadığı söylenen ürünleri siparişten çıkarır. Neyin çıkarılabileceğini platform belirler:
+// 'any' istenen adet, 'reduce' en az bir adet kalmalı, 'all' satırın tamamı.
+export function withoutMissing(o, missing) {
+  if (!Array.isArray(missing) || !missing.length) return { ...o, missing: null };
+  const want = new Map(missing.map((m) => [m?.line, int(m?.qty, 1, 999, 'adet')]));
+  if (want.size !== missing.length || missing.length > 100) throw new HttpError(400, 'Eksik ürün listesi hatalı');
+  const left = new Map(want); const items = []; let cut = 0; const removed = [];
+  for (const [line, qty] of want) {
+    const group = o.items.filter((i) => Number.isInteger(line) && i.line === line); const total = group.reduce((a, i) => a + i.qty, 0); const kind = group[0]?.removable;
+    if (!kind) throw new HttpError(409, 'Bu ürün siparişten çıkarılamaz. Müşteriyi arayın veya siparişi reddedin.');
+    if (qty > total || (kind === 'all' && qty !== total) || (kind === 'reduce' && qty === total)) throw new HttpError(409, kind === 'reduce' ? 'Bu ürünün adedi azaltılabilir ama tamamı çıkarılamaz' : kind === 'all' ? 'Bu ürünün ancak tamamı çıkarılabilir' : 'Adet siparişten fazla');
+  }
+  for (const i of [...o.items].reverse()) {
+    const n = Math.min(i.qty, left.get(i.line) ?? 0);
+    if (n) { left.set(i.line, left.get(i.line) - n); removed.push(`${n} × ${i.name}`); cut += (i.unit_discounts ?? []).slice(-n).reduce((a, d) => a + d, 0); }
+    if (i.qty > n) items.unshift({ ...i, qty: i.qty - n });
+  }
+  if (!items.length) throw new HttpError(409, 'Siparişte ürün kalmıyor. Siparişi reddedin.');
+  const sum = (list) => list.reduce((a, i) => a + i.qty * i.unit_price, 0);
+  const discount = o.items.some((i) => i.unit_discounts) ? Math.max(0, o.discount - cut) : Math.round((o.discount * sum(items)) / Math.max(1, sum(o.items)));
+  return { ...o, items, discount, missing: missing.map(({ line, qty }) => ({ line, qty })), note: `Çıkarıldı: ${removed.reverse().join(', ')}\n${o.note}`.slice(0, 600), removed };
+}
+
 // QR, kiosk, web veya platform siparişini adisyona çevirip mutfağa gönderir.
-export const acceptIncoming = (db, id, user) => withTx(db, async (c) => {
-  const o = (await c.query('select * from incoming_orders where id = $1 for update', [id])).rows[0];
-  if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
-  if (o.status !== 'pending') throw new HttpError(409, 'Sipariş zaten işlenmiş');
+export const acceptIncoming = (db, id, user, missing) => withTx(db, async (c) => {
+  const row = (await c.query('select * from incoming_orders where id = $1 for update', [id])).rows[0];
+  if (!row) throw new HttpError(404, 'Sipariş bulunamadı');
+  if (row.status !== 'pending') throw new HttpError(409, 'Sipariş zaten işlenmiş');
+  const o = withoutMissing(row, missing);
   let orderId;
   if (o.type === 'table') {
     const table = (await c.query('select * from dining_tables where id = $1 and active for update', [o.table_id])).rows[0];
@@ -222,7 +246,8 @@ export const acceptIncoming = (db, id, user) => withTx(db, async (c) => {
     if (total > paid) await insertPayment(c, { order_id: orderId, method: 'online', detail: o.source, amount: total - paid, shift_id: (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0]?.id, user });
     await settle(c, order, user);
   }
-  await c.query(`update incoming_orders set status = 'accepted', order_id = $2 where id = $1`, [id, orderId]);
+  await c.query(`update incoming_orders set status = 'accepted', order_id = $2, missing = $3 where id = $1`, [id, orderId, o.missing && JSON.stringify(o.missing)]);
+  if (o.missing) await audit(c, { user }, 'incoming_missing', orderId, { table: o.name, reason: o.removed.join(', ') });
   return orderView(c, orderId);
 });
 

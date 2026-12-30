@@ -9,7 +9,11 @@ async function runCommand(db, { type, payload }) {
   if (type === 'incoming_cancel') {
     const r = await db.query(`update incoming_orders set status = 'rejected', reason = 'Platform iptal etti' where id = $1 and status = 'pending'`, [payload.id]);
     // Mutfağa gitmiş sipariş kendiliğinden silinmez; kasada uyarı çıkar, kararı kasiyer verir.
-    if (!r.rowCount) await db.query(`update incoming_orders set cancelled_at = now() where id = $1 and status = 'accepted' and cancelled_at is null`, [payload.id]);
+    if (!r.rowCount) await db.query(`update incoming_orders set cancelled_at = now(), cancel_seen = false where id = $1 and status = 'accepted' and cancelled_at is null`, [payload.id]);
+    return;
+  }
+  if (type === 'incoming_notice') {
+    await db.query('update incoming_orders set notice = $2, cancel_seen = false where id = $1 and cancelled_at is null', [payload.id, String(payload.text).slice(0, 300)]);
     return;
   }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
@@ -45,7 +49,7 @@ export async function pollInbox({ db, url, apiKey }) {
     const error = await runCommand(db, c).then(() => null, (e) => e.message);
     commandResults.push({ id: c.id, error });
   }
-  const done = (await db.query(`select i.id, i.status, i.reason, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
+  const done = (await db.query(`select i.id, i.status, i.reason, i.missing, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
     where i.status <> 'pending' and not i.reported and i.source <> 'kiosk' limit 200`)).rows;
   if (orders.length || commands.length || done.length) {
     await call('/api/sync/inbox/ack', { pulled: orders.map((o) => o.id), statuses: done, commands: commandResults });
