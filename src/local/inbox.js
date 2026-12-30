@@ -27,9 +27,16 @@ async function runCommand(db, { type, payload }) {
 export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
-  const { slug } = await call('/api/sync/profile', { name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
+  const images = (await db.query('select product_id id, hash from product_images')).rows;
+  const { slug, paid_until: paidUntil = null, missing_images: missing = [] } = await call('/api/sync/profile', { images, name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
+  await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
+  for (const id of missing) {
+    const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];
+    // Tek bir fotoğraf yüzünden sipariş alımı durmasın.
+    if (r) await call('/api/sync/images', { id, data: r.data.toString('base64') }).catch((e) => console.error('Fotoğraf gönderilemedi:', e.message));
+  }
   const { orders, commands } = await call('/api/sync/inbox');
   const commandResults = [];
   for (const o of orders) await saveIncoming(db, { ...o.payload, id: o.id, source: o.source, external_ref: o.external_ref });

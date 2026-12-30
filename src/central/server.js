@@ -12,9 +12,9 @@ createCentralApp(db, { panelPassword: process.env.PANEL_PASSWORD })
     if (err) throw err;
     console.log(`Merkez hazır: http://${host}:${port}`);
   });
-// BACKUP_DIR verilirse her gün yedek alınır. Güncelleme paketleri yedeğe girmez.
+// BACKUP_DIR verilirse her gün yedek alınır. Güncelleme paketleri ve şubelerin yeniden gönderdiği fotoğraflar yedeğe girmez.
 if (process.env.BACKUP_DIR) {
-  const run = () => dailyBackup(db, { dir: process.env.BACKUP_DIR, dir2: process.env.BACKUP_DIR2, app: 'merkez', exclude: ['releases'], keep: 30 })
+  const run = () => dailyBackup(db, { dir: process.env.BACKUP_DIR, dir2: process.env.BACKUP_DIR2, app: 'merkez', exclude: ['releases', 'owner_sessions', 'product_images'], keep: 30 })
     .catch((e) => console.error('Yedek alınamadı:', e.message));
   run();
   setInterval(run, 3600_000);

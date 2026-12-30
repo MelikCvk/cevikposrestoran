@@ -18,7 +18,7 @@ if (command === 'hazirla') { // veritabanı yoksa oluşturur
   await admin.end();
 } else if (command === 'al') {
   const db = createPool(url);
-  console.log(await createBackup(db, { dir: path || 'yedek', app, exclude: central ? ['releases'] : ['sessions', 'print_jobs'], tag: process.env.POS_YEDEK_ETIKET || '' }));
+  console.log(await createBackup(db, { dir: path || 'yedek', app, exclude: central ? ['releases', 'owner_sessions', 'product_images'] : ['sessions', 'print_jobs'], tag: process.env.POS_YEDEK_ETIKET || '' }));
   await db.end();
 } else if (command === 'geri' && path) {
   const { old } = await restoreBackup({ url, file: path, migrationsDir, app });

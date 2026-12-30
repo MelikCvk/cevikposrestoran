@@ -1,3 +1,4 @@
+import { parseImage } from '../shared/image.js';
 import { isAbsolute } from 'node:path';
 import { HttpError, withTx } from '../shared/util.js';
 import { uuid, optUuid, int, text, audit, getSettings, DEFAULT_SETTINGS } from './lib.js';
@@ -26,7 +27,7 @@ export function mountAdmin(app, db) {
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en, printer_id from categories order by sort, name'),
-      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en from products order by name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, (select hash from product_images where product_id = products.id) image from products order by name'),
     ]);
     res.json({ categories: categories.rows, products: products.rows });
   });
@@ -55,6 +56,13 @@ export function mountAdmin(app, db) {
   app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));
   app.put('/api/products/:id', need('menu'), async (req, res) => res.json(await saveProduct(req, uuid(req.params.id))));
 
+  app.put('/api/products/:id/image', need('menu'), async (req, res) => {
+    const id = uuid(req.params.id);
+    if (!(await db.query('select 1 from products where id = $1', [id])).rowCount) throw new HttpError(404, 'Ürün bulunamadı');
+    if (req.body?.data === null) await db.query('delete from product_images where product_id = $1', [id]);
+    else { const { data, hash } = parseImage(req.body?.data); await db.query('insert into product_images values ($1, $2, $3) on conflict (product_id) do update set hash = excluded.hash, data = excluded.data', [id, hash, data]); }
+    res.json({ ok: true });
+  });
   app.post('/api/products/:id/sold-out', need('order'), async (req, res) => res.json(mustExist(
     await db.query('update products set sold_out = $2 where id = $1 returning id', [uuid(req.params.id), req.body?.sold_out === true]), 'Ürün')));
 

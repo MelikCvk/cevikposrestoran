@@ -3,6 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
+import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { rateLimit } from '../shared/incoming.js';
 import { HttpError, withTx, errorHandler, BUSINESS_DAY_SQL } from '../shared/util.js';
 
@@ -106,6 +107,7 @@ export function createCentralApp(db, { panelPassword }) {
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
+  mountOwner(app, db);
 
   // --- Yönetim paneli ---
   const failures = rateLimit(10, 60_000, true);
@@ -187,6 +189,7 @@ export function createCentralApp(db, { panelPassword }) {
     [name, price, active, req.body.restaurant_ids.map(branchId)]);
     res.json({ sent: r.rowCount });
   });
+  mountOwnerAdmin(app, db);
   mountReleaseAdmin(app, db);
 
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });

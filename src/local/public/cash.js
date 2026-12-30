@@ -70,8 +70,19 @@ const list = (title, head, rows, empty) => h('section', { class: 'panel scroll' 
 export async function loadReport(main, isCurrent, day = '') {
   const r = await api(`/reports/day${day && `?day=${day}`}`);
   if (!isCurrent()) return;
+  // 72 mm fiş yazıcısına da normal yazıcıya da sığar.
+  const print = () => {
+    const line = (a, b) => h('div', {}, h('span', {}, a), h('span', {}, String(b)));
+    const title = (t) => h('div', { class: 'w', style: 'margin-top:3mm;border-top:1px dashed #000' }, t);
+    const area = h('div', { id: 'print' }, h('div', { class: 'c b' }, state.settings.restaurant_name), h('div', { class: 'c' }, `Gün sonu ${r.day.split('-').reverse().join('.')}`), title('Özet'),
+      line('Tahsilat', tl(r.total)), line('Nakit', tl(r.cash)), line('Kart', tl(r.card)), line('Diğer', tl(r.total - r.cash - r.card)), line('Kapanan adisyon', r.orders), line('İndirim', tl(r.discounts)), line('İade', tl(r.refunds)),
+      title('KDV'), ...r.vat.map((v) => line(`%${v.rate} (${tl(v.gross)})`, tl(v.vat))),
+      title('Kasalar'), ...r.shifts.flatMap((s) => (s.closed_at ? [line(`${s.opened_by} ${clock(s.opened_at)}-${clock(s.closed_at)}`, tl(s.counted_cash)), line('  Fark', tl(s.counted_cash - s.expected_cash))] : [line(`${s.opened_by} ${clock(s.opened_at)}`, 'Açık')])),
+      title('Ürünler'), ...r.products.filter((p) => p.qty).map((p) => line(`${p.qty} ${p.name}`, tl(p.total))), h('div', { class: 'c', style: 'margin-top:4mm' }, 'Mali değeri yoktur'));
+    document.body.append(area); window.print(); area.remove();
+  };
   main.replaceChildren(
-    h('div', { class: 'spread head' }, h('h1', {}, 'Gün Sonu'), h('input', { type: 'date', 'aria-label': 'Gün', class: 'auto', value: r.day,
+    h('div', { class: 'spread head' }, h('h1', {}, 'Gün Sonu'), h('button', { onclick: print }, 'Yazdır'), h('input', { type: 'date', 'aria-label': 'Gün', class: 'auto', value: r.day,
       onchange: guard((e) => e.target.value && loadReport(main, isCurrent, e.target.value)) })),
     h('div', { class: 'panel stats' }, cell('Tahsilat', tl(r.total)), cell('Nakit', tl(r.cash)), cell('Kart', tl(r.card)), cell('Diğer ödemeler', tl(r.total - r.cash - r.card)), cell('Kapanan adisyon', r.orders), cell('İndirim', tl(r.discounts)), cell('İade', tl(r.refunds))),
     state.settings.fiscal_tracking && r.no_fiscal ? h('p', { class: 'bad' }, `${r.no_fiscal} adisyonun (${tl(r.no_fiscal_total)}) yazarkasa fişi işlenmemiş.`) : '',

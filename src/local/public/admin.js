@@ -20,6 +20,32 @@ function textToOptions(t) {
   });
 }
 
+// Fotoğraf tarayıcıda küçültülür; menü telefonda hızlı açılır.
+async function shrink(file) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('Fotoğraf açılamadı. JPG veya PNG seçin.'); });
+  for (const [side, quality] of [[640, 0.8], [520, 0.7], [400, 0.65], [320, 0.5]]) {
+    const k = Math.min(1, side / Math.max(img.width, img.height));
+    const c = h('canvas', { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', quality).split(',')[1];
+    if (data.length < 90_000) return data;
+  }
+  throw new Error('Fotoğraf çok büyük');
+}
+// Türkçe Excel CSV'yi çoğu zaman windows-1254 olarak kaydeder.
+const readText = async (file) => { const b = await file.arrayBuffer(); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1254').decode(b); } };
+function importMenu(ui) {
+  const area = h('textarea', { rows: 8, placeholder: 'Kategori\tÜrün\tFiyat\tKDV\tAçıklama\nİçecekler\tAyran\t40\t10' });
+  const file = h('input', { type: 'file', accept: '.csv,.txt,text/csv', onchange: guard(async () => { if (file.files[0]) area.value = await readText(file.files[0]); }) });
+  formDialog('Excel\'den menü yükle', [h('p', {}, 'Sütun sırası: Kategori, Ürün, Fiyat, KDV, Açıklama. Excel\'de tabloyu seçip kopyalayın ve buraya yapıştırın. KDV boşsa %10 yazılır.'), field('Tablo', area), field('ya da CSV dosyası', file),
+    h('p', { class: 'muted' }, 'Aynı adlı ürünün fiyatı güncellenir. Tabloda olmayan ürünlere dokunulmaz.')], async () => {
+    const r = await api('/menu/import', { text: area.value });
+    formDialog('Yükleme özeti', [h('p', {}, `${r.added} yeni ürün, ${r.categories} yeni kategori, ${r.changed} değişen ürün, ${r.same} aynı kalan.`),
+      r.prices.length ? h('div', { class: 'scroll', style: 'max-height:40vh;overflow:auto' }, h('table', {}, r.prices.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, `${tl(p.from)} → ${tl(p.to)}`))))) : null],
+    async () => { await api('/menu/import', { text: area.value, preview: false }); toast('Menü yüklendi'); ui.reload(); }, 'Yükle');
+  }, 'Kontrol et');
+}
+
 export async function loadMenu() {
   const [menu, admin, campaigns] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns')]);
   return { ...menu, campaigns, printers: admin?.printers ?? null };
@@ -31,18 +57,22 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     const cat = select(categories.map((c) => [c.id, c.name]), p?.category_id);
     const vat = select([...new Set([1, 10, 20, p?.vat_rate ?? 10])].map((v) => [String(v), `%${v}`]), String(p?.vat_rate ?? 10));
     const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150 x1.5\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
-    const nameEn = text(p?.name_en, { maxlength: 80 }); const desc = text(p?.description, { maxlength: 300 }); const descEn = text(p?.description_en, { maxlength: 300 });
+    const nameEn = text(p?.name_en, { maxlength: 80, required: false }); const desc = text(p?.description, { maxlength: 300, required: false }); const descEn = text(p?.description_en, { maxlength: 300, required: false });
     const active = check('Satışta', p?.active ?? true);
+    const photo = h('input', { type: 'file', accept: 'image/*' }); const noPhoto = check('Fotoğrafı kaldır', false);
     formDialog(p ? 'Ürünü düzenle' : 'Yeni ürün', [field('Ad', name), field('Fiyat (KDV dahil, TL)', price), field('Kategori', cat), field('KDV', vat),
       field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın.'),
-      field('Açıklama ve alerjenler (QR menüde görünür)', desc), field('İngilizce ad', nameEn), field('İngilizce açıklama', descEn), active.el], async () => {
-      await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value), name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
+      field('Açıklama ve alerjenler (QR menüde görünür)', desc), field('İngilizce ad', nameEn), field('İngilizce açıklama', descEn),
+      p?.image ? h('img', { src: `/api/public/images/${p.id}?v=${p.image}`, alt: '', style: 'width:120px;border-radius:8px' }) : null, field(p?.image ? 'Fotoğrafı değiştir' : 'Fotoğraf (QR menü ve kioskta görünür)', photo), p?.image ? noPhoto.el : null, active.el], async () => {
+      const data = photo.files[0] ? await shrink(photo.files[0]) : p?.image && noPhoto.value ? null : undefined;
+      const saved = await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value), name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
+      if (data !== undefined) await api(`/products/${saved.id}/image`, { data }, 'PUT');
       ui.reload();
     });
   };
   const editCategory = (c) => {
     const name = text(c?.name, { maxlength: 60 });
-    const nameEn = text(c?.name_en, { maxlength: 60 });
+    const nameEn = text(c?.name_en, { maxlength: 60, required: false });
     const printer = printers && select([['', 'Genel mutfak yazıcısı'], ...printers.map((p) => [p.id, p.name])], c?.printer_id ?? '');
     formDialog(c ? 'Kategoriyi düzenle' : 'Yeni kategori', [field('Ad', name), field('İngilizce ad (QR menü)', nameEn), printer ? field('Sipariş fişi', printer) : null], async () => {
       await api(c ? `/categories/${c.id}` : '/categories', { name: name.value, name_en: nameEn.value, printer_id: printer ? printer.value : c?.printer_id }, c ? 'PUT' : 'POST');
@@ -50,7 +80,7 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     });
   };
   return [
-    h('div', { class: 'spread head' }, h('h1', {}, 'Menü'), h('div', { class: 'row' }, h('button', { onclick: () => editCategory() }, 'Kategori ekle'),
+    h('div', { class: 'spread head' }, h('h1', {}, 'Menü'), h('div', { class: 'row wrap' }, h('a', { class: 'button', href: '/api/menu/export', download: true }, 'Excel\'e aktar'), h('button', { onclick: () => importMenu(ui) }, 'Excel\'den yükle'), h('button', { onclick: () => editCategory() }, 'Kategori ekle'),
       h('button', { class: 'primary', disabled: !categories.length, onclick: () => editProduct() }, 'Ürün ekle'))),
     ...categories.map((c) => h('section', { class: 'panel scroll' }, head(c.name, edit(c.name, () => editCategory(c))), h('table', {},
       products.filter((p) => p.category_id === c.id).map((p) => h('tr', {},
@@ -61,11 +91,11 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
 }
 
 export async function loadSettings() {
-  const [tables, admin, system] = await Promise.all([can('tables') ? api('/tables') : null, state.user.is_owner ? api('/admin') : null, state.user.is_owner ? api('/system') : null]);
+  const [tables, admin, system, devices] = await Promise.all([can('tables') ? api('/tables') : null, state.user.is_owner ? api('/admin') : null, state.user.is_owner ? api('/system') : null, state.user.is_owner ? api('/devices') : null]);
   // Masadaki tutarlar bu ekranı ilgilendirmez; her satışta yeniden çizilmesin.
-  return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system };
+  return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system, devices };
 }
-export function renderSettings({ tables, admin, system }, ui) {
+export function renderSettings({ tables, admin, system, devices }, ui) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
   const out = [h('h1', { class: 'head' }, 'Ayarlar')];
 
@@ -109,7 +139,7 @@ export function renderSettings({ tables, admin, system }, ui) {
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
       const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
       const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
-      const dir2 = text(s.backup_dir2, { maxlength: 200, placeholder: 'D:\\Yedek' });
+      const dir2 = text(s.backup_dir2, { maxlength: 200, required: false, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
         field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
@@ -148,6 +178,11 @@ export function renderSettings({ tables, admin, system }, ui) {
     const areas = tables.reduce((m, t) => m.set(t.area, [...(m.get(t.area) ?? []), t]), new Map());
     out.push(h('section', { class: 'panel' }, head('Masalar', admin ? h('button', { onclick: printQrCodes }, 'QR kodları yazdır') : null, h('button', { onclick: addTables }, 'Masa ekle')), [...areas].map(([a, list]) => [h('p', { class: 'muted' }, a),
       h('div', { class: 'row wrap' }, list.map((t) => h('button', { 'aria-label': `${a} ${t.name} düzenle`, onclick: () => editTable(t) }, t.name)))])));
+  }
+  if (devices) {
+    const showQr = (d) => { const box = h('div', { style: 'width:240px;margin:auto' }); box.innerHTML = d.svg; formDialog('Tableti bağla', [h('p', {}, 'Tablet veya telefon aynı wifi ağında olmalı. Kamerayla okutun.'), box, h('p', {}, d.url)], async () => {}, 'Tamam'); };
+    out.push(h('section', { class: 'panel' }, head('Garson tableti ve telefonu'), devices.lan ? [h('p', { class: 'muted' }, 'Aynı wifi ağındaki cihazda bu adresi açın. Birden çok adres varsa çalışanı kullanın.'),
+      h('div', { class: 'row wrap' }, devices.addresses.map((d) => h('button', { onclick: () => showQr(d) }, d.url)))] : h('p', { class: 'muted' }, 'Bu kurulum yalnızca kasa bilgisayarında açılıyor. Tablet kullanmak için kurulumu yeniden çalıştırıp ağ seçeneğini işaretleyin.')));
   }
   if (system) out.push(backupPanel(system, ui));
   return out;

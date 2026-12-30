@@ -64,6 +64,13 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 | Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, yazarkasa fişi işlenmeyen adisyonlar |
 | Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
 
+### Satış ve destek için
+
+- **Patron sayfası (`/patron/`):** Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
+- **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
+- **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Garson tableti** bağlantı kodu kasadadır.
+- **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`.
+
 ### Platform entegrasyonu
 
 Panelde şubeye **Entegrasyon** anahtarı oluşturun. Köprü yazılımı siparişi şöyle gönderir (tutarlar kuruş):

@@ -21,7 +21,7 @@ async function* dump(c, app, exclude) {
     counts[t] = 0;
     await c.query(`declare yedek no scroll cursor for select to_jsonb(x)::text r from ${quote(t)} x`);
     for (;;) {
-      const { rows } = await c.query('fetch 1000 from yedek');
+      const { rows } = await c.query('fetch 250 from yedek');
       if (!rows.length) break;
       counts[t] += rows.length;
       yield `${t}\t[${rows.map((r) => r.r).join(',')}]\n`;
@@ -102,7 +102,8 @@ export async function restoreBackup({ url, file, migrationsDir, app = 'kasa' }) 
         else {
           const i = line.indexOf('\t');
           const t = line.slice(0, i);
-          const r = await c.query(`insert into ${quote(t)} overriding system value select * from jsonb_populate_recordset(null::${quote(t)}, $1::jsonb)`, [line.slice(i + 1)]);
+          // Boş bırakılmış ayar JSON null'dır; genel yol onu SQL NULL yapar ve kolon kabul etmez.
+          const r = await c.query(t === 'settings' ? `insert into settings(key, value) select x->>'key', x->'value' from jsonb_array_elements($1::jsonb) x` : `insert into ${quote(t)} overriding system value select * from jsonb_populate_recordset(null::${quote(t)}, $1::jsonb)`, [line.slice(i + 1)]);
           counts[t] = (counts[t] ?? 0) + r.rowCount;
         }
       }

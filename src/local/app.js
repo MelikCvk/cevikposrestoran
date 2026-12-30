@@ -9,6 +9,8 @@ import { mountCustomers } from './customers.js';
 import { mountStock } from './stock.js';
 import { mountReports } from './reports.js';
 import { mountSystem, systemStatus } from './system.js';
+import { mountMenuImport } from './menu-import.js';
+import { getSettings } from './lib.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
 export function createLocalApp(db) {
@@ -23,6 +25,7 @@ export function createLocalApp(db) {
   mountOrders(app, db);
   mountCash(app, db);
   mountAdmin(app, db);
+  mountMenuImport(app, db);
   mountCustomers(app, db);
   mountStock(app, db);
   mountReports(app, db);
@@ -36,7 +39,10 @@ export function createLocalApp(db) {
       db.query(`select count(*)::int n from incoming_orders where status = 'pending'`), recentCall(db),
       db.query('select 1 from time_entries where user_id = $1 and out_at is null', [req.user.id]),
     ]);
-    res.json({ ...sync.rows[0], print_problems: print.rows, incoming: incoming.rows[0].n, call, working: !!clock.rowCount, ...systemStatus() });
+    // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
+    const until = req.user.is_owner ? (await getSettings(db)).paid_until : null;
+    const days = until ? Math.ceil((Date.parse(`${until}T23:59:59+03:00`) - Date.now()) / 864e5) - 1 : null;
+    res.json({ ...sync.rows[0], subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

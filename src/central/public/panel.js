@@ -63,6 +63,35 @@ const views = {
       h('span', { class: b.update_error ? 'stale' : '' }, b.update_error ?? when(b.last_seen_at)), h('a', { href: `/m/${b.slug}`, target: '_blank' }, 'Menüyü aç'),
       h('span', { class: 'row' }, h('button', { onclick: () => edit(b) }, 'Düzenle'), h('button', { onclick: () => key(b, 'sync', 'Şube anahtarını yenile') }, 'Şube anahtarı'), h('button', { onclick: () => key(b, 'integration', 'Entegrasyon anahtarı') }, 'Entegrasyon'))]), 'İlk şubeyi ekleyin.')));
   }],
+  owners: ['Patronlar', async (el) => {
+    const [list, all] = await Promise.all([api('/owners'), api('/branches')]);
+    const showPass = (username, password) => form('Giriş bilgileri', [h('p', {}, 'Şifre bir daha gösterilmez. Restoran sahibine iletin:'), h('code', {}, `${location.origin}/patron/`), h('code', {}, `Kullanıcı adı: ${username}`), h('code', {}, `Şifre: ${password}`)], async () => {}, 'Kopyaladım');
+    const edit = (o) => {
+      const username = h('input', { required: true, maxlength: 40, autocapitalize: 'none' }); const name = h('input', { value: o?.name ?? '', required: true, maxlength: 60 }); const active = check('Girebilir', o?.active ?? true);
+      const boxes = all.filter((b) => b.active || o?.restaurant_ids.includes(b.id)).map((b) => ({ id: b.id, c: check(b.name, o?.restaurant_ids.includes(b.id)) }));
+      form(o ? `Patron: ${o.username}` : 'Patron hesabı', [o ? null : field('Kullanıcı adı', username), field('Ad', name), h('p', { class: 'muted' }, 'Göreceği şubeler'), boxes.map((b) => b.c.el), o ? active.el : null].filter(Boolean), async () => {
+        const body = { username: username.value, name: name.value, active: active.value, restaurant_ids: boxes.filter((b) => b.c.value).map((b) => b.id) };
+        const r = await api(o ? `/owners/${o.id}` : '/owners', body, o ? 'PUT' : 'POST'); await show('owners'); if (!o) setTimeout(() => showPass(username.value.trim().toLowerCase(), r.password)); });
+    };
+    const reset = (o) => form('Yeni şifre', [h('p', {}, `${o.name} için yeni şifre oluşturulur, açık oturumları kapanır.`)], async () => { const r = await api(`/owners/${o.id}/password`, {}); setTimeout(() => showPass(o.username, r.password)); }, 'Şifre oluştur');
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Patronlar'), h('button', { class: 'primary', onclick: () => edit() }, 'Patron ekle')), h('p', { class: 'muted' }, 'Restoran sahibi cirosunu telefondan /patron/ adresinde görür. Hiçbir şeyi değiştiremez.'),
+      h('section', {}, table([['Ad'], ['Kullanıcı adı'], ['Şubeler'], ['']], list.map((o) => [o.name + (o.active ? '' : ' (kapalı)'), o.username, all.filter((b) => o.restaurant_ids.includes(b.id)).map((b) => b.name).join(', '), h('span', { class: 'row' }, h('button', { onclick: () => edit(o) }, 'Düzenle'), h('button', { onclick: () => reset(o) }, 'Yeni şifre'))]), 'Henüz patron hesabı yok.')));
+  }],
+  subscriptions: ['Abonelikler', async (el) => {
+    const { list, payments } = await api('/subscriptions');
+    const kurus = (v) => { const n = Math.round(Number(v.trim().replace(/\.(?=\d{3})/g, '').replace(',', '.')) * 100); if (!v.trim() || !Number.isInteger(n) || n < 0) throw new Error('Tutarı 1.500,00 gibi yazın'); return n; };
+    const plain = (k) => (k / 100).toFixed(2).replace('.', ','); const date = (d) => (d ? new Date(`${d}T12:00`).toLocaleDateString('tr-TR') : '–');
+    const edit = (r) => { const contact = h('input', { value: r.contact, maxlength: 200, placeholder: 'Ad, telefon' }); const fee = h('input', { value: plain(r.monthly_fee), inputmode: 'decimal' }); const until = h('input', { type: 'date', value: r.paid_until ?? '' });
+      form(`${r.name}: abonelik`, [field('Yetkili ve telefon', contact), field('Aylık ücret (TL)', fee), field('Ödenen son gün (boş = takip edilmez)', until)], async () => { await api(`/subscriptions/${r.id}`, { contact: contact.value, monthly_fee: kurus(fee.value), paid_until: until.value || null }, 'PUT'); show('subscriptions'); }); };
+    const pay = (r) => { const months = h('input', { type: 'number', min: 1, max: 36, value: '1', required: true }); const amount = h('input', { value: plain(r.monthly_fee), inputmode: 'decimal', required: true }); const note = h('input', { maxlength: 200, placeholder: 'Havale, fatura no' });
+      months.addEventListener('input', () => { amount.value = plain(r.monthly_fee * (Number(months.value) || 1)); });
+      form(`${r.name}: ödeme`, [field('Kaç ay', months), field('Alınan tutar (TL)', amount), field('Not', note)], async () => { await api(`/subscriptions/${r.id}/payments`, { months: Number(months.value), amount: kurus(amount.value), note: note.value }); show('subscriptions'); }, 'Ödemeyi işle'); };
+    const state = (r) => (r.days_left == null ? 'Takip edilmiyor' : r.days_left < 0 ? `${-r.days_left} gün gecikti` : `${r.days_left} gün kaldı`);
+    el.replaceChildren(h('h1', {}, 'Abonelikler'), h('p', { class: 'muted' }, 'Son 7 gün kala kasada restoran sahibine uyarı çıkar. Süre dolunca satış durmaz; hizmeti kesmek isterseniz Şubeler ekranından şubeyi kapatın.'),
+      h('section', {}, table([['Şube'], ['Yetkili'], ['Aylık', 1], ['Ödenen son gün'], ['Durum'], ['']], list.map((r) => [r.name + (r.active ? '' : ' (kapalı)'), r.contact || '–', tl(r.monthly_fee), date(r.paid_until), h('span', { class: r.days_left != null && r.days_left <= 7 ? 'stale' : '' }, state(r)),
+        h('span', { class: 'row' }, h('button', { 'aria-label': `${r.name} ödeme al`, onclick: () => pay(r) }, 'Ödeme al'), h('button', { 'aria-label': `${r.name} aboneliğini düzenle`, onclick: () => edit(r) }, 'Düzenle'))]), 'Henüz şube yok.')),
+      h('section', {}, h('h2', {}, 'Son ödemeler'), table([['Tarih'], ['Şube'], ['Ay', 1], ['Tutar', 1], ['Geçerlilik'], ['Not']], payments.map((p) => [when(p.created_at), p.name, p.months, tl(p.amount), date(p.paid_until), p.note]), 'Henüz ödeme yok.')));
+  }],
   releases: ['Güncellemeler', async (el) => {
     const list = await api('/releases');
     const STAGE = { pilot: 'Yalnızca pilot şubeler', all: 'Tüm şubeler', stopped: 'Durduruldu' };

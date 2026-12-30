@@ -75,8 +75,8 @@ function render() {
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
   $('cats').replaceChildren(...cats.map((c) => h('button', { onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
   $('main').replaceChildren(...cats.map((c) => h('section', { id: c.id }, h('h2', {}, nameOf(c)), menu.products.filter((p) => p.category_id === c.id).map((p) => {
-    const inner = [h('span', {}, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price))];
-    return menu.modes.length && !p.sold_out ? h('button', { class: 'item', onclick: () => choose(p) }, inner) : h('div', { class: 'item' }, inner);
+    const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price))];
+    return menu.modes.length && !p.sold_out ? h('button', { class: 'item', onclick: () => choose(p) }, inner) : h('div', { class: 'item' }, inner.filter(Boolean));
   }))));
   const n = cart.reduce((a, i) => a + i.qty, 0);
   $('cart').hidden = !n;

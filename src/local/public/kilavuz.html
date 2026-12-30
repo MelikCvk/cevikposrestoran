@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ÇevikPOS kullanım kılavuzu</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; background: #fff; color: #18211f; font: 17px/1.6 "Segoe UI", system-ui, sans-serif; } main { max-width: 760px; margin: auto; padding: 24px 18px 80px; }
+    h1 { font-size: 28px; margin: 0 0 8px; } h2 { font-size: 21px; margin: 36px 0 8px; padding-top: 12px; border-top: 1px solid #d5dcda; } li { margin: 6px 0; } nav a { display: inline-block; padding: 6px 12px 6px 0; } a { color: #0b6b57; }
+    .muted { color: #5c6966; } @media print { nav { display: none; } h2 { break-after: avoid; } }
+  </style>
+</head>
+<body><main>
+  <h1>Kullanım kılavuzu</h1>
+  <p class="muted">İnternet yokken de okunur. Yazdırıp kasanın yanına koyabilirsiniz.</p>
+  <nav><a href="#ilk">İlk kurulum</a><a href="#garson">Garson</a><a href="#mutfak">Mutfak</a><a href="#kasa">Kasa</a><a href="#paket">Paket servis</a><a href="#mudur">Müdür</a><a href="#sorun">Sorun çözme</a></nav>
+
+  <h2 id="ilk">İlk kurulum</h2>
+  <ol>
+    <li><b>Ayarlar &gt; Genel:</b> Restoran adını, iptal sebeplerini ve yemek kartlarını yazın.</li>
+    <li><b>Menü:</b> Kategori ve ürünleri ekleyin. Listeniz Excel'deyse <b>Excel'den yükle</b> deyip tabloyu yapıştırın.</li>
+    <li><b>Ayarlar &gt; Masalar:</b> Bölümleri ve masaları ekleyin.</li>
+    <li><b>Ayarlar &gt; Fiş yazıcıları:</b> Yazıcıyı ekleyip <b>Dene</b> deyin. Sonra Genel ayarlarda mutfak ve hesap yazıcısını seçin.</li>
+    <li><b>Ayarlar &gt; Roller ve yetkiler:</b> Kim iptal, ikram ve indirim yapabilir belirleyin. “Onayla yapar” seçilirse yetkili birinin PIN'i istenir.</li>
+    <li><b>Ayarlar &gt; Personel:</b> Herkese ayrı PIN verin. PIN paylaşılırsa kimin ne yaptığı anlaşılmaz.</li>
+    <li><b>Ayarlar &gt; Garson tableti:</b> Tableti aynı wifi ağına bağlayıp kodu okutun.</li>
+  </ol>
+
+  <h2 id="garson">Garson</h2>
+  <ul>
+    <li><b>Sipariş:</b> Masaya dokunun, ürünleri seçin, <b>Mutfağa gönder</b> deyin. Göndermediğiniz ürün mutfakta görünmez.</li>
+    <li><b>Gönderilmiş ürünü silmek</b> iptal sayılır; sebep ve yetki ister.</li>
+    <li><b>Masa taşıma ve birleştirme</b> masanın içindeki <b>İşlemler</b> düğmesinden yapılır.</li>
+    <li><b>Yeni sipariş</b> düğmesi turuncu yanıyorsa QR menüden veya webden sipariş gelmiştir. Onaylamadan mutfağa gitmez.</li>
+    <li>İşiniz bitince <b>Kilitle</b> deyin.</li>
+  </ul>
+
+  <h2 id="mutfak">Mutfak</h2>
+  <ul><li><b>Mutfak</b> ekranında siparişler geliş sırasıyla durur. Hazır olanı işaretleyin; garson masada görür.</li><li>Ürün biterse garson veya kasa bir masanın sipariş ekranında <b>Tükendi işaretle</b> deyip ürüne dokunur; QR menüde de kapanır.</li></ul>
+
+  <h2 id="kasa">Kasa</h2>
+  <ol>
+    <li><b>Sabah:</b> Kasa ekranında çekmecedeki parayı yazıp kasayı açın.</li>
+    <li><b>Ödeme:</b> Masada <b>Ödeme al</b> deyin. Parça parça ve farklı türde ödeme alınabilir.</li>
+    <li><b>Fiş:</b> Programın bastığı hesap mali fiş değildir. Yasal fişi yazarkasadan kesin, numarasını Kasa ekranında adisyona işleyin.</li>
+    <li><b>Çekmeceden para girip çıkarsa</b> Para ekle veya Para çıkar ile yazın; yoksa akşam fark çıkar.</li>
+    <li><b>Akşam:</b> Parayı sayın, <b>Kasayı kapat</b> deyip saydığınız tutarı yazın. Gün Sonu ekranından raporu yazdırın.</li>
+  </ol>
+  <p>İş günü sabah 05.00'te değişir. Gece 01.30'daki satış önceki güne yazılır.</p>
+
+  <h2 id="paket">Paket servis</h2>
+  <ul><li><b>Paket &gt; Yeni paket:</b> Telefonu yazın veya <b>Kayıtlı müşteri seç</b> deyin; kayıtlı adres hazır gelir.</li><li>Paket hazır olunca <b>Kuryeye ver</b> deyip kuryeyi seçin. Dönünce <b>Teslim edildi</b> deyin ve ödemeyi alın.</li><li>Ekranın altındaki <b>Kurye hesabı</b> her kuryenin getireceği parayı gösterir.</li></ul>
+
+  <h2 id="mudur">Müdür ve sahip</h2>
+  <ul>
+    <li><b>Raporlar:</b> Tarih seçin; ürün, saat ve personel satışlarını görün. Muhasebe dosyası aynı ekrandadır.</li>
+    <li><b>Stok:</b> Reçete girilen ürün satıldıkça malzeme düşer.</li>
+    <li><b>Müşteriler:</b> Veresiye, tahsilat, kapora ve puan. KVKK silme talebi müşterinin ayrıntısından yapılır.</li>
+    <li><b>Telefondan takip:</b> Satıcınız size kullanıcı adı ve şifre verir; cironuzu her yerden görürsünüz.</li>
+    <li><b>Yedek:</b> Her gün kendiliğinden alınır. Genel ayarlarda ikinci klasör olarak USB disk gösterin; bilgisayar bozulursa verinizi bu kurtarır.</li>
+  </ul>
+
+  <h2 id="sorun">Sorun çözme</h2>
+  <ul>
+    <li><b>“Kasa bağlantısı yok”:</b> Bilgisayar açık mı bakın. Bir dakika bekleyin; olmazsa bilgisayarı yeniden başlatın.</li>
+    <li><b>“Merkeze aktarılamıyor”:</b> İnternet yoktur. Satışa devam edin; internet gelince kendiliğinden aktarılır.</li>
+    <li><b>“Basılamayan fiş”:</b> Yazıcının kağıdını, fişini ve ağ kablosunu kontrol edin, sonra düğmeye basıp <b>Tekrar yazdır</b> deyin.</li>
+    <li><b>Tablet açılmıyor:</b> Tablet ile kasa aynı wifi ağında mı bakın. Ayarlar &gt; Garson tableti kodunu yeniden okutun.</li>
+    <li><b>PIN kilitlendi:</b> Çok yanlış girilince kısa süre bekletir. Unutulduysa sahibi Personel ekranından yenisini verir.</li>
+  </ul>
+</main></body>
+</html>

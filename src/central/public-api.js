@@ -2,6 +2,7 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
+import { parseImage, sendImage } from '../shared/image.js';
 import { parseIncoming, estimateTotal, rateLimit } from '../shared/incoming.js';
 
 const page = fileURLToPath(new URL('../shared/menu-page', import.meta.url));
@@ -20,7 +21,8 @@ export function mountPublicApi(app, db) {
   const menuOf = async (id) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [id]),
-      db.query(`select id, category_id, name, name_en, description, description_en, price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out from products where restaurant_id = $1 and active order by name`, [id])]);
+      db.query(`select id, category_id, name, name_en, description, description_en, price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out,
+        (select hash from product_images m where m.restaurant_id = products.restaurant_id and m.product_id = products.id) image from products where restaurant_id = $1 and active order by name`, [id])]);
     return { categories: categories.rows, products: products.rows };
   };
   const tableOf = async (id, tableId) => (UUID.test(tableId ?? '')
@@ -31,6 +33,10 @@ export function mountPublicApi(app, db) {
     const table = await tableOf(r.id, req.query.t);
     const modes = table ? (r.profile.qr_ordering ? ['table'] : []) : r.profile.web_ordering ? ['takeaway', 'delivery'] : [];
     res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id)), table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
+  });
+  app.get('/api/public/:slug/images/:id', async (req, res) => {
+    if (!UUID.test(req.params.id)) throw new HttpError(400, 'Geçersiz ürün');
+    sendImage(res, (await db.query('select m.data from product_images m join restaurants r on r.id = m.restaurant_id where r.slug = $1 and r.active and m.product_id = $2', [req.params.slug, req.params.id])).rows[0]);
   });
   app.post('/api/public/:slug/orders', rateLimit(6, 60_000), express.json({ limit: '50kb' }), async (req, res) => {
     const r = await branch(req.params.slug);
@@ -116,7 +122,23 @@ export function mountInbox(sync, db) {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
       JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
-    res.json({ slug: req.restaurant.slug });
+    // Eski sürüm şube fotoğraf listesi göndermez; o zaman hiçbir şeye dokunulmaz.
+    let missing = [];
+    if (Array.isArray(b.images)) {
+      const list = b.images.slice(0, 2000).filter((x) => UUID.test(x?.id ?? '') && typeof x.hash === 'string');
+      const have = new Map((await db.query('select product_id, hash from product_images where restaurant_id = $1', [req.restaurant.id])).rows.map((r) => [r.product_id, r.hash]));
+      missing = list.filter((x) => have.get(x.id) !== x.hash).map((x) => x.id).slice(0, 5);
+      const keep = new Set(list.map((x) => x.id)); const gone = [...have.keys()].filter((k) => !keep.has(k));
+      if (gone.length) await db.query('delete from product_images where restaurant_id = $1 and product_id = any($2::uuid[])', [req.restaurant.id, gone]);
+    }
+    const sub = (await db.query('select paid_until::text from restaurants where id = $1', [req.restaurant.id])).rows[0];
+    res.json({ slug: req.restaurant.slug, paid_until: sub.paid_until, missing_images: missing });
+  });
+  sync.post('/images', async (req, res) => {
+    if (!UUID.test(req.body?.id ?? '')) throw new HttpError(400, 'Geçersiz ürün');
+    const { data, hash: h } = parseImage(req.body.data);
+    await db.query(`insert into product_images values ($1, $2, $3, $4) on conflict (restaurant_id, product_id) do update set hash = excluded.hash, data = excluded.data`, [req.restaurant.id, req.body.id, h, data]);
+    res.json({ ok: true });
   });
   sync.get('/inbox', async (req, res) => {
     const id = req.restaurant.id;

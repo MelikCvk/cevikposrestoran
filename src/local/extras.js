@@ -1,4 +1,6 @@
 import QRCode from 'qrcode';
+import { networkInterfaces } from 'node:os';
+import { sendImage } from '../shared/image.js';
 import { HttpError, withTx } from '../shared/util.js';
 import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 import { uuid, optUuid, int, text, audit, getSettings } from './lib.js';
@@ -13,6 +15,7 @@ let lastCall = null;
 export function mountPublic(app, db) {
   const kioskOn = async (req, res, next) => { if (!(await getSettings(db)).kiosk_enabled) throw new HttpError(404, 'Kiosk kapalı'); next(); };
   app.get('/api/public/menu', kioskOn, async (req, res) => res.json({ ...(await publicMenu(db)), modes: ['takeaway'], kiosk: true }));
+  app.get('/api/public/images/:id', async (req, res) => sendImage(res, (await db.query('select data from product_images where product_id = $1', [uuid(req.params.id)])).rows[0]));
   app.post('/api/public/orders', kioskOn, rateLimit(20, 60_000), async (req, res) => {
     const order = parseIncoming({ ...req.body, type: 'takeaway' });
     const { products } = await publicMenu(db);
@@ -33,7 +36,7 @@ export function mountPublic(app, db) {
 }
 export async function publicMenu(db) {
   const [s, categories, products] = await Promise.all([getSettings(db), db.query('select id, name, name_en from categories order by sort, name'),
-    db.query('select id, category_id, name, name_en, description, description_en, price, options, sold_out from products where active order by name')]);
+    db.query('select id, category_id, name, name_en, description, description_en, price, options, sold_out, (select hash from product_images where product_id = products.id) image from products where active order by name')]);
   return { name: s.restaurant_name, privacy_text: s.privacy_text, categories: categories.rows, products: products.rows };
 }
 export const saveIncoming = (c, o) => c.query(
@@ -48,6 +51,12 @@ export const recentCall = async (db) => {
 };
 
 export function mountExtras(app, db) {
+  // Tabletlerin bağlanacağı adresler. Sanal ağ kartları da görünebildiği için hepsi listelenir.
+  app.get('/api/devices', ownerOnly, async (req, res) => {
+    const lan = !!process.env.POS_HOST && process.env.POS_HOST !== '127.0.0.1';
+    const ips = lan ? Object.values(networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')).map((a) => a.address) : [];
+    res.json({ lan, addresses: await Promise.all(ips.map(async (ip) => { const url = `http://${ip}:${req.socket.localPort}/`; return { url, svg: await QRCode.toString(url, { type: 'svg', margin: 1 }) }; })) });
+  });
   // Onay bekleyen siparişler ------------------------------------------------------
   app.get('/api/incoming', need('order'), async (req, res) => {
     const { rows } = await db.query(
