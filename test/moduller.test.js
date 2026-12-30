@@ -210,6 +210,34 @@ test('platform entegrasyonu: isimle eşleşir, tekrar gelen sipariş çoğalmaz'
   assert.equal(o.payments[0].method, 'online');
 });
 
+test('platformdan gelen zorunlu porsiyonlu ürün onaylanabilir', async () => {
+  const p = s.products['Tavuk Şiş'];
+  await s.api(`/products/${p.id}`, { ...p, name_en: 'Chicken Skewer', description: 'Izgara', options: [{ name: 'Porsiyon', required: true, multi: false, choices: [{ name: 'Tam', price: 0 }, { name: 'Bir buçuk', price: 100 }] }] }, 'PUT');
+  await sync();
+  const { key } = (await s.panel(`/branches/${s.branchId}/keys/integration`, {})).data;
+  const { data, status } = await s.web('/api/integration/orders', { headers: { authorization: `Bearer ${key}` }, body: { source: 'getir', external_ref: 'G1', name: 'A', phone: '05321234567', address: 'x', items: [{ name: 'Tavuk Şiş', qty: 1, price: 33300 }] } });
+  assert.equal(status, 201);
+  await poll();
+  const o = (await s.api(`/incoming/${data.id}/accept`, {})).data;
+  assert.equal(o.total, 33300);
+  assert.equal(o.items[0].options[0].name, 'Tam');
+  await s.pay(o, o.total);
+  const slug = (await one(s.central, 'select slug from restaurants where id = $1', [s.branchId])).slug;
+  assert.equal((await s.web(`/api/public/${slug}/menu`)).data.products.find((x) => x.id === p.id).name_en, 'Chicken Skewer');
+});
+
+test('talep tahmini aynı günlerin ortalamasını alır', async () => {
+  const { data: o } = await s.add(0, 'Mercimek Çorbası', { qty: 5 });
+  await s.pay(o, o.total);
+  // Satış bugünden bir hafta sonrası için geçmiş sayılır
+  const day = new Date(Date.parse((await s.api('/reports/range')).data.from) + 7 * 864e5).toISOString().slice(0, 10);
+  const f = (await s.api(`/reports/forecast?day=${day}`)).data;
+  assert.equal(f.based_on, 1);
+  assert.equal(f.products.find((p) => p.name === 'Mercimek Çorbası').qty, 5);
+  assert.ok(f.ingredients.find((i) => i.name === 'Kıyma').need > 0);
+  assert.equal((await s.api('/reports/forecast')).data.based_on, 0);
+});
+
 test('merkezden fiyat değişikliği şubeye uygulanır', async () => {
   await sync();
   const r = await s.panel('/menu', { name: 'Su', price: 3000, active: true, restaurant_ids: [s.branchId] });

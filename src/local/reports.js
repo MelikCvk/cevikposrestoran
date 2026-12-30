@@ -4,6 +4,18 @@ import { need } from './auth.js';
 
 const IST = `at time zone 'Europe/Istanbul'`;
 export function mountReports(app, db) {
+  // Seçilen gün için tahmin: son 8 haftada aynı güne denk gelen, satış yapılmış en çok 4 günün ortalaması.
+  app.get('/api/reports/forecast', need('reports'), async (req, res) => {
+    const day = await dayParam(db, req.query.day);
+    const DAYS = `select distinct business_day from orders where status = 'paid' and business_day < $1::date and business_day >= $1::date - 56
+      and extract(isodow from business_day) = extract(isodow from $1::date) order by 1 desc limit 4`;
+    const products = (await db.query(`with g as (${DAYS}) select i.product_id, i.product_name name, ceil(sum(i.qty)::numeric / (select count(*) from g))::int qty
+      from order_items i join orders o on o.id = i.order_id join g on g.business_day = o.business_day where o.status = 'paid' and i.status <> 'void' group by 1, 2 order by qty desc limit 50`, [day])).rows;
+    const ingredients = (await db.query(`select g.name, g.unit, g.stock::float, sum(r.qty * x.qty)::float need from jsonb_to_recordset($1::jsonb) x(product_id uuid, qty int)
+      join recipe_items r on r.product_id = x.product_id join ingredients g on g.id = r.ingredient_id group by g.id order by g.name`, [JSON.stringify(products)])).rows;
+    const based = (await db.query(`select count(*)::int n from (${DAYS}) g`, [day])).rows[0].n;
+    res.json({ day, based_on: based, products: products.map(({ name, qty }) => ({ name, qty })), ingredients });
+  });
   app.get('/api/reports/range', need('reports'), async (req, res) => {
     const from = await dayParam(db, req.query.from);
     const to = await dayParam(db, req.query.to);

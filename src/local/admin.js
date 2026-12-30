@@ -25,31 +25,31 @@ export function mountAdmin(app, db) {
   // Menü --------------------------------------------------------------------
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
-      db.query('select id, name, printer_id from categories order by sort, name'),
-      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out from products order by name'),
+      db.query('select id, name, name_en, printer_id from categories order by sort, name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en from products order by name'),
     ]);
     res.json({ categories: categories.rows, products: products.rows });
   });
   const printerExists = async (id) => { if (id && !(await db.query('select 1 from printers where id = $1', [id])).rowCount) throw new HttpError(400, 'Yazıcı bulunamadı'); return id; };
   app.post('/api/categories', need('menu'), async (req, res) => {
     res.status(201).json((await db.query(
-      'insert into categories(name, printer_id, sort) values ($1, $2, (select coalesce(max(sort), 0) + 1 from categories)) returning id',
-      [text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id))])).rows[0]);
+      'insert into categories(name, printer_id, name_en, sort) values ($1, $2, $3, (select coalesce(max(sort), 0) + 1 from categories)) returning id',
+      [text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false)])).rows[0]);
   });
   app.put('/api/categories/:id', need('menu'), async (req, res) => {
-    res.json(mustExist(await db.query('update categories set name = $2, printer_id = $3 where id = $1 returning id',
-      [uuid(req.params.id), text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id))]), 'Kategori'));
+    res.json(mustExist(await db.query('update categories set name = $2, printer_id = $3, name_en = $4 where id = $1 returning id',
+      [uuid(req.params.id), text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false)]), 'Kategori'));
   });
   const saveProduct = async (req, id) => {
     const b = req.body ?? {};
     const f = [uuid(b.category_id), text(b.name, 80, 'ürün adı'), int(b.price, 0, 10_000_000, 'fiyat'), int(b.vat_rate, 0, 100, 'KDV oranı'),
-      b.active !== false, JSON.stringify(parseOptions(b.options ?? []))];
+      b.active !== false, JSON.stringify(parseOptions(b.options ?? [])), text(b.name_en, 80, 'İngilizce ad', false), text(b.description, 300, 'açıklama', false), text(b.description_en, 300, 'İngilizce açıklama', false)];
     if (!(await db.query('select 1 from categories where id = $1', [f[0]])).rowCount) throw new HttpError(400, 'Kategori bulunamadı');
     return withTx(db, async (c) => {
-      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options) values ($1, $2, $3, $4, $5, $6) returning *', f)).rows[0];
+      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *', f)).rows[0];
       const old = mustExist(await c.query('select price from products where id = $1 for update', [id]), 'Ürün');
       if (old.price !== f[2]) await audit(c, req, 'price_change', null, { product: f[1], from: old.price, to: f[2] });
-      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6 where id = $7 returning *', [...f, id])).rows[0];
+      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6, name_en = $7, description = $8, description_en = $9 where id = $10 returning *', [...f, id])).rows[0];
     });
   };
   app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));

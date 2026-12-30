@@ -19,8 +19,8 @@ export function mountPublicApi(app, db) {
   };
   const menuOf = async (id) => {
     const [categories, products] = await Promise.all([
-      db.query('select id, name from categories where restaurant_id = $1 order by sort, name', [id]),
-      db.query(`select id, category_id, name, price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out from products where restaurant_id = $1 and active order by name`, [id])]);
+      db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [id]),
+      db.query(`select id, category_id, name, name_en, description, description_en, price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out from products where restaurant_id = $1 and active order by name`, [id])]);
     return { categories: categories.rows, products: products.rows };
   };
   const tableOf = async (id, tableId) => (UUID.test(tableId ?? '')
@@ -74,7 +74,9 @@ export function mountPublicApi(app, db) {
       const p = i?.product_id ? products.find((x) => x.id === i.product_id) : byName.get(String(i?.name ?? '').trim().toLocaleLowerCase('tr'));
       if (!p) { missing.push(i?.name ?? i?.product_id); return null; }
       if (i.price !== undefined && (!Number.isInteger(i.price) || i.price < 0 || i.price > 10_000_000)) throw new HttpError(400, 'price kuruş cinsinden tam sayı olmalı');
-      return { product_id: p.id, qty: i.qty, note: i.note, price: i.price ?? p.price };
+      // Platformlar bizim seçenek numaralarımızı bilmez; zorunlu gruplarda ilk seçenek alınır, ayrıntı nota yazılır.
+      const options = p.options.flatMap((g, n) => (g.required ? [[n, 0]] : []));
+      return { product_id: p.id, qty: i.qty, note: i.note, options, price: i.price ?? p.price };
     });
     if (missing.length) throw new HttpError(422, `Menüde karşılığı olmayan ürünler: ${missing.join(', ')}`);
     const o = parseIncoming({ ...b, type: b.type ?? 'delivery', items });

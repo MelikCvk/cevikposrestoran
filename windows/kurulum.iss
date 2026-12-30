@@ -30,7 +30,6 @@ Type: filesandordirs; Name: "{app}\app"
 [Files]
 Source: "{#Kaynak}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "kur.mjs"; DestDir: "{app}\baslatici"; Flags: ignoreversion
-Source: "cikti\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Run]
 Filename: "{commondesktop}\CevikPOS Kasa.url"; Description: "Kasayı aç"; Flags: postinstall shellexec nowait skipifsilent
@@ -96,8 +95,6 @@ var
   Hata: TArrayOfString;
 begin
   if CurStep <> ssPostInstall then Exit;
-  WizardForm.StatusLabel.Caption := 'Gerekli Windows bileşeni kuruluyor...';
-  Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Kod);
   WizardForm.StatusLabel.Caption := 'Veritabanı hazırlanıyor, birkaç dakika sürebilir...';
   if AgSayfa.Values[0] then Ag := 'true' else Ag := 'false';
   Yanit := ExpandConstant('{tmp}\yanit.json');

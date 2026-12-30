@@ -56,11 +56,11 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 | Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan; iade ve düzeltme |
 | Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi |
 | Paket | Müşteri ve adres kaydı, kurye, teslimat durumu, arayan ekranı |
-| Müşteri | Veresiye sınırı ve tahsilatı, puan, geçmiş, rezervasyon |
-| Sipariş kanalı | Masada QR, web'den gel-al/paket, kiosk, platformlar için sipariş API'si |
+| Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, geçmiş, rezervasyon |
+| Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, platformlar için sipariş API'si |
 | Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı |
 | Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
-| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, Excel (CSV) |
+| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV) |
 | Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
 
 ### Platform entegrasyonu
@@ -74,7 +74,7 @@ POST /api/integration/orders      Authorization: Bearer ri_...
 GET /api/integration/orders/<id>  → pending | accepted | rejected
 ```
 
-Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir. Yemeksepeti, Getir, Trendyol ve Migros'un kendi API'lerine bağlanan köprü, bu firmalardan iş ortağı erişimi alınınca yazılacaktır.
+Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir; porsiyonu zorunlu üründe ilk seçenek alınır, seçim ayrıntısını `note` alanına yazın. Yemeksepeti, Getir, Trendyol ve Migros'un kendi API'lerine bağlanan köprü, bu firmalardan iş ortağı erişimi alınınca yazılacaktır.
 
 ## Geliştirme
 
@@ -107,4 +107,5 @@ npm test
 
 - **Yazarkasa (ÖKC) ve e-belge yok.** Yasal belge restoranın mevcut yazarkasasından kesilmeli. Entegrasyon için cihaz markası seçilip üreticiyle anlaşılmalı, mali müşavire danışılmalı.
 - Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
+- **Windows kurulum dosyası gerçek bir Windows bilgisayarda henüz denenmedi.** GitHub Actions içindeki `windows` işi bunu yapar; restorana gitmeden önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
 - Restoranla KVKK ve veri işleme sözleşmesi yapın.

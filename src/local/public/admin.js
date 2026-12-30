@@ -31,18 +31,21 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     const cat = select(categories.map((c) => [c.id, c.name]), p?.category_id);
     const vat = select([...new Set([1, 10, 20, p?.vat_rate ?? 10])].map((v) => [String(v), `%${v}`]), String(p?.vat_rate ?? 10));
     const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150 x1.5\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
+    const nameEn = text(p?.name_en, { maxlength: 80 }); const desc = text(p?.description, { maxlength: 300 }); const descEn = text(p?.description_en, { maxlength: 300 });
     const active = check('Satışta', p?.active ?? true);
     formDialog(p ? 'Ürünü düzenle' : 'Yeni ürün', [field('Ad', name), field('Fiyat (KDV dahil, TL)', price), field('Kategori', cat), field('KDV', vat),
-      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın.'), active.el], async () => {
-      await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value) }, p ? 'PUT' : 'POST');
+      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın.'),
+      field('Açıklama ve alerjenler (QR menüde görünür)', desc), field('İngilizce ad', nameEn), field('İngilizce açıklama', descEn), active.el], async () => {
+      await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value), name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
       ui.reload();
     });
   };
   const editCategory = (c) => {
     const name = text(c?.name, { maxlength: 60 });
+    const nameEn = text(c?.name_en, { maxlength: 60 });
     const printer = printers && select([['', 'Genel mutfak yazıcısı'], ...printers.map((p) => [p.id, p.name])], c?.printer_id ?? '');
-    formDialog(c ? 'Kategoriyi düzenle' : 'Yeni kategori', [field('Ad', name), printer ? field('Sipariş fişi', printer) : null], async () => {
-      await api(c ? `/categories/${c.id}` : '/categories', { name: name.value, printer_id: printer ? printer.value : c?.printer_id }, c ? 'PUT' : 'POST');
+    formDialog(c ? 'Kategoriyi düzenle' : 'Yeni kategori', [field('Ad', name), field('İngilizce ad (QR menü)', nameEn), printer ? field('Sipariş fişi', printer) : null], async () => {
+      await api(c ? `/categories/${c.id}` : '/categories', { name: name.value, name_en: nameEn.value, printer_id: printer ? printer.value : c?.printer_id }, c ? 'PUT' : 'POST');
       ui.reload();
     });
   };

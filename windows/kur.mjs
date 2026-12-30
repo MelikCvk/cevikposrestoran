@@ -13,7 +13,7 @@ const data = join(process.env.ProgramData, 'CevikPOS');
 const configFile = join(data, 'ayar.json');
 const TASK = 'CevikPOS';
 const shortcut = join(process.env.PUBLIC, 'Desktop', 'CevikPOS Kasa.url');
-const run = (file, args) => execFileSync(file, args, { stdio: 'pipe', windowsHide: true });
+const run = (file, args) => execFileSync(file, args, { stdio: 'pipe', windowsHide: true, timeout: 60_000 });
 const quiet = (file, args) => { try { run(file, args); return true; } catch { return false; } };
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8').replace(/^\ufeff/, '')); } catch { return null; } };
 const free = (port) => new Promise((r) => { const s = createServer().once('error', () => r(false)).listen(port, '127.0.0.1', () => s.close(() => r(true))); });

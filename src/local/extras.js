@@ -32,8 +32,8 @@ export function mountPublic(app, db) {
   });
 }
 export async function publicMenu(db) {
-  const [s, categories, products] = await Promise.all([getSettings(db), db.query('select id, name from categories order by sort, name'),
-    db.query('select id, category_id, name, price, options, sold_out from products where active order by name')]);
+  const [s, categories, products] = await Promise.all([getSettings(db), db.query('select id, name, name_en from categories order by sort, name'),
+    db.query('select id, category_id, name, name_en, description, description_en, price, options, sold_out from products where active order by name')]);
   return { name: s.restaurant_name, categories: categories.rows, products: products.rows };
 }
 export const saveIncoming = (c, o) => c.query(

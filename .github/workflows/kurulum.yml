@@ -39,10 +39,12 @@ jobs:
           npm pack '@embedded-postgres/windows-x64@16.16.0-beta.19'
           if ($LASTEXITCODE) { throw 'PostgreSQL paketi indirilemedi' }
           tar -xf (Get-ChildItem embedded-postgres-*.tgz).Name
-          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile vc_redist.x64.exe
-          if ((Get-AuthenticodeSignature vc_redist.x64.exe).Status -ne 'Valid') { throw 'VC++ imzası geçersiz' }
+          pip download msvc-runtime==14.51.36231 --no-deps --only-binary=:all: --platform win_amd64 --python-version 3.12 -d .
+          Expand-Archive (Rename-Item (Get-Item msvc_runtime-*.whl) vc.zip -PassThru) vc
+          $vc = "$pwd/vc/msvc_runtime-14.51.36231.data/data/Scripts"
+          if ((Get-AuthenticodeSignature "$vc/vcruntime140.dll").Status -ne 'Valid') { throw 'VC++ imzası geçersiz' }
           Pop-Location
-          node windows/hazirla.mjs windows/cikti/paket (Get-Command node).Source windows/cikti/package/native
+          node windows/hazirla.mjs windows/cikti/paket (Get-Command node).Source windows/cikti/package/native $vc
           if ($LASTEXITCODE) { throw 'Paket hazırlanamadı' }
       - name: Kurulum dosyasını derle
         shell: pwsh

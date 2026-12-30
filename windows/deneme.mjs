@@ -14,7 +14,7 @@ import { signRelease, sha256 } from '../src/shared/release.js';
 import { buildPackage } from '../src/shared/package.js';
 
 const [data, home] = process.argv.slice(2);
-const win = process.platform === 'win32';
+const win = process.platform === 'win32' && !home; // kurulum klasörü verilirse başlatıcı doğrudan çalıştırılır
 const configFile = join(data, 'ayar.json');
 const readConfig = () => JSON.parse(readFileSync(configFile, 'utf8').replace(/^\ufeff/, ''));
 let config = readConfig();
@@ -24,7 +24,8 @@ async function until(what, fn, seconds = 90) {
   for (let i = 0; i < seconds * 2; i++) { const v = await Promise.resolve().then(fn).catch(() => null); if (v) return v; await sleep(500); }
   throw new Error(`Zaman aşımı: ${what}`);
 }
-const boot = () => { if (win) execFileSync('schtasks', ['/run', '/tn', 'CevikPOS']); else spawn(process.execPath, [join(home, 'baslatici', 'baslatici.mjs'), data], { stdio: 'inherit' }); };
+// DENEME_BASLAT: başlatıcıyı açan başka bir komut (ör. Wine içinde).
+const boot = () => { if (process.env.DENEME_BASLAT) spawn(process.env.DENEME_BASLAT, { shell: true, stdio: 'ignore', detached: true }).unref(); else if (win) execFileSync('schtasks', ['/run', '/tn', 'CevikPOS']); else spawn(process.execPath, [join(home, 'baslatici', 'baslatici.mjs'), data], { stdio: 'inherit' }); };
 const halt = async () => { writeFileSync(join(data, 'istek', 'kapat.json'), '{}'); await until('kapanma', () => existsSync(join(data, 'kapandi'))); await sleep(1500); };
 const version = () => fetch(`${base}/healthz`).then((r) => r.json()).then((h) => h.version, () => null);
 let cookie = '';
@@ -70,7 +71,7 @@ try {
   step('Kapatıldı, açıldı, satış merkeze ulaştı');
 
   const keys = generateKeyPairSync('ed25519');
-  const original = JSON.parse(gunzipSync(await buildPackage(join(home, 'app'))));
+  const original = JSON.parse(gunzipSync(await buildPackage(join(home ?? join(process.env.ProgramFiles, 'CevikPOS'), 'app'))));
   const b64 = (x) => Buffer.from(x).toString('base64');
   const publish = async (ver, extra) => {
     const files = { ...original.files, ...extra };
