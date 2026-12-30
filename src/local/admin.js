@@ -1,8 +1,10 @@
+import { isAbsolute } from 'node:path';
 import { HttpError, withTx } from '../shared/util.js';
 import { uuid, optUuid, int, text, audit, getSettings, DEFAULT_SETTINGS } from './lib.js';
 import { PERMISSIONS, need, ownerOnly, hashPin } from './auth.js';
 import { queuePrint } from './printing.js';
 
+const backupDir = (v) => { const s = text(v, 200, 'yedek klasörü', false); if (s && !isAbsolute(s)) throw new HttpError(400, 'İkinci yedek klasörü D:\\\\Yedek gibi tam yol olmalı'); return s; };
 // Stok çarpanı: bir buçuk porsiyon reçetenin 1,5 katını düşer.
 const factor = (v) => { if (typeof v !== 'number' || !(v > 0 && v <= 20)) throw new HttpError(400, 'Geçersiz porsiyon çarpanı'); return v; };
 function parseOptions(groups) {
@@ -155,6 +157,7 @@ export function mountAdmin(app, db) {
       receipt_printer_id: await printerExists(optUuid(b.receipt_printer_id)),
       loyalty_percent: int(b.loyalty_percent, 0, 50, 'puan oranı'),
       meal_cards: Array.isArray(b.meal_cards) ? b.meal_cards.slice(0, 20).map((m) => text(m, 30, 'yemek kartı')) : [],
+      backup_dir2: backupDir(b.backup_dir2),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
     };
     await withTx(db, async (c) => {

@@ -4,8 +4,8 @@ import { withTx } from './util.js';
 // Uygulanmamış veritabanı değişikliklerini sırayla çalıştırır. Uzun süre kapalı kalan
 // bir şube aradaki sürümleri atlasa bile bütün adımlar aynı sırayla uygulanır.
 // Yayınlanmış bir dosya DEĞİŞTİRİLMEZ; yeni değişiklik yeni numarayla eklenir.
-export async function migrate(db, dir) {
-  const files = (await readdir(dir)).filter((f) => /^\d{3}_\w+\.sql$/.test(f)).sort();
+export async function migrate(db, dir, only = null) {
+  const files = (await migrationFiles(dir)).filter((f) => !only || only.includes(f));
   const applied = [];
   for (const file of files) {
     const ran = await withTx(db, async (c) => {
@@ -20,5 +20,6 @@ export async function migrate(db, dir) {
   }
   return applied;
 }
+export const migrationFiles = async (dir) => (await readdir(dir)).filter((f) => /^\d{3}_\w+\.sql$/.test(f)).sort();
 export const LOCAL_MIGRATIONS = new URL('../local/migrations/', import.meta.url);
 export const CENTRAL_MIGRATIONS = new URL('../central/migrations/', import.meta.url);

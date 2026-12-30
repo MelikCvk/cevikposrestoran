@@ -1,0 +1,84 @@
+name: Test ve Windows kurulumu
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Bileşenleri indir
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force windows/cikti | Out-Null
+          Push-Location windows/cikti
+          npm pack '@embedded-postgres/windows-x64@16.16.0-beta.19'
+          if ($LASTEXITCODE) { throw 'PostgreSQL paketi indirilemedi' }
+          tar -xf (Get-ChildItem embedded-postgres-*.tgz).Name
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile vc_redist.x64.exe
+          if ((Get-AuthenticodeSignature vc_redist.x64.exe).Status -ne 'Valid') { throw 'VC++ imzası geçersiz' }
+          Pop-Location
+          node windows/hazirla.mjs windows/cikti/paket (Get-Command node).Source windows/cikti/package/native
+          if ($LASTEXITCODE) { throw 'Paket hazırlanamadı' }
+      - name: Kurulum dosyasını derle
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $surum = node -p "require('./package.json').version"
+          & $iscc /Qp "/DSurum=$surum" "/DKaynak=$pwd\windows\cikti\paket" windows\kurulum.iss
+          if ($LASTEXITCODE) { throw 'Derlenemedi' }
+      - name: Kur ve uçtan uca dene
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem windows/cikti/CevikPOS-Kurulum-*.exe).FullName
+          $p = Start-Process $exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AG=1 /LOG=kurulum.log' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content kurulum.log -Tail 60; throw "Kurulum hatası $($p.ExitCode)" }
+          node windows/deneme.mjs "$env:ProgramData\CevikPOS"
+          if ($LASTEXITCODE) { Get-Content kurulum.log -Tail 40; throw 'Deneme başarısız' }
+      - name: Üstüne kur, kaldır, verinin kaldığını doğrula
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem windows/cikti/CevikPOS-Kurulum-*.exe).FullName
+          $once = Get-Content "$env:ProgramData\CevikPOS\ayar.json" -Raw | ConvertFrom-Json
+          Start-Process $exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          $h = Invoke-RestMethod "http://127.0.0.1:$($once.port)/api/session"
+          if ($h.restaurant_name -ne 'Deneme') { Get-Content "$env:ProgramData\CevikPOS\gunluk\cevikpos.log" -Tail 60; throw 'Üstüne kurulumda veri kayboldu' }
+          $acl = (icacls "$env:ProgramData\CevikPOS") -join ' '
+          if ($acl -match 'BUILTIN\\Users') { throw 'Veri klasörü herkese açık' }
+          Start-Process "$env:ProgramFiles\CevikPOS\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 5
+          schtasks /query /tn CevikPOS 2>$null; if (!$LASTEXITCODE) { throw 'Görev kaldırılmadı' }
+          if (!(Test-Path "$env:ProgramData\CevikPOS\veri\PG_VERSION")) { throw 'Kaldırınca veri silindi' }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with: { name: CevikPOS-Kurulum, path: 'windows/cikti/CevikPOS-Kurulum-*.exe', if-no-files-found: error }
+      - name: Sürümü yayınla
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem windows/cikti/CevikPOS-Kurulum-*.exe).FullName --title "CevikPOS $env:GITHUB_REF_NAME" --generate-notes

@@ -1,6 +1,7 @@
 import { createPool } from '../shared/util.js';
 import { migrate, CENTRAL_MIGRATIONS } from '../shared/migrate.js';
 import { createCentralApp } from './app.js';
+import { dailyBackup } from '../shared/backup.js';
 
 const host = process.env.CENTRAL_HOST || '127.0.0.1';
 const port = Number(process.env.CENTRAL_PORT || 4000);
@@ -11,3 +12,10 @@ createCentralApp(db, { panelPassword: process.env.PANEL_PASSWORD })
     if (err) throw err;
     console.log(`Merkez hazır: http://${host}:${port}`);
   });
+// BACKUP_DIR verilirse her gün yedek alınır. Güncelleme paketleri yedeğe girmez.
+if (process.env.BACKUP_DIR) {
+  const run = () => dailyBackup(db, { dir: process.env.BACKUP_DIR, dir2: process.env.BACKUP_DIR2, app: 'merkez', exclude: ['releases'], keep: 30 })
+    .catch((e) => console.error('Yedek alınamadı:', e.message));
+  run();
+  setInterval(run, 3600_000);
+}

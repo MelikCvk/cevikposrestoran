@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS = {
   receipt_printer_id: null,
   loyalty_percent: 0,
   meal_cards: ['Multinet', 'Pluxee', 'Edenred', 'Setcard', 'Metropol'],
+  backup_dir2: '',
   kiosk_enabled: false,
   qr_ordering: false,
   web_ordering: false,

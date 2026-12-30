@@ -1,6 +1,6 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
-import { HttpError, errorHandler } from '../shared/util.js';
+import { HttpError, errorHandler, APP_VERSION } from '../shared/util.js';
 import { mountAuth } from './auth.js';
 import { mountOrders } from './orders.js';
 import { mountCash } from './cash.js';
@@ -8,6 +8,7 @@ import { mountAdmin } from './admin.js';
 import { mountCustomers } from './customers.js';
 import { mountStock } from './stock.js';
 import { mountReports } from './reports.js';
+import { mountSystem, systemStatus } from './system.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
 export function createLocalApp(db) {
@@ -16,6 +17,7 @@ export function createLocalApp(db) {
   app.use(express.json({ limit: '100kb' }));
   app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
   app.use('/kiosk', express.static(fileURLToPath(new URL('../shared/menu-page', import.meta.url))));
+  app.get('/healthz', async (req, res) => { await db.query('select 1'); res.json({ ok: true, version: APP_VERSION }); });
   mountPublic(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
   mountOrders(app, db);
@@ -25,6 +27,7 @@ export function createLocalApp(db) {
   mountStock(app, db);
   mountReports(app, db);
   mountExtras(app, db);
+  mountSystem(app, db);
   app.get('/api/status', async (req, res) => {
     const [sync, print, incoming, call, clock] = await Promise.all([
       db.query('select last_success_at, last_error, (select count(*)::int from outbox where sent_at is null) pending from sync_state'),
@@ -33,7 +36,7 @@ export function createLocalApp(db) {
       db.query(`select count(*)::int n from incoming_orders where status = 'pending'`), recentCall(db),
       db.query('select 1 from time_entries where user_id = $1 and out_at is null', [req.user.id]),
     ]);
-    res.json({ ...sync.rows[0], print_problems: print.rows, incoming: incoming.rows[0].n, call, working: !!clock.rowCount });
+    res.json({ ...sync.rows[0], print_problems: print.rows, incoming: incoming.rows[0].n, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

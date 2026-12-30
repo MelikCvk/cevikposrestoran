@@ -118,6 +118,7 @@ async function refreshStatus() {
     el.className = s.last_error ? 'warn' : '';
     el.title = s.last_error ?? '';
     el.textContent = s.last_error ? `Merkeze aktarılamıyor, ${s.pending} kayıt sırada` : s.pending ? `${s.pending} kayıt sırada` : s.last_success_at ? `Merkezle eşit, ${clock(s.last_success_at)}` : 'Henüz aktarım yok';
+    if (s.update_urgent && !$('#toast').dataset.urgent && state.user.is_owner) { $('#toast').dataset.urgent = 1; toast('Önemli bir güncelleme hazır: Ayarlar > Yedek ve güncelleme'); }
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
     $('#incoming').hidden = !s.incoming || !can('order');
     $('#incoming').textContent = `Yeni sipariş: ${s.incoming}`;

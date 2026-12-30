@@ -1,58 +1,110 @@
-# Restoran POS
+# ÇevikPOS Restoran
 
-Restoranda yerel veritabanıyla çalışan POS ve verileri merkeze aktaran sync client.
-İnternet kesilince satış sürer, kayıtlar sırada bekler.
+Restoranda kendi veritabanıyla çalışan POS. İnternet kesilince satış sürer; kayıtlar sıraya girer ve bağlantı gelince merkeze akar.
 
 ```
-Restoran PC: POS (3000) → yerel PostgreSQL → sync client ──HTTPS──► Merkez API + panel (4000) → merkez PostgreSQL
+Kasa bilgisayarı: POS (3000) → yerel PostgreSQL → sync client ──HTTPS──► Merkez API + panel → merkez PostgreSQL
+Tablet, mutfak ekranı, kiosk ──yerel ağ──► kasa            Müşteri telefonu (QR, web) ──► merkez ──► kasa
 ```
 
-## Çalıştırma
+## Restorana kurulum (Windows 10/11, 64 bit)
 
-Gerekenler: Node.js 22.9+ ve PostgreSQL 14+ (Docker varsa `docker compose up -d` yeterli).
+1. GitHub'da **Releases** bölümünden `CevikPOS-Kurulum-x.y.z.exe` dosyasını indirin.
+2. Merkez panelinde **Şubeler > Şube ekle** deyin ve çıkan şube anahtarını kopyalayın.
+3. Kurulumu çalıştırın, merkez adresini ve şube anahtarını girin. Tablet bağlanacaksa ağ seçeneğini işaretleyin.
+4. Masaüstündeki **CevikPOS Kasa** kısayolunu açın, işletme sahibini oluşturun; menü, masa ve personeli girin.
+
+Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gösterir. Kod imzalama sertifikası alınınca uyarı kalkar.
+
+- Program bilgisayar açılınca arka planda kendiliğinden başlar.
+- Veri `C:\ProgramData\CevikPOS` altındadır; programı kaldırmak veriyi silmez.
+- Tabletler `http://KASA-IP:3000`, kiosk `http://KASA-IP:3000/kiosk/` adresini açar. Trafik şifresizdir: misafir wifi'ından ayrı, parolalı ağ kullanın ve portu internete açmayın.
+- Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
+
+## Merkez sunucu
+
+Docker kurulu bir Linux sunucu ve ona yönlenen bir alan adı gerekir.
+
+```
+git clone https://github.com/MelikCvk/cevikposrestoran && cd cevikposrestoran/sunucu
+cp .env.ornek .env      # alan adını ve iki şifreyi yazın
+docker compose up -d --build
+```
+
+Panel `https://alan-adı` adresinde açılır (kullanıcı adı serbest, şifre `PANEL_SIFRE`). HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
+Güncelleme: `git pull && docker compose up -d --build`. **Önce merkez, sonra şubeler güncellenir.**
+
+## Şubelere güncelleme gönderme
+
+1. `package.json` içindeki sürümü artırın.
+2. `npm run yayinla -- https://merkez-adresi "Neler değişti"`
+3. Sürüm önce **pilot** şubelere gider. Sorunsuzsa panelde **Güncellemeler > Tüm şubeler** seçin.
+
+Şube internete bağlanınca sürümü indirir (yarım kalırsa devam eder), imzasını doğrular, kasa kapalıyken ve açık adisyon yokken kurar. Önce yedek alınır; yeni sürüm açılmazsa veri dahil eski hâline döner ve panelde görünür.
+
+İlk yayında `~/.cevikpos/yayinci-ozel-anahtar.pem` oluşur. **Bu dosyayı USB belleğe yedekleyin, kimseyle paylaşmayın.** Kaybolursa şubelere uzaktan güncelleme gönderilemez, çalınırsa sizin adınıza sürüm imzalanabilir. Node.js, PostgreSQL ve başlatıcı uzaktan güncellenmez; bunlar için yeni kurulum dosyası üstüne kurulur.
+
+## Yedek
+
+Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği saklar. **Ayarlar > İkinci yedek klasörü** ile USB diske de kopyalanır; disk arızasına karşı bunu mutlaka ayarlayın. Yedekler müşteri bilgisi içerir. Geri dönüş aynı ekrandadır ve önceki veritabanını silmez.
+
+## Özellikler
+
+| Alan | Neler var |
+|---|---|
+| Satış | Masa, gel-al, paket; porsiyon/ekstra, not, tutarla veya ürün seçerek bölme, taşıma, birleştirme, indirim, ikram, iptal, tükendi |
+| Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan; iade ve düzeltme |
+| Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi |
+| Paket | Müşteri ve adres kaydı, kurye, teslimat durumu, arayan ekranı |
+| Müşteri | Veresiye sınırı ve tahsilatı, puan, geçmiş, rezervasyon |
+| Sipariş kanalı | Masada QR, web'den gel-al/paket, kiosk, platformlar için sipariş API'si |
+| Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı |
+| Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
+| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, Excel (CSV) |
+| Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
+
+### Platform entegrasyonu
+
+Panelde şubeye **Entegrasyon** anahtarı oluşturun. Köprü yazılımı siparişi şöyle gönderir (tutarlar kuruş):
+
+```
+POST /api/integration/orders      Authorization: Bearer ri_...
+{ "source": "yemeksepeti", "external_ref": "12345", "type": "delivery", "name": "Ali", "phone": "05321234567",
+  "address": "...", "prepaid": true, "items": [{ "name": "Lahmacun", "qty": 2, "price": 15500, "note": "" }] }
+GET /api/integration/orders/<id>  → pending | accepted | rejected
+```
+
+Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir. Yemeksepeti, Getir, Trendyol ve Migros'un kendi API'lerine bağlanan köprü, bu firmalardan iş ortağı erişimi alınınca yazılacaktır.
+
+## Geliştirme
+
+Node.js 22.9+ ve PostgreSQL 14+ gerekir (`docker compose up -d` PostgreSQL'i açar).
 
 ```
 npm install
 npm run setup     # veritabanları, örnek menü, .env
-npm run dev       # POS + merkez + sync client
+npm run dev       # POS http://127.0.0.1:3000, merkez http://127.0.0.1:4000
+npm test
 ```
-
-- POS: http://127.0.0.1:3000 (ilk açılışta işletme sahibini oluşturur)
-- Merkez panel: http://127.0.0.1:4000 (kullanıcı adı serbest, şifre `.env` içindeki `PANEL_PASSWORD`)
-
-PostgreSQL adresiniz farklıysa `npm run setup` öncesinde `PG_ADMIN_URL` ortam değişkenini verin.
 
 | Komut | İş |
 |---|---|
-| `npm test` | Testler (geçici veritabanı açıp siler) |
-| `npm run restoran:ekle -- "Ad"` | Merkeze restoran ekler, API anahtarını bir kez gösterir |
-| `npm run pos` / `sync` / `merkez` | Parçaları tek tek çalıştırır |
+| `npm run restoran:ekle -- "Ad"` | Merkeze şube ekler, anahtarı bir kez gösterir |
+| `npm run yedekle` / `npm run geri-yukle -- dosya` | Elle yedek ve geri dönüş |
+| `node windows/deneme.mjs` | Kurulu kasayı uçtan uca dener (GitHub Actions her gönderimde Windows'ta çalıştırır) |
 
-## Neler var
-
-- Masa ve gel-al adisyonu, porsiyon/ekstra, ürün notu, parçalı ödeme, masa taşıma ve birleştirme
-- PIN'li personel girişi; her işlem rol bazında **Yapabilir / Onayla yapar / Yapamaz**
-- İptal, ikram, indirim, iade ve ödeme türü düzeltme; değiştirilemeyen işlem kaydı
-- Kasa açılış/kapanış, para giriş/çıkışı, sayım farkı, gün sonu raporu
-- Ağ fiş yazıcısı (ESC/POS, port 9100), kategori bazında yazıcı; hesap fişi için bilgisayarın kendi yazıcısı
-- Merkez panelinde ciro, iptal, ikram, indirim, kasa farkı ve şube sürümü
+`v0.3.0` gibi bir etiket gönderilince kurulum dosyası Releases bölümüne eklenir.
 
 ## Temel kurallar
 
 - Tutarlar kuruş cinsinden tam sayıdır. İş günü saat 05:00'te döner.
-- Kayıt silinmez. İade, eksi tutarlı ayrı bir ödeme satırıdır.
-- Her değişiklik satışla aynı işlemde `outbox` kuyruğuna yazılır. Merkez tekrar gelen kaydı çoğaltmaz, eski kayıtla yeniyi ezmez. PIN bilgisi merkeze gitmez.
-- Günde bir kez son 7 günün tahsilatı merkezle karşılaştırılır, fark varsa o gün yeniden gönderilir.
-- Veritabanı değişiklikleri `migrations/` altında numaralıdır ve açılışta kendiliğinden uygulanır. **Yayınlanmış dosya değiştirilmez, yenisi eklenir.** Önce merkez, sonra şubeler güncellenir.
+- Satış kaydı silinmez. İade, eksi tutarlı ayrı bir satırdır.
+- Her değişiklik satışla aynı işlemde `outbox` kuyruğuna yazılır. Merkez tekrar gelen kaydı çoğaltmaz, eskiyle yeniyi ezmez. Günde bir kez son 7 günün tahsilatı karşılaştırılır.
+- Müşteri adı, telefonu, adresi ve PIN bilgisi satış aktarımıyla merkeze gitmez. Web ve platform siparişindeki müşteri bilgisi, kasa siparişi işleyince merkezden silinir.
+- `migrations/` altındaki yayınlanmış dosya **değiştirilmez**, yenisi eklenir.
 
-## Yerel ağdaki tablet ve bilgisayarlar
+## Canlı kullanımdan önce
 
-İlk kurulumu kasa bilgisayarında bitirin, sonra `.env` içinde `POS_HOST=0.0.0.0` yapıp yeniden başlatın. Diğer cihazlar `http://KASA-IP:3000` adresini açar. Trafik şifresizdir: misafir wifi'ından ayrı, parolalı bir ağ kullanın ve portu internete açmayın.
-
-## Gerçek restorandan önce tamamlanacaklar
-
-- Yazarkasa (ÖKC) / e-belge entegrasyonu ve mali uyum
-- Windows kurulum paketi, otomatik başlatma, otomatik güncelleme
-- Yerel veritabanı için otomatik yedek
-- Gerçek fiş yazıcısıyla deneme
-- Merkez için HTTPS, giriş denemesi sınırı, KVKK ve veri aktarım sözleşmesi
+- **Yazarkasa (ÖKC) ve e-belge yok.** Yasal belge restoranın mevcut yazarkasasından kesilmeli. Entegrasyon için cihaz markası seçilip üreticiyle anlaşılmalı, mali müşavire danışılmalı.
+- Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
+- Restoranla KVKK ve veri işleme sözleşmesi yapın.

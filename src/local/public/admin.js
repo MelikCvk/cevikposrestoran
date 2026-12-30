@@ -1,5 +1,5 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
-import { campaignPanel, printQrCodes } from './modules.js';
+import { campaignPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
 const edit = (label, onclick) => h('button', { 'aria-label': `${label} düzenle`, onclick }, 'Düzenle');
@@ -58,11 +58,11 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
 }
 
 export async function loadSettings() {
-  const [tables, admin] = await Promise.all([can('tables') ? api('/tables') : null, state.user.is_owner ? api('/admin') : null]);
+  const [tables, admin, system] = await Promise.all([can('tables') ? api('/tables') : null, state.user.is_owner ? api('/admin') : null, state.user.is_owner ? api('/system') : null]);
   // Masadaki tutarlar bu ekranı ilgilendirmez; her satışta yeniden çizilmesin.
-  return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin };
+  return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system };
 }
-export function renderSettings({ tables, admin }, ui) {
+export function renderSettings({ tables, admin, system }, ui) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
   const out = [h('h1', { class: 'head' }, 'Ayarlar')];
 
@@ -105,12 +105,13 @@ export function renderSettings({ tables, admin }, ui) {
       const loyalty = text(String(s.loyalty_percent), { type: 'number', min: 0, max: 50 });
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
       const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
+      const dir2 = text(s.backup_dir2, { maxlength: 200, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), shift.el, qr.el, web.el, kiosk.el], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, qr.el, web.el, kiosk.el], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
-          loyalty_percent: Number(loyalty.value), meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
+          loyalty_percent: Number(loyalty.value), backup_dir2: dir2.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
         ui.reload();
       });
     };
@@ -144,5 +145,6 @@ export function renderSettings({ tables, admin }, ui) {
     out.push(h('section', { class: 'panel' }, head('Masalar', admin ? h('button', { onclick: printQrCodes }, 'QR kodları yazdır') : null, h('button', { onclick: addTables }, 'Masa ekle')), [...areas].map(([a, list]) => [h('p', { class: 'muted' }, a),
       h('div', { class: 'row wrap' }, list.map((t) => h('button', { 'aria-label': `${a} ${t.name} düzenle`, onclick: () => editTable(t) }, t.name)))])));
   }
+  if (system) out.push(backupPanel(system, ui));
   return out;
 }

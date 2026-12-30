@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
+
+export const APP_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
 export class HttpError extends Error {
   constructor(status, message) {

@@ -1,0 +1,27 @@
+# Merkez sunucu: docker compose up -d --build   (ayrıntı: README)
+services:
+  veritabani:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { POSTGRES_USER: merkez, POSTGRES_DB: merkez, POSTGRES_PASSWORD: "${DB_SIFRE:?sunucu/.env içinde DB_SIFRE yazın}" }
+    volumes: ["veri:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "merkez"], interval: 5s, retries: 20 }
+  merkez:
+    build: { context: .., dockerfile: sunucu/Dockerfile }
+    restart: unless-stopped
+    depends_on: { veritabani: { condition: service_healthy } }
+    environment:
+      CENTRAL_DATABASE_URL: "postgres://merkez:${DB_SIFRE}@veritabani:5432/merkez"
+      CENTRAL_HOST: 0.0.0.0
+      PANEL_PASSWORD: "${PANEL_SIFRE:?sunucu/.env içinde PANEL_SIFRE yazın}"
+      TRUST_PROXY: "1"
+      BACKUP_DIR: /yedek
+    volumes: ["yedek:/yedek"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [merkez]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from "${ALAN_ADI:?sunucu/.env içinde ALAN_ADI yazın}" --to merkez:4000
+    volumes: ["caddy:/data"]
+volumes: { veri: {}, yedek: {}, caddy: {} }

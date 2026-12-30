@@ -231,3 +231,16 @@ export const printQrCodes = guard(async () => {
   window.print();
   area.remove();
 });
+
+// Yedek ve güncelleme ----------------------------------------------------------------------------------
+export function backupPanel(sys, ui) {
+  const wait = (text) => dialog(text, () => h('div', { class: 'stack' }, h('h2', {}, text), h('p', {}, 'Program birazdan kendiliğinden açılır. Bilgisayarı kapatmayın.')));
+  const comeBack = () => { let seenDown = false; const t0 = Date.now(); const timer = setInterval(async () => { const ok = await fetch('/healthz').then((r) => r.ok, () => false); if (!ok) seenDown = true; else if (seenDown || Date.now() - t0 > 90_000) { clearInterval(timer); location.reload(); } }, 1500); };
+  const restore = (b) => () => formDialog('Yedeğe dön', [h('p', {}, `${date(b.at)} tarihli yedeğe dönülecek. Bu andan sonraki kayıtlar ekrandan kalkar; şimdiki veritabanı bilgisayarda ayrıca saklanır.`)], async () => { await api('/system/restore', { file: b.file }); setTimeout(() => { wait('Yedek geri yükleniyor'); comeBack(); }); }, 'Yedeğe dön');
+  const install = () => formDialog(`Sürüm ${sys.update.version}`, [h('p', {}, 'Önce yedek alınır, sonra program bir dakikadan kısa süre kapanır. Sorun çıkarsa eski sürüme dönülür.')], async () => { await api('/system/update', {}); setTimeout(() => { wait('Güncelleniyor'); comeBack(); }); }, 'Şimdi güncelle');
+  return h('section', { class: 'panel scroll' }, h('div', { class: 'spread head' }, h('h2', {}, 'Yedek ve güncelleme'), h('button', { onclick: guard(async () => { await api('/system/backup', {}); toast('Yedek alındı'); ui.reload(); }) }, 'Şimdi yedekle')),
+    h('p', { class: 'muted' }, `Sürüm ${sys.version}. Yedek klasörü: ${sys.dir}`), sys.error ? h('p', { class: 'bad' }, `Son yedek alınamadı: ${sys.error}`) : null,
+    sys.failed ? h('p', { class: 'bad' }, `Sürüm ${sys.failed.version} kurulamadı, önceki sürüme dönüldü.`) : null,
+    sys.update ? h('div', { class: 'spread head' }, h('p', {}, `Sürüm ${sys.update.version} hazır. Kasa kapanınca kendiliğinden kurulur.`), h('button', { class: 'primary', onclick: install }, 'Şimdi güncelle')) : null,
+    table([['Yedek'], ['Boyut', 1], ['', 1]], sys.backups.map((b) => [date(b.at), `${(b.size / 1024).toLocaleString('tr-TR', { maximumFractionDigits: 0 })} KB`, sys.managed ? h('button', { 'aria-label': `${date(b.at)} yedeğine dön`, onclick: restore(b) }, 'Geri dön') : null]), 'Henüz yedek yok.'));
+}
