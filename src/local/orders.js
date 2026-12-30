@@ -196,6 +196,21 @@ export const acceptIncoming = (db, id, user) => withTx(db, async (c) => {
   return orderView(c, orderId);
 });
 
+// Etkinliği anlaşılan tutarla adisyona çevirir. KDV ve rapor için menüden bir ürün seçilir.
+export const eventToOrder = (db, id, productId, req) => withTx(db, async (c) => {
+  const e = (await c.query(`select * from reservations where id = $1 and kind = 'event' for update`, [id])).rows[0];
+  if (!e) throw new HttpError(404, 'Etkinlik bulunamadı');
+  if (e.status !== 'booked') throw new HttpError(409, 'Etkinlik zaten işlenmiş');
+  if (!e.price) throw new HttpError(409, 'Önce teklif tutarını yazın');
+  const customer = (await c.query('select * from customers where id = $1', [e.customer_id])).rows[0];
+  const orderId = await createOrder(c, { type: 'takeaway', customer, label: customer.name, phone: customer.phone ?? '', user: req.user });
+  const { options } = (await c.query('select options from products where id = $1', [productId])).rows[0] ?? { options: [] };
+  await addItem(c, orderId, { product_id: productId, qty: 1, options: options.flatMap((g, n) => (g.required ? [[n, 0]] : [])), note: `Etkinlik, ${e.party} kişi` }, req.user, e.price);
+  await c.query(`update reservations set status = 'seated' where id = $1`, [id]);
+  await audit(c, req, 'event_order', orderId, { name: customer.name, amount: e.price });
+  return orderView(c, orderId);
+});
+
 export function mountOrders(app, db) {
   app.get('/api/tables', async (req, res) => {
     const [tables, takeaway] = await Promise.all([
@@ -215,11 +230,23 @@ export function mountOrders(app, db) {
   });
   app.get('/api/orders/closed', need('payment'), async (req, res) => {
     const { rows } = await db.query(
-      `select o.id, o.order_no::int, o.table_name, o.customer_label, o.status, o.total, o.closed_at,
+      `select o.id, o.order_no::int, o.table_name, o.customer_label, o.status, o.total, o.closed_at, o.fiscal_no,
          (select coalesce(json_agg(json_build_object('id', p.id, 'method', p.method, 'detail', p.detail, 'amount', p.amount, 'refund_of', p.refund_of,
             'refunded', exists(select 1 from payments r where r.refund_of = p.id)) order by p.created_at), '[]') from payments p where p.order_id = o.id) payments
        from orders o where o.business_day = ${BUSINESS_DAY_SQL} and o.status in ('paid', 'refunded') order by o.closed_at desc`);
     res.json(rows);
+  });
+  app.post('/api/orders/:id/fiscal', need('payment'), async (req, res) => {
+    const no = text(req.body?.fiscal_no, 40, 'fiş numarası');
+    const id = uuid(req.params.id);
+    await withTx(db, async (c) => {
+      const o = (await c.query(`select fiscal_no, table_name from orders where id = $1 and status in ('paid', 'refunded') for update`, [id])).rows[0];
+      if (!o) throw new HttpError(404, 'Kapanmış adisyon bulunamadı');
+      if (o.fiscal_no === no) return;
+      await c.query('update orders set fiscal_no = $2, fiscal_at = now() where id = $1', [id, no]);
+      await audit(c, req, 'fiscal_no', id, { table: o.table_name, reason: o.fiscal_no ? `${o.fiscal_no} → ${no}` : no });
+    });
+    res.json({ ok: true });
   });
   app.get('/api/orders/:id', async (req, res) => res.json(await orderView(db, uuid(req.params.id))));
 
@@ -274,14 +301,22 @@ export function mountOrders(app, db) {
 
   // Paket servis ---------------------------------------------------------------
   app.get('/api/delivery', need('order'), async (req, res) => {
-    const [orders, couriers] = await Promise.all([
+    const [orders, couriers, summary] = await Promise.all([
       db.query(`select o.id, o.order_no::int, o.customer_label, o.phone, o.address, o.delivery_note, o.source, o.status, o.delivery_status, o.courier_id, o.opened_at, o.delivered_at,
           x.total, x.total - x.paid due, (select string_agg(qty || ' × ' || product_name, ', ' order by created_at) from order_items where order_id = o.id and status <> 'void') items
         from orders o, lateral order_totals(o.id) x where o.type = 'delivery' and o.status in ('open', 'paid')
           and (o.status = 'open' or o.delivery_status <> 'delivered' or o.business_day = ${BUSINESS_DAY_SQL}) order by o.opened_at`),
       db.query('select id, name from users where active and is_courier order by name'),
+      // Kuryeyle hesaplaşma: yoldaki alınacak tutar ve bugün tahsil edilenler.
+      db.query(`select u.name, count(*)::int packages, count(*) filter (where o.delivery_status = 'on_way')::int on_way,
+          coalesce(sum(x.total - x.paid) filter (where o.status = 'open'), 0)::int to_collect,
+          coalesce(sum((select sum(amount) from payments where order_id = o.id and method = 'cash')), 0)::int cash,
+          coalesce(sum((select sum(amount) from payments where order_id = o.id and method in ('card', 'meal'))), 0)::int card,
+          round(avg(extract(epoch from o.delivered_at - o.opened_at)) / 60)::int minutes
+        from orders o join users u on u.id = o.courier_id, lateral order_totals(o.id) x
+        where o.type = 'delivery' and (o.status = 'open' or o.status = 'paid' and o.business_day = ${BUSINESS_DAY_SQL}) group by u.name order by u.name`),
     ]);
-    res.json({ orders: orders.rows, couriers: couriers.rows });
+    res.json({ orders: orders.rows, couriers: couriers.rows, summary: summary.rows });
   });
   app.post('/api/orders/:id/delivery', need('order'), async (req, res) => {
     const id = uuid(req.params.id);

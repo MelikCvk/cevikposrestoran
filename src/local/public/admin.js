@@ -108,13 +108,14 @@ export function renderSettings({ tables, admin, system }, ui) {
       const loyalty = text(String(s.loyalty_percent), { type: 'number', min: 0, max: 50 });
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
       const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
+      const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
       const dir2 = text(s.backup_dir2, { maxlength: 200, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, qr.el, web.el, kiosk.el], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
-          loyalty_percent: Number(loyalty.value), backup_dir2: dir2.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
+          loyalty_percent: Number(loyalty.value), backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
         ui.reload();
       });
     };

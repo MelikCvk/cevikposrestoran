@@ -16,6 +16,26 @@ export function mountReports(app, db) {
     const based = (await db.query(`select count(*)::int n from (${DAYS}) g`, [day])).rows[0].n;
     res.json({ day, based_on: based, products: products.map(({ name, qty }) => ({ name, qty })), ingredients });
   });
+  // Muhasebe programına aktarım: gün, KDV oranı ve ödeme türü bazında özet.
+  app.get('/api/reports/accounting', need('reports'), async (req, res) => {
+    const from = await dayParam(db, req.query.from);
+    const to = await dayParam(db, req.query.to);
+    if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
+    const [vat, pay] = await Promise.all([
+      db.query(`select day::text, rate, round(sum(gross))::int gross, round(sum(gross))::int - round(sum(gross) * 100 / (100 + rate))::int vat from (
+          select o.business_day as day, i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
+          from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
+        group by 1, 2 order by 1, 2`, [from, to]),
+      db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::int total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
+    const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
+    const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
+    const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
+    const num = (v) => `"${v}"`;
+    const lines = [['Tarih', 'Kayıt', 'Açıklama', 'KDV hariç', 'KDV', 'Toplam'].map(cell),
+      ...vat.rows.map((v) => [cell(v.day), cell('Satış'), cell(`KDV %${v.rate}`), num(tl(v.gross - v.vat)), num(tl(v.vat)), num(tl(v.gross))]),
+      ...pay.rows.map((p) => [cell(p.day), cell('Tahsilat'), cell(p.detail || METHOD[p.method]), '""', '""', num(tl(p.total))])];
+    res.set('content-type', 'text/csv; charset=utf-8').attachment(`muhasebe-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.join(';')).join('\r\n')}`);
+  });
   app.get('/api/reports/range', need('reports'), async (req, res) => {
     const from = await dayParam(db, req.query.from);
     const to = await dayParam(db, req.query.to);

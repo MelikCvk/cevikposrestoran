@@ -72,7 +72,8 @@ export function mountCash(app, db) {
       q(`select coalesce(sum(amount), 0)::int total, coalesce(sum(amount) filter (where method = 'cash'), 0)::int cash,
            coalesce(sum(amount) filter (where method = 'card'), 0)::int card,
            coalesce(-sum(amount) filter (where refund_of is not null and reason <> 'Ödeme türü düzeltme'), 0)::int refunds from payments where business_day = $1`),
-      q(`select count(*)::int orders, coalesce(sum(discount_amount), 0)::int discounts from orders where business_day = $1 and status = 'paid'`),
+      q(`select count(*)::int orders, coalesce(sum(discount_amount), 0)::int discounts,
+           count(*) filter (where fiscal_no is null and total > 0)::int no_fiscal, coalesce(sum(total) filter (where fiscal_no is null), 0)::int no_fiscal_total from orders where business_day = $1 and status = 'paid'`),
       q(`select i.product_name name, sum(i.qty) filter (where i.status = 'active')::int qty,
            coalesce(sum(i.qty) filter (where i.status = 'comp'), 0)::int comp, coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'active'), 0)::int total
          from order_items i join orders o on o.id = i.order_id

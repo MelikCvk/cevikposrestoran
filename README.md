@@ -56,12 +56,12 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 | Satış | Masa, gel-al, paket; porsiyon/ekstra, not, tutarla veya ürün seçerek bölme, taşıma, birleştirme, indirim, ikram, iptal, tükendi |
 | Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan; iade ve düzeltme |
 | Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi |
-| Paket | Müşteri ve adres kaydı, kurye, teslimat durumu, arayan ekranı |
-| Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, geçmiş, rezervasyon |
+| Paket | Müşteri ve adres kaydı, kurye ve kurye hesabı, teslimat durumu, haritada adres, arayan ekranı |
+| Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, geçmiş, rezervasyon, etkinlik/catering teklifi ve kapora |
 | Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, platformlar için sipariş API'si |
 | Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı |
 | Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
-| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV) |
+| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, yazarkasa fişi işlenmeyen adisyonlar |
 | Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
 
 ### Platform entegrasyonu
@@ -72,7 +72,9 @@ Panelde şubeye **Entegrasyon** anahtarı oluşturun. Köprü yazılımı sipari
 POST /api/integration/orders      Authorization: Bearer ri_...
 { "source": "yemeksepeti", "external_ref": "12345", "type": "delivery", "name": "Ali", "phone": "05321234567",
   "address": "...", "prepaid": true, "items": [{ "name": "Lahmacun", "qty": 2, "price": 15500, "note": "" }] }
-GET /api/integration/orders/<id>  → pending | accepted | rejected
+GET  /api/integration/orders/<id>         → status: pending | accepted | rejected, delivery_status
+POST /api/integration/orders/<id>/cancel  → platform iptali; sonuç yukarıdaki durumdan okunur
+GET  /api/integration/menu                → fiyat ve tükenen ürünler (sold_out)
 ```
 
 Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir; porsiyonu zorunlu üründe ilk seçenek alınır, seçim ayrıntısını `note` alanına yazın. Yemeksepeti, Getir, Trendyol ve Migros'un kendi API'lerine bağlanan köprü, bu firmalardan iş ortağı erişimi alınınca yazılacaktır.
@@ -106,7 +108,7 @@ npm test
 
 ## Canlı kullanımdan önce
 
-- **Yazarkasa (ÖKC) ve e-belge yok.** Yasal belge restoranın mevcut yazarkasasından kesilmeli. Entegrasyon için cihaz markası seçilip üreticiyle anlaşılmalı, mali müşavire danışılmalı.
+- **Yazarkasa (ÖKC) ve e-belge bağlantısı yok.** Program yalnızca elle girilen fiş numarasını izler. Yasal belge restoranın mevcut yazarkasasından kesilmeli. Entegrasyon için cihaz markası seçilip üreticiyle anlaşılmalı, mali müşavire danışılmalı.
 - Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
-- **Windows kurulum dosyası gerçek bir Windows bilgisayarda henüz denenmedi.** GitHub Actions içindeki `windows` işi bunu yapar; restorana gitmeden önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
-- Restoranla KVKK ve veri işleme sözleşmesi yapın.
+- **Kurulum gerçek bir Windows bilgisayarda henüz denenmedi.** Windows programları Wine 11 altında uçtan uca sınandı; açılışta otomatik başlama, hizmet hesabı, klasör izinleri ve güvenlik duvarı kuralı sınanamadı. GitHub Actions içindeki `windows` işi bunları dener. Restorandan önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
+- Restoranla KVKK ve veri işleme sözleşmesi yapın. `belgeler/` altındaki metinler taslaktır, avukata gösterin. Müşterinin silme talebi Müşteriler ekranından yapılır; eski yedeklerdeki kopya, yedek süresi dolunca silinir. Yedeğe dönülürse silme yeniden yapılmalıdır.

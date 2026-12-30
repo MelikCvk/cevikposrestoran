@@ -2,8 +2,8 @@ import QRCode from 'qrcode';
 import { HttpError, withTx } from '../shared/util.js';
 import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 import { uuid, optUuid, int, text, audit, getSettings } from './lib.js';
-import { need, ownerOnly } from './auth.js';
-import { acceptIncoming } from './orders.js';
+import { need, ownerOnly, levelOf } from './auth.js';
+import { acceptIncoming, eventToOrder } from './orders.js';
 import { randomUUID } from 'node:crypto';
 
 const found = (r, what) => { if (!r.rowCount) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
@@ -34,7 +34,7 @@ export function mountPublic(app, db) {
 export async function publicMenu(db) {
   const [s, categories, products] = await Promise.all([getSettings(db), db.query('select id, name, name_en from categories order by sort, name'),
     db.query('select id, category_id, name, name_en, description, description_en, price, options, sold_out from products where active order by name')]);
-  return { name: s.restaurant_name, categories: categories.rows, products: products.rows };
+  return { name: s.restaurant_name, privacy_text: s.privacy_text, categories: categories.rows, products: products.rows };
 }
 export const saveIncoming = (c, o) => c.query(
   `insert into incoming_orders(id, source, external_ref, type, table_id, name, phone, address, note, prepaid, items, total)
@@ -87,28 +87,42 @@ export function mountExtras(app, db) {
   const reservation = (b = {}) => {
     const at = new Date(b.at);
     if (typeof b.at !== 'string' || Number.isNaN(at.getTime())) throw new HttpError(400, 'Geçersiz tarih');
-    return [text(b.name, 60, 'ad'), text(b.phone, 20, 'telefon', false), at, int(b.party, 1, 500, 'kişi sayısı'), optUuid(b.table_id), text(b.note, 300, 'not', false)];
+    const kind = b.kind ?? 'table';
+    if (!['table', 'event'].includes(kind)) throw new HttpError(400, 'Geçersiz tür');
+    const customer = optUuid(b.customer_id);
+    if (kind === 'event' && !customer) throw new HttpError(400, 'Etkinlik için müşteri seçin');
+    return [text(b.name, 60, 'ad'), text(b.phone, 20, 'telefon', false), at, int(b.party, 1, 500, 'kişi sayısı'), optUuid(b.table_id), text(b.note, 300, 'not', false),
+      kind, customer, int(b.price ?? 0, 0, 100_000_000, 'tutar'), text(b.menu, 2000, 'menü', false), text(b.place, 200, 'yer', false)];
   };
   app.get('/api/reservations', need('order'), async (req, res) => res.json((await db.query(
-    `select r.id, r.name, r.phone, r.at, r.party, r.table_id, t.area || ' ' || t.name table_name, r.note, r.status
+    `select r.id, r.name, r.phone, r.at, r.party, r.table_id, t.area || ' ' || t.name table_name, r.note, r.status, r.kind, r.customer_id, r.price, r.menu, r.place,
+       (select coalesce(-sum(amount), 0)::int from customer_ledger where customer_id = r.customer_id) credit
      from reservations r left join dining_tables t on t.id = r.table_id where r.at > now() - interval '12 hours' order by r.at limit 300`)).rows));
+  // Etkinlikte fiyat da belirlendiği için fiyat yetkisi gerekir.
+  const mayPrice = async (req, id = null) => {
+    const old = id && (await db.query('select kind from reservations where id = $1', [id])).rows[0];
+    if ((req.body?.kind === 'event' || old?.kind === 'event') && levelOf(req.user, 'menu') !== 'allow') throw new HttpError(403, 'Etkinlik kaydı için fiyat değiştirme yetkisi gerekir');
+  };
+  app.post('/api/reservations/:id/order', need('menu'), async (req, res) => res.status(201).json(await eventToOrder(db, uuid(req.params.id), uuid(req.body?.product_id), req)));
   const noClash = async (f, id = null) => {
     if (!f[4]) return;
     const r = await db.query(`select name from reservations where table_id = $1 and status = 'booked' and at > $2::timestamptz - interval '2 hours' and at < $2::timestamptz + interval '2 hours' and id is distinct from $3`, [f[4], f[2], id]);
     if (r.rowCount) throw new HttpError(409, `Bu masada yakın saatte rezervasyon var: ${r.rows[0].name}`);
   };
   app.post('/api/reservations', need('order'), async (req, res) => {
+    await mayPrice(req);
     const f = reservation(req.body);
     await noClash(f);
-    res.status(201).json((await db.query('insert into reservations(name, phone, at, party, table_id, note) values ($1, $2, $3, $4, $5, $6) returning id', f)).rows[0]);
+    res.status(201).json((await db.query('insert into reservations(name, phone, at, party, table_id, note, kind, customer_id, price, menu, place) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id', f)).rows[0]);
   });
   app.put('/api/reservations/:id', need('order'), async (req, res) => {
     const id = uuid(req.params.id);
+    await mayPrice(req, id);
     const f = reservation(req.body);
     const status = req.body.status ?? 'booked';
     if (!['booked', 'seated', 'cancelled', 'no_show'].includes(status)) throw new HttpError(400, 'Geçersiz durum');
     if (status === 'booked') await noClash(f, id);
-    res.json(found(await db.query('update reservations set name = $1, phone = $2, at = $3, party = $4, table_id = $5, note = $6, status = $7 where id = $8 returning id', [...f, status, id]), 'Rezervasyon'));
+    res.json(found(await db.query('update reservations set name = $1, phone = $2, at = $3, party = $4, table_id = $5, note = $6, kind = $7, customer_id = $8, price = $9, menu = $10, place = $11, status = $12 where id = $13 returning id', [...f, status, id]), 'Rezervasyon'));
   });
 
   // Mesai ---------------------------------------------------------------------------------

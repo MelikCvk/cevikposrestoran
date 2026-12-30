@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS = {
   loyalty_percent: 0,
   meal_cards: ['Multinet', 'Pluxee', 'Edenred', 'Setcard', 'Metropol'],
   backup_dir2: '',
+  fiscal_tracking: true,
+  privacy_text: '',
   kiosk_enabled: false,
   qr_ordering: false,
   web_ordering: false,

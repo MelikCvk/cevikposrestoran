@@ -189,7 +189,7 @@ function payDialog(order, due, update) {
     const c = order.customer;
     const meals = state.settings.meal_cards;
     const buttons = [['cash', 'Nakit'], ['card', 'Kart'], ...meals.map((m) => ['meal', m]), ['online', 'Online ödendi'],
-      ...(c && c.credit_limit > 0 && can('account') ? [['account', 'Veresiye']] : []), ...(c && c.points > 0 ? [['points', `Puan (${tl(c.points)})`]] : [])].map(([method, label], n) => h('button', {
+      ...(c && (c.credit_limit > 0 || c.balance < 0) && can('account') ? [['account', c.balance < 0 ? `Kaporadan (${tl(-c.balance)})` : 'Veresiye']] : []), ...(c && c.points > 0 ? [['points', `Puan (${tl(c.points)})`]] : [])].map(([method, label], n) => h('button', {
       type: 'button', class: n < 2 ? 'primary' : '', onclick: guard(async () => {
         const kurus = needTl(amount);
         if (!kurus || kurus > due) throw new Error(`En fazla ${tl(due)} tahsil edilebilir`);

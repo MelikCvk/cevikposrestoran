@@ -29,6 +29,7 @@ const EN = {
   "Siparişiniz onaylandı, hazırlanıyor.": "Order confirmed, being prepared.",
   "Sipariş durumu": "Order status",
   "Tamam": "OK",
+  "Kişisel verilerin korunması": "Privacy notice (Turkish)",
   "Sepet": "Order",
   "Sipariş alınamadı": "Order declined",
   "azalt": "less",
@@ -133,6 +134,7 @@ function checkout() {
     } }, h('h2', { style: 'margin:0' }, t('Siparişiniz')), lines,
     mode, type() === 'table' ? null : [field(t('Adınız'), name), menu.kiosk ? null : field(t('Telefon'), phone), menu.kiosk ? null : addressField], field(t('Sipariş notu'), note),
     h('p', { class: 'muted' }, type() === 'table' ? t('Sipariş, personel onaylayınca mutfağa gider.') : t('Ödeme teslimatta veya kasada yapılır. Bilgileriniz yalnızca siparişi hazırlamak için kullanılır.')),
+    menu.privacy_text && type() !== 'table' ? h('details', {}, h('summary', { class: 'muted' }, t('Kişisel verilerin korunması')), h('p', { class: 'muted', style: 'white-space:pre-line' }, menu.privacy_text)) : null,
     error, send, h('button', { type: 'button', onclick: close }, t('Menüye dön')));
   });
 }

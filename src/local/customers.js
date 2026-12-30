@@ -1,7 +1,7 @@
 import { HttpError, withTx } from '../shared/util.js';
 import { normalizePhone } from '../shared/incoming.js';
 import { MAX_KURUS, uuid, int, text, audit } from './lib.js';
-import { need } from './auth.js';
+import { need, ownerOnly, authorize } from './auth.js';
 
 export const balanceOf = async (c, id) => (await c.query(
   `select (select coalesce(sum(amount), 0)::int from customer_ledger where customer_id = $1) balance,
@@ -19,6 +19,23 @@ const VIEW = `select c.id, c.name, c.phone, c.note, c.credit_limit, c.active,
   from customers c`;
 
 export function mountCustomers(app, db) {
+  app.post('/api/customers/:id/deposit-refund', async (req, res) => {
+    const id = uuid(req.params.id);
+    const amount = int(req.body?.amount, 1, MAX_KURUS, 'tutar');
+    const { method } = req.body;
+    if (!['cash', 'card'].includes(method)) throw new HttpError(400, 'Geçersiz ödeme türü');
+    const who = await authorize(db, req, 'refund');
+    await withTx(db, async (c) => {
+      if (!(await c.query('select 1 from customers where id = $1 for update', [id])).rowCount) throw new HttpError(404, 'Müşteri bulunamadı');
+      if (amount > -(await balanceOf(c, id)).balance) throw new HttpError(409, 'Tutar kaporadan fazla');
+      const shift = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
+      if (!shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
+      await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, 'Kapora iadesi', $5)`, [id, amount, method, shift.id, who.user.id]);
+      await audit(c, who, 'deposit_refund', null, { amount, method });
+    });
+    res.json({ ok: true });
+  });
+
   app.get('/api/customers', need('customers'), async (req, res) => {
     const q = text(req.query.q, 60, 'arama', false);
     const digits = normalizePhone(q);
@@ -63,19 +80,39 @@ export function mountCustomers(app, db) {
   app.post('/api/customers', need('customers'), async (req, res) => res.status(201).json(await save(req)));
   app.put('/api/customers/:id', need('customers'), async (req, res) => res.json(await save(req, uuid(req.params.id))));
 
+  // KVKK silme talebi: satış tutarları kalır, kişiyi tanıtan her alan temizlenir.
+  app.post('/api/customers/:id/erase', ownerOnly, async (req, res) => {
+    const id = uuid(req.params.id);
+    await withTx(db, async (c) => {
+      const cust = (await c.query('select phone from customers where id = $1 for update', [id])).rows[0];
+      if (!cust) throw new HttpError(404, 'Müşteri bulunamadı');
+      if ((await balanceOf(c, id)).balance !== 0) throw new HttpError(409, 'Borcu veya kaporası olan müşteri silinemez');
+      if ((await c.query(`select 1 from orders where customer_id = $1 and status = 'open'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin açık adisyonu var');
+      if ((await c.query(`select 1 from reservations where customer_id = $1 and status = 'booked'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin bekleyen rezervasyonu var');
+      await c.query(`update incoming_orders set name = '', phone = '', address = '', note = '' where phone = $2 and $2 <> '' or order_id in (select id from orders where customer_id = $1)`, [id, cust.phone ?? '']);
+      await c.query(`update orders set customer_label = '', phone = '', address = '', delivery_note = '' where customer_id = $1`, [id]);
+      await c.query(`update reservations set name = 'Silindi', phone = '', note = '', place = '' where customer_id = $1`, [id]);
+      await c.query('delete from customer_addresses where customer_id = $1', [id]);
+      await c.query(`update customers set name = 'Silinen müşteri', phone = null, note = '', credit_limit = 0, active = false where id = $1`, [id]);
+      await audit(c, req, 'customer_erase');
+    });
+    res.json({ ok: true });
+  });
+
   // Veresiye tahsilatı: nakitse açık kasaya işlenir.
   app.post('/api/customers/:id/collect', need('payment'), async (req, res) => {
     const id = uuid(req.params.id);
     const amount = int(req.body?.amount, 1, MAX_KURUS, 'tutar');
     const { method } = req.body;
+    const deposit = req.body.deposit === true; // kapora: müşteri alacaklı kalır, hesapta "Veresiye" ile düşülür
     if (!['cash', 'card'].includes(method)) throw new HttpError(400, 'Geçersiz ödeme türü');
     await withTx(db, async (c) => {
       if (!(await c.query('select 1 from customers where id = $1 for update', [id])).rowCount) throw new HttpError(404, 'Müşteri bulunamadı');
-      if (amount > (await balanceOf(c, id)).balance) throw new HttpError(409, 'Tutar borçtan fazla');
+      if (!deposit && amount > (await balanceOf(c, id)).balance) throw new HttpError(409, 'Tutar borçtan fazla');
       const shift = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
       if (!shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
-      await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, 'Tahsilat', $5)`, [id, -amount, method, shift.id, req.user.id]);
-      await audit(c, req, 'account_collect', null, { amount, method });
+      await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, $6, $5)`, [id, -amount, method, shift.id, req.user.id, deposit ? 'Kapora' : 'Tahsilat']);
+      await audit(c, req, deposit ? 'deposit' : 'account_collect', null, { amount, method });
     });
     res.json({ ok: true });
   });

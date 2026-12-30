@@ -157,6 +157,7 @@ export function mountAdmin(app, db) {
       receipt_printer_id: await printerExists(optUuid(b.receipt_printer_id)),
       loyalty_percent: int(b.loyalty_percent, 0, 50, 'puan oranı'),
       meal_cards: Array.isArray(b.meal_cards) ? b.meal_cards.slice(0, 20).map((m) => text(m, 30, 'yemek kartı')) : [],
+      fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
     };

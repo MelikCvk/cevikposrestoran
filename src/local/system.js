@@ -34,10 +34,14 @@ export async function backupOnce(db) {
 }
 // Günde en az bir kez ve her kasa kapanışından sonra yedek alır.
 export function backupLoop(db) {
-  const run = () => backupOnce(db).then(() => { backupError = null; }, (e) => { backupError = e.message; console.error('Yedek alınamadı:', e.message); });
+  const run = () => backupOnce(db).then(() => purgeOld(db)).then(() => { backupError = null; }, (e) => { backupError = e.message; console.error('Yedek alınamadı:', e.message); });
   setTimeout(run, 20_000);
   setInterval(run, 10 * 60_000);
 }
+
+// Onaylanan siparişin müşteri bilgisi adisyonda kalır; bekleme kutusundaki kopya 90 günde temizlenir.
+export const purgeOld = (db) => db.query(`update incoming_orders set name = '', phone = '', address = '', note = ''
+  where status <> 'pending' and created_at < now() - interval '90 days' and (name <> '' or phone <> '' or address <> '' or note <> '')`);
 
 export function mountSystem(app, db) {
   app.get('/api/system', ownerOnly, async (req, res) => res.json({

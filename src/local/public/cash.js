@@ -1,4 +1,4 @@
-import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, api, can } from './core.js';
+import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, api, can, state } from './core.js';
 import { paymentsDialog } from './orders.js';
 
 export const load = async () => { const [cash, closed] = await Promise.all([api('/cash'), api('/orders/closed')]); return { cash, closed }; };
@@ -24,6 +24,12 @@ export function render({ cash, closed }, ui) {
         h('div', { class: 'spread total' }, 'Fark', h('span', { class: 'num' }, tl(r.difference))), h('button', { class: 'primary', onclick: close }, 'Tamam')));
     }, 'Kasayı kapat');
   };
+  const fiscal = (o) => () => {
+    const no = h('input', { required: true, maxlength: 40, autocomplete: 'off', value: o.fiscal_no ?? '' });
+    formDialog(`Adisyon ${o.order_no}: yazarkasa fişi`, [field('Fiş numarası', no)], async () => { await api(`/orders/${o.id}/fiscal`, { fiscal_no: no.value }); ui.reload(); });
+  };
+  const track = state.settings.fiscal_tracking;
+  const missing = closed.filter((o) => o.status === 'paid' && o.total > 0 && !o.fiscal_no);
   return [
     h('div', { class: 'spread head' }, h('div', {}, h('h1', {}, 'Kasa'), h('span', { class: 'muted' }, shift ? `${shift.opened_by} açtı, ${clock(shift.opened_at)}` : 'Kasa kapalı')),
       h('div', { class: 'row wrap' }, shift ? [
@@ -34,9 +40,11 @@ export function render({ cash, closed }, ui) {
       cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Veresiye tahsilatı', tl(s.collected)), cell('Çekmecede olmalı', tl(s.expected))) : null,
     movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
       h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,
-    h('section', { class: 'panel scroll' }, h('h2', {}, 'Bugün kapanan adisyonlar'), closed.length ? h('table', {}, closed.map((o) => h('tr', {},
+    h('section', { class: 'panel scroll' }, h('h2', {}, 'Bugün kapanan adisyonlar'),
+      track && missing.length ? h('p', { class: 'bad' }, `${missing.length} adisyonun yazarkasa fişi işlenmemiş.`) : null, closed.length ? h('table', {}, closed.map((o) => h('tr', {},
       h('td', {}, clock(o.closed_at)), h('td', {}, `${o.customer_label ? `${o.table_name}: ${o.customer_label}` : o.table_name} (${o.order_no})`, o.status === 'refunded' ? h('span', { class: 'muted' }, ' iade edildi') : null),
       h('td', { class: 'num' }, tl(o.total)),
+      track ? h('td', { class: 'num' }, h('button', { 'aria-label': `Adisyon ${o.order_no} yazarkasa fişi`, onclick: fiscal(o) }, o.fiscal_no ? `Fiş ${o.fiscal_no}` : 'Fiş no gir')) : null,
       h('td', { class: 'num' }, can('refund') && o.payments.length ? h('button', { 'aria-label': `Adisyon ${o.order_no} ödemeleri`, onclick: () => paymentsDialog(o, () => ui.reload()) }, 'Ödemeler') : null))))
       : h('p', { class: 'muted' }, 'Henüz kapanan adisyon yok.')),
   ].filter(Boolean);
@@ -46,7 +54,7 @@ const ACTIONS = {
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
   price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
-  stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
+  fiscal_no: 'Yazarkasa fişi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
 };
 function describe({ action, detail: d }) {
   if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;
@@ -66,6 +74,7 @@ export async function loadReport(main, isCurrent, day = '') {
     h('div', { class: 'spread head' }, h('h1', {}, 'Gün Sonu'), h('input', { type: 'date', 'aria-label': 'Gün', class: 'auto', value: r.day,
       onchange: guard((e) => e.target.value && loadReport(main, isCurrent, e.target.value)) })),
     h('div', { class: 'panel stats' }, cell('Tahsilat', tl(r.total)), cell('Nakit', tl(r.cash)), cell('Kart', tl(r.card)), cell('Diğer ödemeler', tl(r.total - r.cash - r.card)), cell('Kapanan adisyon', r.orders), cell('İndirim', tl(r.discounts)), cell('İade', tl(r.refunds))),
+    state.settings.fiscal_tracking && r.no_fiscal ? h('p', { class: 'bad' }, `${r.no_fiscal} adisyonun (${tl(r.no_fiscal_total)}) yazarkasa fişi işlenmemiş.`) : '',
     r.open_orders ? h('p', { class: 'muted' }, `Şu an ${r.open_orders} açık adisyon var; günü kapatmadan kontrol edin.`) : '',
     list('Satılan ürünler', [['Ürün'], ['Adet', 1], ['İkram', 1], ['Tutar', 1]], r.products.map((p) => [p.name, p.qty ?? 0, p.comp || '–', tl(p.total)]), 'Bu gün satış yok.'),
     list('KDV dökümü (bilgi amaçlı)', [['Oran'], ['KDV dahil satış', 1], ['KDV', 1]], r.vat.map((v) => [`%${v.rate}`, tl(v.gross), tl(v.vat)]), 'Bu gün satış yok.'),

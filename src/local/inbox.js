@@ -6,6 +6,11 @@ import { saveIncoming } from './extras.js';
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
 async function runCommand(db, { type, payload }) {
+  if (type === 'incoming_cancel') {
+    const r = await db.query(`update incoming_orders set status = 'rejected', reason = 'Platform iptal etti' where id = $1 and status = 'pending'`, [payload.id]);
+    if (!r.rowCount) throw new Error('Sipariş onaylanmış, iptal edilemedi');
+    return;
+  }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
   await withTx(db, async (c) => {
     const p = (await c.query('select name, price from products where id = $1 for update', [payload.product_id])).rows[0];
@@ -22,7 +27,7 @@ async function runCommand(db, { type, payload }) {
 export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
-  const { slug } = await call('/api/sync/profile', { name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering });
+  const { slug } = await call('/api/sync/profile', { name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
   const { orders, commands } = await call('/api/sync/inbox');

@@ -30,7 +30,7 @@ export function mountPublicApi(app, db) {
     const r = await branch(req.params.slug);
     const table = await tableOf(r.id, req.query.t);
     const modes = table ? (r.profile.qr_ordering ? ['table'] : []) : r.profile.web_ordering ? ['takeaway', 'delivery'] : [];
-    res.json({ name: r.profile.name || r.name, ...(await menuOf(r.id)), table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
+    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id)), table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
   });
   app.post('/api/public/:slug/orders', rateLimit(6, 60_000), express.json({ limit: '50kb' }), async (req, res) => {
     const r = await branch(req.params.slug);
@@ -90,8 +90,21 @@ export function mountPublicApi(app, db) {
     const id = r.rows[0]?.id ?? (await db.query('select id from web_orders where restaurant_id = $1 and source = $2 and external_ref = $3', [req.branch.id, source, ref])).rows[0].id;
     res.status(r.rowCount ? 201 : 200).json({ id });
   });
+  // Köprü tükenen ürünü ve fiyatı buradan izleyip platformda kapatır.
+  app.get('/api/integration/menu', integration, async (req, res) => res.json(await menuOf(req.branch.id)));
+  app.post('/api/integration/orders/:id/cancel', integration, async (req, res) => {
+    const { id } = req.params;
+    const o = UUID.test(id) && (await db.query('select status, pulled_at from web_orders where id = $1 and restaurant_id = $2', [id, req.branch.id])).rows[0];
+    if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
+    if (o.status === 'accepted') throw new HttpError(409, 'Sipariş onaylanmış; restoranı arayın');
+    const direct = await db.query(`update web_orders set status = 'rejected', reason = 'Platform iptal etti', payload = null where id = $1 and status = 'pending' and pulled_at is null`, [id]);
+    if (!direct.rowCount && o.status === 'pending') await db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'incoming_cancel', $2)`, [req.branch.id, JSON.stringify({ id })]);
+    // Kesin sonuç siparişin durumundan okunur; şube o anda onaylamış olabilir.
+    res.status(202).json({ requested: true });
+  });
   app.get('/api/integration/orders/:id', integration, async (req, res) => {
-    const o = UUID.test(req.params.id) && (await db.query('select status, reason, order_no::int from web_orders where id = $1 and restaurant_id = $2', [req.params.id, req.branch.id])).rows[0];
+    const o = UUID.test(req.params.id) && (await db.query(`select w.status, w.reason, w.order_no::int, o.delivery_status, o.status order_status from web_orders w
+      left join orders o on o.restaurant_id = w.restaurant_id and o.order_no = w.order_no where w.id = $1 and w.restaurant_id = $2`, [req.params.id, req.branch.id])).rows[0];
     if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
     res.json(o);
   });
@@ -102,7 +115,7 @@ export function mountInbox(sync, db) {
   sync.post('/profile', async (req, res) => {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
-      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true })]);
+      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
     res.json({ slug: req.restaurant.slug });
   });
   sync.get('/inbox', async (req, res) => {
