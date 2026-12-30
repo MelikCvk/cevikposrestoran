@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, optUuid, int, text, audit, getSettings } from './lib.js';
 import { authorize, need } from './auth.js';
@@ -5,7 +6,7 @@ import { balanceOf } from './customers.js';
 import { consumeStock } from './stock.js';
 import { queueKitchen, queuePrint, receipt } from './printing.js';
 
-const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
+export const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
 
 export async function orderView(c, id) {
   const order = (await c.query(
@@ -26,10 +27,22 @@ export async function orderView(c, id) {
 }
 
 // Adisyonu kilitler; iki cihaz aynı anda ödeme alıp iptal yapamaz.
-async function lockOpenOrder(c, id) {
+// Yazarkasada bekleyen tahsilat varken adisyonun tutarı değişemez.
+async function assertNoFiscalJob(c, orderId) {
+  if ((await c.query(`select 1 from fiscal_jobs where order_id = $1 and status in ('queued', 'sent')`, [orderId])).rowCount) {
+    throw new HttpError(409, 'Bu adisyonun ödemesi yazarkasada bekliyor');
+  }
+}
+// Kapanan adisyonun tamamının fişi kesildiyse numaralar adisyona yazılır.
+export const refreshFiscal = (c, id) => c.query(`update orders o set fiscal_no = x.no, fiscal_at = now()
+  from (select string_agg('Z' || z_no || '/' || receipt_no, ', ' order by done_at) no, sum(amount) n from fiscal_jobs where order_id = $1 and status = 'done') x
+  where o.id = $1 and o.status = 'paid' and o.fiscal_no is null and x.n >= o.total`, [id]);
+
+export async function lockOpenOrder(c, id) {
   const { rows } = await c.query('select *, order_no::int from orders where id = $1 for update', [id]);
   if (!rows[0]) throw new HttpError(404, 'Adisyon bulunamadı');
   if (rows[0].status !== 'open') throw new HttpError(409, 'Bu adisyon kapatılmış');
+  await assertNoFiscalJob(c, id);
   return rows[0];
 }
 
@@ -49,6 +62,7 @@ async function closeOrder(c, order, status, user) {
     `update orders set status = $2, closed_at = now(), closed_by = $3, business_day = ${BUSINESS_DAY_SQL},
        subtotal = $4, discount_amount = $5, total = $6 where id = $1`,
     [order.id, status, user.id, t.subtotal, t.discount, t.total]);
+  if (status === 'paid') await refreshFiscal(c, order.id);
   if (status === 'paid' && order.customer_id) {
     const pct = (await getSettings(c)).loyalty_percent;
     // Puanla ödenen kısım yeniden puan kazandırmaz.
@@ -73,7 +87,7 @@ async function applyCustomer(c, order, { method, amount }, user) {
   }
 }
 // Borç bittiyse adisyonu kapatır; ürün kalmadıysa iptal eder.
-async function settle(c, order, user) {
+export async function settle(c, order, user) {
   const { total, paid } = await totals(c, order.id);
   if (paid > 0 && paid === total) return closeOrder(c, order, 'paid', user);
   if (paid === 0 && total === 0
@@ -111,6 +125,7 @@ async function activeCampaign(c, categoryId) {
 async function addItem(c, orderId, body, user, fixedPrice = null) {
   const productId = uuid(body?.product_id);
   const qty = int(body.qty ?? 1, 1, 999, 'adet');
+  await assertNoFiscalJob(c, orderId);
   const note = text(body.note, 200, 'not', false);
   const product = (await c.query('select * from products where id = $1 and active', [productId])).rows[0];
   if (!product) throw new HttpError(404, 'Ürün satışta değil');
@@ -145,12 +160,12 @@ async function markItem(c, item, qty, status, reason) {
 }
 
 // Kasa açıksa kaydını kilitler: ödeme işlenirken kasa kapanamaz.
-async function currentShift(c) {
+export async function currentShift(c) {
   const shift = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
   if (!shift && (await getSettings(c)).require_shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
   return shift?.id ?? null;
 }
-const insertPayment = (c, p) => c.query(
+export const insertPayment = (c, p) => c.query(
   `insert into payments(id, order_id, method, amount, business_day, shift_id, created_by, refund_of, reason, detail)
    values (coalesce($1, gen_random_uuid()), $2, $3, $4, ${BUSINESS_DAY_SQL}, $5, $6, $7, $8, $9)`,
   [p.id, p.order_id, p.method, p.amount, p.shift_id, p.user.id, p.refund_of, p.reason, p.detail]);
@@ -421,6 +436,7 @@ export function mountOrders(app, db) {
       const source = locked.find((o) => o.id === id);
       const other = locked.find((o) => o.id !== id);
       if (!source) throw new HttpError(409, 'Bu adisyon kapatılmış');
+      for (const o of locked) await assertNoFiscalJob(c, o.id);
       if (source.table_id === target) throw new HttpError(400, 'Adisyon zaten bu masada');
       const name = `${table.area} ${table.name}`;
       const detail = { from: source.table_name, to: name };
@@ -433,6 +449,7 @@ export function mountOrders(app, db) {
       if (source.discount_kind) throw new HttpError(409, 'Birleştirmeden önce bu adisyonun indirimini kaldırın');
       await c.query('update order_items set order_id = $2 where order_id = $1', [id, other.id]);
       await c.query('update payments set order_id = $2 where order_id = $1', [id, other.id]);
+      await c.query('update fiscal_jobs set order_id = $2 where order_id = $1', [id, other.id]);
       await closeOrder(c, source, 'merged', who.user);
       await audit(c, who, 'table_merge', other.id, detail);
       return orderView(c, other.id);
@@ -463,6 +480,7 @@ export function mountOrders(app, db) {
       await insertPayment(c, { id, order_id: orderId, method, amount, detail, shift_id: await currentShift(c), user: req.user });
       await applyCustomer(c, order, { method, amount }, req.user);
       if (method === 'account') await audit(c, who, 'account_charge', orderId, { table: order.table_name, amount });
+      if (['cash', 'card', 'meal'].includes(method) && (await getSettings(c)).fiscal_device) await audit(c, req, 'fiscal_bypass', orderId, { table: order.table_name, amount });
       await settle(c, order, req.user);
       return orderView(c, orderId);
     }));
@@ -494,11 +512,16 @@ export function mountOrders(app, db) {
       if (p.order_id !== order.id) throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
       if (p.refund_of || (await c.query('select 1 from payments where refund_of = $1', [id])).rowCount) throw new HttpError(409, 'Bu ödeme zaten iade edilmiş');
       if (method === p.method) throw new HttpError(400, 'Ödeme zaten bu türde');
+      await assertNoFiscalJob(c, order.id);
       const base = { order_id: order.id, shift_id: await currentShift(c), user: who.user, reason };
       if (method && !['cash', 'card'].includes(p.method)) throw new HttpError(409, 'Yalnızca nakit ve kart ödemesi düzeltilebilir');
       await insertPayment(c, { ...base, method: p.method, detail: p.detail, amount: -p.amount, refund_of: id });
       await applyCustomer(c, order, { method: p.method, amount: -p.amount }, who.user);
-      if (method) await insertPayment(c, { ...base, method, amount: p.amount });
+      if (method) {
+        const fixed = randomUUID();
+        await insertPayment(c, { ...base, id: fixed, method, amount: p.amount });
+        await c.query('update fiscal_jobs set payment_ids = payment_ids || $2::uuid where $1 = any(payment_ids)', [id, fixed]);
+      } else await c.query(`update fiscal_jobs set status = 'refunded' where $1 = any(payment_ids) and status = 'done'`, [id]);
       if (order.status === 'paid' && (await totals(c, order.id)).paid === 0) {
         await c.query(`update orders set status = 'refunded' where id = $1`, [order.id]);
         await c.query(`insert into points_ledger(customer_id, order_id, kind, amount) select customer_id, order_id, 'earn', -sum(amount) from points_ledger

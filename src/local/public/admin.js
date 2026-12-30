@@ -1,4 +1,5 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
+import { editFiscal } from './fiscal.js';
 import { campaignPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
@@ -154,6 +155,7 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
     out.push(
       h('section', { class: 'panel' }, head('Genel', edit('Genel ayarlar', editGeneral)), h('p', {}, s.restaurant_name),
         h('p', { class: 'muted' }, `Otomatik kilit: ${s.auto_lock_minutes ? `${s.auto_lock_minutes} dakika` : 'kapalı'}. Mutfak yazıcısı: ${printerName(s.kitchen_printer_id, 'yok')}. Hesap fişi: ${printerName(s.receipt_printer_id, 'bilgisayarın kendi yazıcısı')}.`)),
+      h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel scroll' }, head('Personel', h('button', { class: 'primary', onclick: () => editUser() }, 'Personel ekle')), h('table', {}, users.map((u) => h('tr', {},
         h('td', {}, u.name, u.active ? null : h('span', { class: 'muted' }, ' (ayrıldı)')), h('td', {}, roles.find((r) => r.id === u.role_id)?.name), h('td', { class: 'num' }, edit(u.name, () => editUser(u))))))),
       h('section', { class: 'panel scroll' }, head('Roller ve yetkiler', h('button', { onclick: () => editRole() }, 'Rol ekle')), h('table', {}, roles.map((r) => h('tr', {},

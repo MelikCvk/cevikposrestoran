@@ -36,6 +36,9 @@ export const DEFAULT_SETTINGS = {
   meal_cards: ['Multinet', 'Pluxee', 'Edenred', 'Setcard', 'Metropol'],
   backup_dir2: '',
   fiscal_tracking: true,
+  fiscal_device: '', // '' kapalı, 'token' Beko X30TR/300TR, 'deneme' fiş basmayan deneme cihazı
+  fiscal_sections: {}, // KDV oranı -> yazarkasa kısım no; boşsa orana uyan ilk kısım
+  invoice_limit: 1200000, // bu tutarı aşan satışa fiş değil fatura kesilir (2026 sınırı 12.000 TL)
   privacy_text: '',
   kiosk_enabled: false,
   qr_ordering: false,

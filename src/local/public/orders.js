@@ -1,5 +1,6 @@
 import { h, tl, plain, parseTl, needTl, newId, clock, toast, guard, dialog, formDialog, field, select, api, can, state } from './core.js';
 import { pickCustomer } from './modules.js';
+import { fiscalOn, watchJob, sendReceipt } from './fiscal.js';
 
 let category = null;
 let table = null; // { id, area, name } | { orderId, name } | { takeaway: true, label, name }
@@ -194,12 +195,21 @@ function payDialog(order, due, update) {
         const kurus = needTl(amount);
         if (!kurus || kurus > due) throw new Error(`En fazla ${tl(due)} tahsil edilebilir`);
         const detail = method === 'meal' ? label : undefined;
-        const key = `${method}:${label}:${kurus}`;
+        const device = fiscalOn() && ['cash', 'card', 'meal'].includes(method);
+        const key = `${device}:${method}:${label}:${kurus}`;
         if (!attempts.has(key)) attempts.set(key, newId());
         buttons.forEach((b) => { b.disabled = true; });
         try {
-          const o = await api(`/orders/${order.id}/payments`, { id: attempts.get(key), method, detail, amount: kurus });
+          const body = { id: attempts.get(key), method, detail, amount: kurus };
+          if (device) {
+            const send = guard(async () => watchJob(await api(`/orders/${order.id}/fiscal-payments`, { ...body, id: newId() }), handlers));
+            const handlers = { done: (j) => update(j.order), again: send, bypass: guard(async () => update(await api(`/orders/${order.id}/payments`, { ...body, id: newId() }))) };
+            const job = await api(`/orders/${order.id}/fiscal-payments`, body).catch((e) => { attempts.delete(key); throw e; });
+            close(); return watchJob(job, handlers);
+          }
+          const o = await api(`/orders/${order.id}/payments`, body);
           close(); update(o);
+          if (fiscalOn()) sendReceipt(order.id, (j) => update(j.order))();
         } finally { buttons.forEach((b) => { b.disabled = false; }); }
       }),
     }, label));
@@ -212,6 +222,7 @@ function payDialog(order, due, update) {
     } }) }));
     return h('form', { onsubmit: (e) => e.preventDefault() },
       h('div', { class: 'spread' }, h('h2', {}, 'Kalan'), h('span', { class: 'total num' }, tl(due))),
+      state.settings.invoice_limit && order.total > state.settings.invoice_limit ? h('p', { class: 'bad' }, `Hesap ${tl(state.settings.invoice_limit)} sınırını aşıyor: müşteriye fatura kesilmeli.`) : null,
       field('Tahsil edilecek tutar', amount),
       h('div', { class: 'row' }, [['Tamamı', 1], ['Yarısı', 2], ['Üçte biri', 3], ['Dörtte biri', 4]].map(([label, n]) =>
         h('button', { type: 'button', class: 'split', onclick: () => { amount.value = plain(Math.ceil(due / n)); calc(); } }, label))),
@@ -235,7 +246,7 @@ export function paymentsDialog(order, done) {
             h('button', { class: 'danger', onclick: () => {
               const reason = h('input', { maxlength: 200, autocomplete: 'off', required: true });
               formDialog(`${tl(p.amount)} iade edilsin mi?`, [field('Sebep', reason)], async () => {
-                const o = await api(`/payments/${p.id}/refund`, { reason: reason.value }); close(); toast('Ödeme iade edildi'); done(o);
+                const o = await api(`/payments/${p.id}/refund`, { reason: reason.value }); close(); toast(fiscalOn() || order.fiscal_no ? 'Ödeme iade edildi. Fişi kesildiyse iadesini yazarkasadan da yapın.' : 'Ödeme iade edildi'); done(o);
               }, 'İade et');
             } }, 'İade et')));
       }), h('button', { class: 'quiet', onclick: close }, 'Kapat'));

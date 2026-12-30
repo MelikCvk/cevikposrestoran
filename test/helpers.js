@@ -12,7 +12,7 @@ const listen = (app) => new Promise((r) => { const s = app.listen(0, '127.0.0.1'
 export const one = async (db, sql, args) => (await db.query(sql, args)).rows[0];
 
 // İki veritabanı, kasa ve merkez sunucusu, sahip + müdür + kasiyer + garson ile hazır ortam.
-export async function startSystem() {
+export async function startSystem({ local: localOptions = () => ({}), central: centralOptions = {} } = {}) {
   const suffix = randomBytes(4).toString('hex');
   const names = [`postest_l_${suffix}`, `postest_c_${suffix}`];
   const admin = createPool(adminUrl);
@@ -21,8 +21,8 @@ export async function startSystem() {
   await Promise.all([migrate(local, LOCAL_MIGRATIONS), migrate(central, CENTRAL_MIGRATIONS)]);
   await seedDemo(local);
   const { apiKey, id: branchId } = await addRestaurant(central, 'Çiğ Köfteci');
-  const pos = await listen(createLocalApp(local));
-  const hub = await listen(createCentralApp(central, { panelPassword: PANEL }));
+  const pos = await listen(createLocalApp(local, localOptions(local)));
+  const hub = await listen(createCentralApp(central, { panelPassword: PANEL, ...centralOptions }));
   const urlOf = (s) => `http://127.0.0.1:${s.address().port}`;
   const cookies = {}; const ids = {}; const PINS = { sahip: '1111', mudur: '2222', kasiyer: '3333', garson: '4444' };
   const call = async (base, path, { body, method = body ? 'POST' : 'GET', headers = {} } = {}) => {

@@ -109,6 +109,7 @@ function beep() {
   } catch { /* ses çalınamıyorsa düğme yine görünür */ }
 }
 $('#incoming').addEventListener('click', () => modules.showIncoming(() => { ui.reload(); refreshStatus(); }));
+$('#fiscal').addEventListener('click', () => go('cash'));
 $('#clock').addEventListener('click', guard(async () => { const r = await api('/clock', {}); toast(r.working ? 'Mesai başladı' : 'Mesai bitti'); refreshStatus(); }));
 async function refreshStatus() {
   if (!state.user) return;
@@ -132,6 +133,10 @@ async function refreshStatus() {
       dialog('Gelen arama', (close) => h('div', { class: 'stack' }, h('h2', {}, `Arayan: ${s.call.customer?.name ?? 'Kayıtsız numara'}`), h('p', {}, `0${s.call.phone}`),
         h('button', { class: 'primary', onclick: () => { close(); orders.newOrder('delivery', ui, s.call.phone); } }, 'Paket siparişi aç'), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
     }
+    const f = s.fiscal;
+    $('#fiscal').hidden = !f || !can('payment') || (f.connected && !f.trial && !f.conflicts);
+    $('#fiscal').textContent = !f ? '' : f.conflicts ? `İşlenemeyen fiş: ${f.conflicts}` : f.connected ? 'Yazarkasa: deneme' : 'Yazarkasa bağlı değil';
+    $('#fiscal').title = f?.error ?? '';
     const p = $('#printer');
     p.hidden = !s.print_problems.length;
     p.textContent = `Basılamayan fiş: ${s.print_problems.length}`;
