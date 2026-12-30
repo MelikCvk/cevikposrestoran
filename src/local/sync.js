@@ -66,7 +66,7 @@ async function drain(db, call, batchSize) {
 async function reconcile(db, call) {
   const { days } = await call(`/api/sync/daily?days=${RECONCILE_DAYS}`);
   const { rows } = await db.query(
-    `select business_day::text as day, count(*)::int n, sum(amount)::int total from payments
+    `select business_day::text as day, count(*)::float8 n, sum(amount)::float8 total from payments
      where business_day < ${BUSINESS_DAY_SQL} and business_day >= ${BUSINESS_DAY_SQL} - $1::int group by 1`, [RECONCILE_DAYS]);
   const remote = new Map(days.map((d) => [d.day, d]));
   const mismatched = rows.filter((l) => remote.get(l.day)?.n !== l.n || remote.get(l.day)?.total !== l.total).map((l) => l.day);

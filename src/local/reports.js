@@ -9,7 +9,7 @@ export function mountReports(app, db) {
     const day = await dayParam(db, req.query.day);
     const DAYS = `select distinct business_day from orders where status = 'paid' and business_day < $1::date and business_day >= $1::date - 56
       and extract(isodow from business_day) = extract(isodow from $1::date) order by 1 desc limit 4`;
-    const products = (await db.query(`with g as (${DAYS}) select i.product_id, i.product_name name, ceil(sum(i.qty)::numeric / (select count(*) from g))::int qty
+    const products = (await db.query(`with g as (${DAYS}) select i.product_id, i.product_name name, ceil(sum(i.qty)::numeric / (select count(*) from g))::float8 qty
       from order_items i join orders o on o.id = i.order_id join g on g.business_day = o.business_day where o.status = 'paid' and i.status <> 'void' group by 1, 2 order by qty desc limit 50`, [day])).rows;
     const ingredients = (await db.query(`select g.name, g.unit, g.stock::float, sum(r.qty * x.qty)::float need from jsonb_to_recordset($1::jsonb) x(product_id uuid, qty int)
       join recipe_items r on r.product_id = x.product_id join ingredients g on g.id = r.ingredient_id group by g.id order by g.name`, [JSON.stringify(products)])).rows;
@@ -22,11 +22,11 @@ export function mountReports(app, db) {
     const to = await dayParam(db, req.query.to);
     if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
     const [vat, pay] = await Promise.all([
-      db.query(`select day::text, rate, round(sum(gross))::int gross, round(sum(gross))::int - round(sum(gross) * 100 / (100 + rate))::int vat from (
+      db.query(`select day::text, rate, round(sum(gross))::float8 gross, round(sum(gross))::float8 - round(sum(gross) * 100 / (100 + rate))::float8 vat from (
           select o.business_day as day, i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
           from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
         group by 1, 2 order by 1, 2`, [from, to]),
-      db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::int total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
+      db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
     const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
     const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
     const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
@@ -43,25 +43,25 @@ export function mountReports(app, db) {
     const q = (sql) => db.query(sql, [from, to]).then((r) => r.rows);
     const paid = `o.business_day between $1 and $2 and o.status = 'paid'`;
     const [days, hours, methods, staff, categories, products, types, cost, prep, hoursWorked, shifts, low] = await Promise.all([
-      q(`select business_day::text as day, count(*)::int orders, coalesce(sum(total), 0)::int total from orders o where ${paid} group by 1 order by 1`),
-      q(`select extract(hour from closed_at ${IST})::int as hour, count(*)::int orders, coalesce(sum(total), 0)::int total from orders o where ${paid} group by 1 order by 1`),
-      q(`select method, sum(amount)::int total from payments where business_day between $1 and $2 group by 1 order by total desc`),
-      q(`select u.name, coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'active'), 0)::int total,
-           coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'void' and i.kitchen_status <> 'new'), 0)::int voids,
-           coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'comp'), 0)::int comps, count(distinct o.id)::int orders
+      q(`select business_day::text as day, count(*)::float8 orders, coalesce(sum(total), 0)::float8 total from orders o where ${paid} group by 1 order by 1`),
+      q(`select extract(hour from closed_at ${IST})::float8 as hour, count(*)::float8 orders, coalesce(sum(total), 0)::float8 total from orders o where ${paid} group by 1 order by 1`),
+      q(`select method, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1 order by total desc`),
+      q(`select u.name, coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'active'), 0)::float8 total,
+           coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'void' and i.kitchen_status <> 'new'), 0)::float8 voids,
+           coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'comp'), 0)::float8 comps, count(distinct o.id)::float8 orders
          from order_items i join orders o on o.id = i.order_id join users u on u.id = i.created_by
          where o.business_day between $1 and $2 and o.status in ('paid', 'cancelled') group by 1 order by total desc`),
-      q(`select k.name, sum(i.qty)::int qty, sum(i.qty * i.unit_price)::int total from order_items i join orders o on o.id = i.order_id join products p on p.id = i.product_id
+      q(`select k.name, sum(i.qty)::float8 qty, sum(i.qty * i.unit_price)::float8 total from order_items i join orders o on o.id = i.order_id join products p on p.id = i.product_id
          join categories k on k.id = p.category_id where ${paid} and i.status = 'active' group by 1 order by total desc`),
-      q(`select i.product_name name, sum(i.qty)::int qty, sum(i.qty * i.unit_price)::int total from order_items i join orders o on o.id = i.order_id
+      q(`select i.product_name name, sum(i.qty)::float8 qty, sum(i.qty * i.unit_price)::float8 total from order_items i join orders o on o.id = i.order_id
          where ${paid} and i.status = 'active' group by 1 order by total desc limit 100`),
-      q(`select type, source, count(*)::int orders, coalesce(sum(total), 0)::int total from orders o where ${paid} group by 1, 2 order by total desc`),
-      q(`select coalesce(-sum(qty * unit_cost) filter (where kind = 'sale'), 0)::int food, coalesce(-sum(qty * unit_cost) filter (where kind = 'waste'), 0)::int waste,
-           coalesce(sum(qty * unit_cost) filter (where kind = 'purchase'), 0)::int purchase from stock_moves where business_day between $1 and $2`),
+      q(`select type, source, count(*)::float8 orders, coalesce(sum(total), 0)::float8 total from orders o where ${paid} group by 1, 2 order by total desc`),
+      q(`select coalesce(-sum(qty * unit_cost) filter (where kind = 'sale'), 0)::float8 food, coalesce(-sum(qty * unit_cost) filter (where kind = 'waste'), 0)::float8 waste,
+           coalesce(sum(qty * unit_cost) filter (where kind = 'purchase'), 0)::float8 purchase from stock_moves where business_day between $1 and $2`),
       q(`select round(avg(extract(epoch from i.ready_at - i.sent_at)) / 60, 1)::float minutes from order_items i join orders o on o.id = i.order_id where ${paid} and i.ready_at is not null`),
       q(`select u.name, round((sum(extract(epoch from coalesce(t.out_at, now()) - t.in_at)) / 3600)::numeric, 1)::float hours from time_entries t join users u on u.id = t.user_id
          where (t.in_at ${IST})::date between $1 and $2 group by 1 order by 1`),
-      q(`select coalesce(sum(counted_cash - expected_cash), 0)::int diff from cash_shifts where business_day between $1 and $2 and closed_at is not null`),
+      q(`select coalesce(sum(counted_cash - expected_cash), 0)::float8 diff from cash_shifts where business_day between $1 and $2 and closed_at is not null`),
       db.query('select name, stock::float, unit from ingredients where active and min_stock > 0 and stock <= min_stock order by name').then((r) => r.rows),
     ]);
     const revenue = days.reduce((a, d) => a + d.total, 0);

@@ -5,11 +5,11 @@ import { authorize, need, levelOf } from './auth.js';
 const summary = async (c, id) => (await c.query(
   `select s.opening_amount, p.cash, p.card, m.cash_in, m.cash_out, l.collected, s.opening_amount + p.cash + m.cash_in - m.cash_out + l.collected expected
    from cash_shifts s,
-     lateral (select coalesce(sum(amount) filter (where method = 'cash'), 0)::int cash,
-       coalesce(sum(amount) filter (where method = 'card'), 0)::int card from payments where shift_id = s.id) p,
-     lateral (select coalesce(sum(amount) filter (where kind = 'in'), 0)::int cash_in,
-       coalesce(sum(amount) filter (where kind = 'out'), 0)::int cash_out from cash_movements where shift_id = s.id) m,
-     lateral (select coalesce(-sum(amount), 0)::int collected from customer_ledger where shift_id = s.id and method = 'cash') l
+     lateral (select coalesce(sum(amount) filter (where method = 'cash'), 0)::float8 cash,
+       coalesce(sum(amount) filter (where method = 'card'), 0)::float8 card from payments where shift_id = s.id) p,
+     lateral (select coalesce(sum(amount) filter (where kind = 'in'), 0)::float8 cash_in,
+       coalesce(sum(amount) filter (where kind = 'out'), 0)::float8 cash_out from cash_movements where shift_id = s.id) m,
+     lateral (select coalesce(-sum(amount), 0)::float8 collected from customer_ledger where shift_id = s.id and method = 'cash') l
    where s.id = $1`, [id])).rows[0];
 async function lockShift(c) {
   const s = (await c.query('select * from cash_shifts where closed_at is null for update')).rows[0];
@@ -69,17 +69,17 @@ export function mountCash(app, db) {
     const day = await dayParam(db, req.query.day);
     const q = (sql) => db.query(sql, [day]).then((r) => r.rows);
     const [[pay], [ord], products, vat, shifts, log, [open]] = await Promise.all([
-      q(`select coalesce(sum(amount), 0)::int total, coalesce(sum(amount) filter (where method = 'cash'), 0)::int cash,
-           coalesce(sum(amount) filter (where method = 'card'), 0)::int card,
-           coalesce(-sum(amount) filter (where refund_of is not null and reason <> 'Ödeme türü düzeltme'), 0)::int refunds from payments where business_day = $1`),
-      q(`select count(*)::int orders, coalesce(sum(discount_amount), 0)::int discounts,
-           count(*) filter (where fiscal_no is null and total > 0)::int no_fiscal, coalesce(sum(total) filter (where fiscal_no is null), 0)::int no_fiscal_total from orders where business_day = $1 and status = 'paid'`),
-      q(`select i.product_name name, sum(i.qty) filter (where i.status = 'active')::int qty,
-           coalesce(sum(i.qty) filter (where i.status = 'comp'), 0)::int comp, coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'active'), 0)::int total
+      q(`select coalesce(sum(amount), 0)::float8 total, coalesce(sum(amount) filter (where method = 'cash'), 0)::float8 cash,
+           coalesce(sum(amount) filter (where method = 'card'), 0)::float8 card,
+           coalesce(-sum(amount) filter (where refund_of is not null and reason <> 'Ödeme türü düzeltme'), 0)::float8 refunds from payments where business_day = $1`),
+      q(`select count(*)::float8 orders, coalesce(sum(discount_amount), 0)::float8 discounts,
+           count(*) filter (where fiscal_no is null and total > 0)::float8 no_fiscal, coalesce(sum(total) filter (where fiscal_no is null), 0)::float8 no_fiscal_total from orders where business_day = $1 and status = 'paid'`),
+      q(`select i.product_name name, sum(i.qty) filter (where i.status = 'active')::float8 qty,
+           coalesce(sum(i.qty) filter (where i.status = 'comp'), 0)::float8 comp, coalesce(sum(i.qty * i.unit_price) filter (where i.status = 'active'), 0)::float8 total
          from order_items i join orders o on o.id = i.order_id
          where o.business_day = $1 and o.status = 'paid' and i.status <> 'void' group by 1 order by total desc`),
       // Adisyon indirimi KDV oranlarına satış payına göre dağıtılır.
-      q(`select rate, round(sum(gross))::int gross, round(sum(gross) * rate / (100 + rate))::int vat from (
+      q(`select rate, round(sum(gross))::float8 gross, round(sum(gross) * rate / (100 + rate))::float8 vat from (
            select i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
            from order_items i join orders o on o.id = i.order_id where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0
          ) x group by rate order by rate`),

@@ -104,3 +104,17 @@ test('platform: menü, iptal ve teslimat durumu', async () => {
   await syncOnce(target());
   assert.equal((await call(`/orders/${c}`)).data.delivery_status, 'on_way');
 });
+
+test('büyük restoranın yıllık toplamı taşmaz', async () => {
+  await s.local.query(`insert into orders(table_name, type, status, business_day, closed_at, subtotal, discount_amount, total, opened_by)
+    select 'X', 'takeaway', 'paid', current_date - 200 - g, now(), 100000000, 0, 100000000, $1 from generate_series(1, 40) g`, [s.ids.sahip]);
+  await s.local.query(`insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, created_by)
+    select id, $1, 'Lahmacun', 100000000, 10, 1, $2 from orders where total = 100000000`, [s.products.Lahmacun.id, s.ids.sahip]);
+  await s.local.query(`insert into payments(id, order_id, method, amount, business_day, created_by) select gen_random_uuid(), id, 'card', total, business_day, $1 from orders where total = 100000000`, [s.ids.sahip]);
+  const from = new Date(Date.now() - 360 * 864e5).toISOString().slice(0, 10);
+  const r = await s.api(`/reports/range?from=${from}`);
+  assert.equal(r.status, 200);
+  assert.ok(r.data.revenue >= 4_000_000_000);
+  assert.equal(r.data.categories.reduce((a, c) => a + c.total, 0), r.data.products.reduce((a, c) => a + c.total, 0));
+  assert.equal((await s.api(`/reports/accounting?from=${from}`)).status, 200);
+});

@@ -98,7 +98,7 @@ export function createCentralApp(db, { panelPassword }) {
   sync.get('/daily', async (req, res) => {
     const days = Math.min(Math.max(Number.parseInt(req.query.days, 10) || 7, 1), 90);
     const { rows } = await db.query(
-      `select business_day::text as day, count(*)::int n, sum(amount)::int total from payments
+      `select business_day::text as day, count(*)::float8 n, sum(amount)::float8 total from payments
        where restaurant_id = $1 and business_day >= ${BUSINESS_DAY_SQL} - $2::int group by 1`, [req.restaurant.id, days]);
     res.json({ days: rows });
   });
@@ -130,18 +130,18 @@ export function createCentralApp(db, { panelPassword }) {
       db.query(
         `select r.id, r.name, r.app_version, r.update_error,
            (select count(*)::int from ingredients g where g.restaurant_id = r.id and g.active and g.min_stock > 0 and g.stock <= g.min_stock) low_stock, r.last_seen_at, coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale,
-           coalesce(sum(p.amount), 0)::int total,
-           coalesce(sum(p.amount) filter (where p.method = 'cash'), 0)::int cash,
-           coalesce(sum(p.amount) filter (where p.method = 'card'), 0)::int card,
+           coalesce(sum(p.amount), 0)::float8 total,
+           coalesce(sum(p.amount) filter (where p.method = 'cash'), 0)::float8 cash,
+           coalesce(sum(p.amount) filter (where p.method = 'card'), 0)::float8 card,
            (select count(*)::int from orders o where o.restaurant_id = r.id and o.business_day = $1 and o.status = 'paid') orders,
-           (select coalesce(sum(discount_amount), 0)::int from orders o where o.restaurant_id = r.id and o.business_day = $1 and o.status = 'paid') discounts,
-           (select coalesce(sum((detail->>'amount')::int), 0)::int from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_void') voids,
-           (select coalesce(sum((detail->>'amount')::int), 0)::int from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_comp') comps,
-           (select sum(counted_cash - expected_cash)::int from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff
+           (select coalesce(sum(discount_amount), 0)::float8 from orders o where o.restaurant_id = r.id and o.business_day = $1 and o.status = 'paid') discounts,
+           (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_void') voids,
+           (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_comp') comps,
+           (select sum(counted_cash - expected_cash)::float8 from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff
          from restaurants r left join payments p on p.restaurant_id = r.id and p.business_day = $1
          where r.active group by r.id order by total desc, r.name`, [day]),
       db.query(
-        `select i.product_name name, sum(i.qty)::int qty, sum(i.qty * i.unit_price)::int total
+        `select i.product_name name, sum(i.qty)::float8 qty, sum(i.qty * i.unit_price)::float8 total
          from order_items i join orders o on o.restaurant_id = i.restaurant_id and o.id = i.order_id
          where o.business_day = $1 and o.status = 'paid' and i.status = 'active'
          group by 1 order by total desc limit 10`, [day]),
