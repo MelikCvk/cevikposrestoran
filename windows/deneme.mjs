@@ -94,7 +94,7 @@ try {
   step('Güncelleme kuruldu, veri yerinde');
 
   await sell();
-  await publish('99.0.1', { 'src/local/migrations/901_bozuk.sql': b64('delete from payments; delete from audit_log where false; create table bozuk (id int);'), 'src/local/app.js': b64('export async function createLocalApp(db) { throw new Error(`bozuk surum, kalan odeme ${(await db.query("select count(*) n from payments")).rows[0].n}`); }') });
+  await publish('99.0.1', { 'src/local/migrations/901_bozuk.sql': b64('delete from payments; delete from audit_log where false; create table bozuk (id int);'), 'src/local/app.js': b64('export function createLocalApp(db) { return { listen: async () => { throw new Error(`bozuk surum, kalan odeme ${(await db.query("select count(*) n from payments")).rows[0].n}`); } }; }') });
   await reboot();
   await until('bozuk sürüm hazır', async () => (await api('/system')).update?.version === '99.0.1');
   await api('/system/update', {});
