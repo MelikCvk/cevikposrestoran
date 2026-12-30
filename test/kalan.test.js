@@ -63,9 +63,12 @@ test('bordro kaydı: sıra, kümülatif matrah, onaysız yıl ve yetki', async (
   assert.equal((await slip('2027-01')).status, 409, '2027 dilimleri onaylanmadı'); assert.equal(ok(await s.api('/payslips?month=2027-01')).params, null);
   assert.equal((await s.as('mudur', '/payroll-years/2027', KNOWN[2026], 'PUT')).status, 403);
   ok(await s.api('/payroll-years/2027', { ...KNOWN[2026], min_gross: 4296600 }, 'PUT')); assert.equal(ok(await slip('2027-01'), 201).cumulative, 8500000, 'yeni yıl sıfırdan başlar');
+  // Yeni yılın ücreti yazılınca eski yılın devreden matrahı ve kesilmiş ayın ücreti korunur.
+  ok(await s.api(`/staff/${id}/payroll`, { wage_kind: 'gross', wage: 12000000, opening_year: 2027, opening_base: 0 }, 'PUT'));
+  const april = ok(await slip('2026-04', { preview: true, wage: 10000000 })); assert.deepEqual([april.cumulative, april.base_pay], [18000000, 10000000]);
   const list = ok(await s.api('/payslips?month=2026-04')); const mine = list.staff.find((u) => u.id === id); assert.equal(mine.result.total, 10000000);
   assert.match(ok(await s.api('/payslips/export?month=2026-04')), /garson.*100000,00/); assert.equal((await s.as('garson', '/payslips?month=2026-04')).status, 403);
-  ok(await s.api(`/payslips/${mine.slip_id}`, undefined, 'DELETE')); assert.equal(ok(await slip('2026-03'), 201).cumulative, 9500000);
+  ok(await s.api(`/payslips/${mine.slip_id}`, undefined, 'DELETE')); assert.equal(ok(await slip('2026-03', { wage: 10000000 }), 201).cumulative, 9500000);
 });
 
 test('kontrol listesi ve denetim fotoğrafı', async () => {

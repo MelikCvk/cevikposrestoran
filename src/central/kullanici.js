@@ -48,6 +48,7 @@ export function mountPanelUsers(app, db) {
   };
   app.get('/api/panel/me', (req, res) => res.json({ name: req.panelUser?.name ?? null, sections: req.panelUser?.sections ?? null }));
   app.get('/api/panel/users', async (req, res) => {
+    await db.query(`delete from panel_log where at < now() - interval '1 year'`);
     const [users, log] = await Promise.all([db.query('select id, username, name, sections, active from panel_users order by active desc, name'), db.query('select at, who, method, path, status from panel_log order by id desc limit 100')]);
     res.json({ sections: SECTIONS, users: users.rows, log: log.rows });
   });
