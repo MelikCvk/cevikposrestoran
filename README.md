@@ -32,6 +32,7 @@ docker compose up -d --build
 ```
 
 Panel `https://alan-adı` adresinde açılır (kullanıcı adı serbest, şifre `PANEL_SIFRE`). HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
+Yedekten dönüş: `docker compose exec merkez node scripts/yedek.js geri /yedek/DOSYA --merkez`, ardından `docker compose restart merkez`.
 Güncelleme: `git pull && docker compose up -d --build`. **Önce merkez, sonra şubeler güncellenir.**
 
 ## Şubelere güncelleme gönderme
