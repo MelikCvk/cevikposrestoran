@@ -77,7 +77,7 @@ export function yemeksepeti({ base = TEST } = {}) {
     name: 'Yemeksepeti',
     fields: [['username', 'Kullanıcı adı (Yemeksepeti gönderir)'], ['password', 'Şifre', 'gizli'], ['secret', 'Gizli anahtar (secret)', 'gizli'], ['chain_code', 'Zincir kodu (chain code)'], ['entity', 'Platform kodu (globalEntityId)'], ['api_url', 'Canlı servis adresi (deneme ortamı için: test)']],
     hint: 'Yemeksepeti sizden Base URL ve Remote ID ister. İkisi de aşağıda; bu bilgileri verince size kullanıcı adı, şifre ve gizli anahtar gönderirler.',
-    hook: 'yemeksepeti',
+    setup: () => [['Base URL', '{origin}/api/platform/yemeksepeti'], ['Remote ID', '{branch}']],
     async check(c) { await token(c, true); },
     accept: (c, o) => status(c, o, { status: 'order_accepted', remoteOrderId: o.id,
       // Belgeye göre kabul saati gönderim anından en az 2 dakika sonra olmalı.

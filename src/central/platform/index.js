@@ -3,9 +3,11 @@ import express from 'express';
 import { HttpError } from '../../shared/util.js';
 import { seal, unseal, PlatformError } from './ortak.js';
 import { trendyol } from './trendyol.js';
-import { yemeksepeti, verifyToken, parseOrder as parseYemeksepeti } from './yemeksepeti.js';
+import { yemeksepeti } from './yemeksepeti.js';
+import { getir } from './getir.js';
+import { mountHooks, getirKey } from './kancalar.js';
 
-export const ADAPTERS = { trendyol: trendyol(), yemeksepeti: yemeksepeti() };
+export const ADAPTERS = { trendyol: trendyol(), yemeksepeti: yemeksepeti(), getir: getir() };
 const MENU_EVERY = '6 hours';
 const STEPS = ['accept', 'ready', 'on_way', 'delivered'];
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -64,22 +66,24 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
        from web_orders w left join orders o on o.restaurant_id = w.restaurant_id and o.order_no = w.order_no
        where w.restaurant_id = $1 and w.source = $2 and w.platform_data is not null and w.status <> 'pending' and not w.platform_cancelled
          and not w.platform_sent && '{reject,delivered}' and w.created_at > now() - interval '1 day' and coalesce(w.platform_retry_at < now(), true) 
-         and not (w.platform_sent @> '{ready}' and w.platform_data->>'own' = 'false') order by w.created_at limit 500`,
+         and not (w.platform_sent @> '{ready}' and w.platform_data->>'own' = 'false' and (w.platform_data->>'handover' is distinct from 'true' or w.platform_sent @> '{on_way}')) order by w.created_at limit 500`,
       [l.restaurant_id, l.platform, l.prep_minutes, l.auto_ready]);
     for (const w of rows) {
       const cancelled = w.status === 'rejected' || w.order_status === 'cancelled';
-      const want = cancelled ? ['reject'] : STEPS.slice(0, w.delivery_status === 'delivered' ? 4 : w.delivery_status === 'on_way' ? 3 : w.is_ready ? 2 : 1);
+      const want = cancelled ? ['reject'] : STEPS.slice(0, w.delivery_status === 'delivered' ? 4 : w.delivery_status === 'on_way' || (w.is_ready && w.data.handover) ? 3 : w.is_ready ? 2 : 1);
       for (const step of want.filter((s) => !w.sent.includes(s))) {
-        let error = null;
-        try { await a[step]?.(c, { id: w.id, ref: w.ref, data: w.data, reason: w.reason, prep_minutes: l.prep_minutes }); } catch (e) {
+        let error = null; let sent;
+        try { sent = await a[step]?.(c, { id: w.id, ref: w.ref, data: w.data, reason: w.reason, prep_minutes: l.prep_minutes }); } catch (e) {
           error = e.message;
           if (!e.permanent) {
-            await db.query(`update web_orders set platform_error = $2, platform_retry_at = now() + interval '20 seconds' where id = $1`, [w.id, error]);
+            await db.query(`update web_orders set platform_error = $2, platform_retry_at = now() + make_interval(secs => $3) where id = $1`, [w.id, error, a.gap ?? 20]);
             if (e.status === 401) throw e;
             break;
           }
         }
-        await db.query('update web_orders set platform_sent = array_append(platform_sent, $2), platform_error = coalesce($3, platform_error), platform_retry_at = null where id = $1', [w.id, step, error]);
+        const wait = a.gap && sent !== false;
+        await db.query('update web_orders set platform_sent = array_append(platform_sent, $2), platform_error = coalesce($3, platform_error), platform_retry_at = now() + make_interval(secs => $4) where id = $1', [w.id, step, error, wait ? a.gap : 0]);
+        if (wait) break;
       }
     }
   }
@@ -127,30 +131,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
   return {
     tick,
     start(ms = 10_000) { const t = setInterval(() => tick().catch((e) => console.error('Platform:', e.message)), ms); t.unref(); return () => clearInterval(t); },
-    // Yemeksepeti'nin çağırdığı uçlar. Remote ID, şubenin kimliğidir; her istek o şubenin gizli anahtarıyla imzalı olmalı.
-    mountHooks(app) {
-      const r = express.Router();
-      const signed = async (req, res, next) => {
-        const l = ready && UUID.test(req.params.remote) && (await db.query(`select l.* from platform_links l join restaurants r on r.id = l.restaurant_id where l.restaurant_id = $1 and l.platform = 'yemeksepeti' and l.active and r.active`, [req.params.remote])).rows[0];
-        if (!l || !verifyToken(req.get('authorization'), unsealOr(l).secret)) throw new HttpError(401, 'Geçersiz imza');
-        req.link = l; next();
-      };
-      const json = express.json({ limit: '500kb' });
-      r.post('/order/:remote', signed, json, async (req, res) => {
-        let o;
-        try { o = parseYemeksepeti(req.body); if (typeof o.ref !== 'string' || !o.ref || o.ref.length > 200 || !o.items.length || o.items.some((i) => !i.name || i.unit_price < 0)) throw new Error('eksik'); }
-        catch (e) { console.error('Yemeksepeti siparişi okunamadı:', e.message); return res.status(400).json({ reason: 'MENU_ACCOUNT_SETTINGS', message: 'Order payload could not be read' }); }
-        res.json({ remoteResponse: { remoteOrderId: await receive(req.link, o) } });
-      });
-      r.put('/remoteId/:remote/remoteOrder/:order/posOrderStatus', signed, json, async (req, res) => {
-        const o = UUID.test(req.params.order) && (await db.query(`select external_ref from web_orders where id = $1 and restaurant_id = $2 and source = 'yemeksepeti'`, [req.params.order, req.link.restaurant_id])).rows[0];
-        if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
-        if (req.body?.status === 'ORDER_CANCELLED') await cancel(req.link, o.external_ref);
-        res.json({ ok: true });
-      });
-      r.put('/remoteId/:remote/availability', signed, json, (req, res) => res.json({ ok: true }));
-      app.use('/api/platform/yemeksepeti', r);
-    },
+    mountHooks: (app) => mountHooks(app, { db, key, ready, receive, cancel, unsealOr }),
     mountPanel(app) {
       const json = express.json({ limit: '100kb' });
       app.get('/api/panel/platforms', async (req, res) => {
@@ -160,7 +141,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
             (select count(*)::int from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.created_at > now() - interval '1 day') orders,
             (select w.platform_error from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.platform_error is not null and w.created_at > now() - interval '1 day' order by w.created_at desc limit 1) order_error
           from platform_links l join restaurants r on r.id = l.restaurant_id order by r.name, l.platform`);
-        res.json({ ready, links: rows, platforms: Object.entries(adapters).map(([id, a]) => ({ id, name: a.name, fields: a.fields, hint: a.hint ?? '', hook: a.hook ? `/api/platform/${a.hook}` : null })) });
+        res.json({ ready, links: rows, platforms: Object.entries(adapters).map(([id, a]) => ({ id, name: a.name, fields: a.fields, hint: a.hint ?? '', setup: (ready && a.setup?.(getirKey(key))) || [] })) });
       });
       app.put('/api/panel/platforms/:branch/:platform', json, async (req, res) => {
         if (!ready) throw new HttpError(409, 'Sunucuda PLATFORM_KEY tanımlı değil. README > Yemek platformları bölümüne bakın.');
@@ -174,10 +155,12 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
         }
         if (!Number.isInteger(b.prep_minutes) || b.prep_minutes < 5 || b.prep_minutes > 120) throw new HttpError(400, 'Hazırlama süresi 5 ile 120 dakika arasında olmalı');
         // Yanlış anahtar kaydedilip sipariş beklenmesin.
-        try { await a.check?.(c) ?? await a.menu?.(c); } catch (e) { throw new HttpError(422, `Bağlantı kurulamadı. ${e.message}`); }
-        await db.query(`insert into platform_links(restaurant_id, platform, credentials, active, prep_minutes, auto_ready) values ($1, $2, $3, $4, $5, $6)
-          on conflict (restaurant_id, platform) do update set credentials = excluded.credentials, active = excluded.active, prep_minutes = excluded.prep_minutes, auto_ready = excluded.auto_ready, menu_at = null, last_error = null`,
-        [req.params.branch, req.params.platform, seal(key, c), b.active !== false, b.prep_minutes, b.auto_ready === true]);
+        let found; try { found = a.check ? await a.check(c) : (await a.menu(c), null); } catch (e) { throw new HttpError(422, `Bağlantı kurulamadı. ${e.message}`); }
+        const other = found?.external_id && (await db.query('select r.name from platform_links l join restaurants r on r.id = l.restaurant_id where l.platform = $1 and l.external_id = $2 and l.restaurant_id <> $3', [req.params.platform, found.external_id, req.params.branch])).rows[0];
+        if (other) throw new HttpError(409, `Bu platform restoranı zaten ${other.name} şubesine bağlı`);
+        await db.query(`insert into platform_links(restaurant_id, platform, credentials, active, prep_minutes, auto_ready, external_id) values ($1, $2, $3, $4, $5, $6, $7)
+          on conflict (restaurant_id, platform) do update set credentials = excluded.credentials, active = excluded.active, prep_minutes = excluded.prep_minutes, auto_ready = excluded.auto_ready, external_id = excluded.external_id, menu_at = null, last_error = null`,
+        [req.params.branch, req.params.platform, seal(key, c), b.active !== false, b.prep_minutes, b.auto_ready === true, found?.external_id ?? null]);
         if (a.menu) await loadMenu(await must(req), a, c);
         res.json({ ok: true });
       });
