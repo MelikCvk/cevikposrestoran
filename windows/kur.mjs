@@ -63,7 +63,7 @@ async function install() {
   rmSync(xmlFile);
   run('schtasks', ['/run', '/tn', TASK]);
   const url = `http://127.0.0.1:${config.port}`;
-  writeFileSync(shortcut, `[InternetShortcut]\r\nURL=${url}/\r\n`);
+  writeFileSync(shortcut, `[InternetShortcut]\r\nURL=${url}/\r\nIconFile=${join(home, 'ikon.ico')}\r\nIconIndex=0\r\n`);
   for (let i = 0; i < 180; i++) {
     if (await fetch(`${url}/healthz`).then((r) => r.ok, () => false)) return;
     await sleep(1000);

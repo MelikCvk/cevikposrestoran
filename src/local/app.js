@@ -29,6 +29,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
   app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
+  app.use('/marka', express.static(fileURLToPath(new URL('../shared/marka', import.meta.url))));
   app.use('/kiosk', express.static(fileURLToPath(new URL('../shared/menu-page', import.meta.url))));
   app.get('/healthz', async (req, res) => { await db.query('select 1'); res.json({ ok: true, version: APP_VERSION }); });
   mountPublic(app, db);

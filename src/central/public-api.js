@@ -10,6 +10,7 @@ const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 
 export function mountPublicApi(app, db) {
+  app.use('/marka', express.static(fileURLToPath(new URL('../shared/marka', import.meta.url))));
   app.use('/m', express.static(page, { index: false }));
   app.get('/m/:slug', (req, res) => res.sendFile('index.html', { root: page }));
 

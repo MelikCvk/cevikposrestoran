@@ -19,6 +19,11 @@ OutputBaseFilename=CevikPOS-Kurulum-{#Surum}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=ikon.ico
+WizardImageFile=sihirbaz.bmp
+WizardSmallImageFile=sihirbaz-kucuk.bmp
+UninstallDisplayIcon={app}\ikon.ico
+DisableWelcomePage=no
 CloseApplications=no
 
 [Languages]
@@ -30,6 +35,7 @@ Type: filesandordirs; Name: "{app}\app"
 [Files]
 Source: "{#Kaynak}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "kur.mjs"; DestDir: "{app}\baslatici"; Flags: ignoreversion
+Source: "ikon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "{commondesktop}\CevikPOS Kasa.url"; Description: "Kasayı aç"; Flags: postinstall shellexec nowait skipifsilent

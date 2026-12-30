@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ÇevikPOS Restoran</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/marka/ikon.svg">
+  <link rel="stylesheet" href="/marka/marka.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="locked">
+  <aside class="yan" id="yan"><div id="brand"></div><nav id="nav" aria-label="Ana menü"></nav></aside>
   <header>
-    <b id="brand">ÇevikPOS Restoran</b>
+    <h2 id="isletme"></h2>
     <div class="right">
       <button id="incoming" hidden></button>
       <button id="ready" hidden></button>
@@ -23,7 +25,6 @@
       <button id="logout">Kilitle</button>
     </div>
   </header>
-  <nav id="nav" aria-label="Ana menü"></nav>
   <p id="subscription" class="notice" role="status" hidden></p>
   <main id="main"></main>
   <div id="toast" role="alert" hidden></div>

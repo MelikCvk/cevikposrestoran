@@ -1,0 +1,47 @@
+/* ÇevikPOS görünümü: yazı tipi, renkler, düğmeler. Bütün ekranlar bunu kullanır. */
+@font-face { font-family: Figtree; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: Figtree; src: url(figtree-ek.woff2) format("woff2"); font-weight: 300 900; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+:root {
+  --bg: #f7f7f8; --card: #fff; --ink: #1b2129; --muted: #5d6673; --line: #e3e5e9; --field: #a9b0ba;
+  --dark: #101820; --dark-2: #1b2530; --dark-line: #2f3b48; --dark-text: #b8c1cc;
+  --main: #b94d0c; --main-soft: #fdf0e7; --copper: #e58a52;
+  --busy: #b94d0c; --busy-soft: #fdf0e7; --danger: #b3261e; --ok: #2e7d32; --ok-soft: #e9f5ea; --info: #2467a8; --info-soft: #ecf4fc;
+  --font: Figtree, "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; } [hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button.primary { background: var(--main); border-color: var(--main); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { background: #9c4009; }
+:focus-visible { outline: 3px solid #5aa9ff; outline-offset: 1px; }
+.logo { display: flex; align-items: center; gap: 12px; } .logo img { width: 54px; height: auto; flex: none; }
+.logo b { display: block; font-size: 21px; font-weight: 700; letter-spacing: 1.5px; line-height: 1.1; } .logo b i { font-style: normal; color: var(--copper); }
+.logo small { display: block; font-size: 10.5px; letter-spacing: 4.5px; margin-top: 4px; color: inherit; opacity: .8; }
+.simge { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Koyu yan panel */
+.yan { background: var(--dark); color: #fff; display: flex; flex-direction: column; gap: 18px; padding: 18px 12px; overflow-y: auto; }
+.yan .logo { padding: 0 6px; }
+.yan nav { display: flex; flex-direction: column; gap: 2px; }
+.yan nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; color: var(--dark-text); text-align: left; cursor: pointer; }
+.yan nav button:hover { background: var(--dark-2); color: #fff; }
+.yan nav button[aria-current] { background: var(--main); color: #fff; font-weight: 600; }
+/* Giriş ve kurulum: solda tanıtım, sağda işlem */
+.karsila { display: grid; grid-template-columns: minmax(320px, 400px) 1fr; min-height: 100dvh; background: #fff; }
+.karsila .tanitim { position: relative; background: var(--dark); color: #fff; padding: 32px; display: flex; flex-direction: column; gap: 34px; overflow: hidden; }
+.karsila .tanitim::after { content: ""; position: absolute; inset: auto 0 0; height: min(42vh, 340px); background: url(kasa.jpg) center bottom / cover; -webkit-mask-image: linear-gradient(transparent, #000 45%); mask-image: linear-gradient(transparent, #000 45%); }
+.karsila .tanitim > * { position: relative; z-index: 1; }
+.tanitim .soz { font-size: 26px; font-weight: 700; line-height: 1.3; margin: 0; } .tanitim .soz em { font-style: normal; color: var(--copper); }
+.maddeler, .adimlar { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px; }
+.maddeler li, .adimlar li { display: flex; gap: 16px; align-items: flex-start; margin: 0; } .maddeler .simge { width: 32px; height: 32px; color: var(--copper); stroke-width: 1.3; }
+.maddeler b, .adimlar b { display: block; font-weight: 600; } .maddeler span, .adimlar span { color: var(--dark-text); font-size: 15px; }
+.adimlar i { font-style: normal; width: 40px; height: 40px; flex: none; border: 2px solid #5b6672; border-radius: 50%; display: grid; place-items: center; font-weight: 700; }
+.adimlar .simdi i { background: var(--main); border-color: var(--main); } .adimlar .simdi b { color: var(--copper); } .adimlar .bitti i { border-color: #fff; }
+.karsila .islem { padding: 44px clamp(18px, 5vw, 64px); display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+.baslik { display: flex; align-items: center; gap: 24px; } .baslik h1 { font-size: 32px; margin: 0; line-height: 1.2; } .baslik p { color: var(--muted); margin: 6px 0 0; }
+.baslik > .simge { width: 76px; height: 76px; padding: 19px; border-radius: 18px; background: var(--main-soft); color: var(--main); }
+.kisiler { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.kisiler button { display: flex; align-items: center; gap: 16px; min-height: 84px; padding: 12px 18px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.kisiler button:hover { border-color: var(--main); background: var(--main-soft); } .kisiler b { display: block; font-size: 18px; font-weight: 600; } .kisiler span span { color: var(--muted); font-size: 15px; } .kisiler .simge { margin-left: auto; color: var(--muted); }
+.harf { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--dark); color: var(--copper); font-weight: 700; font-size: 18px; }
+@media (max-width: 860px) { .karsila { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .karsila .tanitim { padding: 16px 18px; gap: 14px; } .karsila .tanitim::after, .tanitim .soz, .maddeler { display: none; }
+  .adimlar { display: flex; gap: 14px; } .adimlar span, .adimlar li:not(.simdi) div { display: none; } .adimlar i { width: 32px; height: 32px; } .adimlar li { align-items: center; } .karsila .islem { padding: 24px 16px; } .baslik { gap: 14px; } .baslik h1 { font-size: 25px; } .baslik > .simge { width: 56px; height: 56px; padding: 14px; } }
+@media print { .yan { display: none !important; } }

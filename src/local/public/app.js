@@ -1,10 +1,11 @@
-import { $, h, clock, guard, toast, dialog, field, pinPad, api, can, state } from './core.js';
+import { $, h, clock, guard, toast, dialog, field, check, pinPad, api, can, state } from './core.js';
 import * as orders from './orders.js';
 import * as cash from './cash.js';
 import * as admin from './admin.js';
 import * as modules from './modules.js';
 import { office } from './ofis.js';
 import { staff } from './personel.js';
+import { icon, logo } from '/marka/simge.js';
 
 const main = $('#main');
 const VIEWS = {
@@ -27,7 +28,7 @@ let lastData = '';
 let generation = 0;
 
 let counts = {};
-const drawNav = () => $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, v.label, counts[k] ? h('b', { class: 'count' }, String(counts[k])) : null)));
+const drawNav = () => $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, icon(k), v.label, counts[k] ? h('b', { class: 'count' }, String(counts[k])) : null)));
 function go(next, table = null) {
   view = next;
   orders.openOrder(table);
@@ -72,23 +73,37 @@ async function showLogin() {
     const r = await api('/login', { user_id: u.id, pin });
     close(); await enter(r.user);
   }), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
-  main.replaceChildren(h('div', { class: 'login' }, h('h1', {}, s.restaurant_name ?? 'Restoran POS'), h('p', { class: 'muted' }, 'Adınızı seçip PIN girin.'),
-    h('div', { class: 'tables' }, s.users.map((u) => h('button', { class: 'table', onclick: () => pick(u) }, h('b', {}, u.name))))));
+  main.replaceChildren(h('div', { class: 'karsila' }, h('aside', { class: 'tanitim' }, logo(), h('p', { class: 'soz' }, 'Hoş geldiniz, ', h('em', {}, 'hızlıca devam edin.')),
+    h('ul', { class: 'maddeler' }, [['shield', 'Yetkili', 'Herkes kendi PIN\'iyle girer, işlemler kaydedilir.'], ['wifi', 'Kesintisiz', 'İnternet gitse de satış sürer.'], ['analysis', 'Tek ekranda', 'Masa, mutfak, kasa ve rapor bir arada.']].map(([i, t, x]) => h('li', {}, icon(i), h('div', {}, h('b', {}, t), h('span', {}, x)))))),
+  h('section', { class: 'islem' }, h('div', { class: 'baslik' }, icon('users'), h('div', {}, h('h1', {}, s.restaurant_name ?? 'Kullanıcı Seçimi'), h('p', {}, 'Adınızı seçip PIN girin.'))),
+    h('div', { class: 'kisiler' }, s.users.map((u) => h('button', { 'aria-label': u.name, onclick: () => pick(u) }, h('span', { class: 'harf' }, u.name.split(/\s+/).slice(0, 2).map((x) => [...x][0]).join('').toLocaleUpperCase('tr')), h('span', {}, h('b', {}, u.name), h('span', {}, u.role)), icon('next')))))));
 }
+// İlk açılış: işletme, sahibin hesabı, çalışma ayarları.
 function setupForm() {
-  const f = { restaurant_name: h('input', { required: true, maxlength: 80 }), name: h('input', { required: true, maxlength: 60 }),
-    pin: h('input', { type: 'password', inputmode: 'numeric', required: true, maxlength: 8, autocomplete: 'new-password' }),
-    pin2: h('input', { type: 'password', inputmode: 'numeric', required: true, maxlength: 8, autocomplete: 'new-password' }) };
-  return h('form', { class: 'login panel stack', onsubmit: (e) => { e.preventDefault(); guard(async () => {
-    if (f.pin.value !== f.pin2.value) throw new Error('PIN\'ler aynı değil');
-    await enter((await api('/setup', { restaurant_name: f.restaurant_name.value, name: f.name.value, pin: f.pin.value })).user);
-  })(); } }, h('h1', {}, 'İlk kurulum'), h('p', { class: 'muted' }, 'İşletme sahibinin hesabını oluşturun. Personeli sonra Ayarlar ekranından eklersiniz.'),
-  field('Restoran adı', f.restaurant_name), field('Adınız', f.name), field('PIN (4-8 rakam)', f.pin), field('PIN tekrar', f.pin2), h('button', { class: 'primary' }, 'Kurulumu bitir'));
+  const secret = () => h('input', { type: 'password', inputmode: 'numeric', required: true, maxlength: 8, autocomplete: 'new-password' });
+  const f = { restaurant: h('input', { required: true, maxlength: 80, placeholder: 'Örn. Lezzet Lokantası' }), name: h('input', { required: true, maxlength: 60 }), pin: secret(), pin2: secret() };
+  const opts = [['require_shift', 'Kasa açılmadan ödeme alınmasın'], ['ask_guests', 'Masa açılırken kişi sayısı sor'], ['serve_tracking', 'Hazır ürünü garsona bildir']].map(([k, t]) => [k, check(t, false)]);
+  const STEPS = [['İşletme', 'İşletmenizin adı', 'shop'], ['Sahip Hesabı', 'Yönetici adı ve PIN', 'users'], ['Çalışma Ayarları', 'Sonra değiştirilebilir', 'settings']];
+  const root = h('div', { class: 'karsila' }); let step = 0; let user = null;
+  const next = guard(async () => {
+    if (step === 1) { if (f.pin.value !== f.pin2.value) throw new Error('PIN\'ler aynı değil'); ({ user } = await api('/setup', { restaurant_name: f.restaurant.value, name: f.name.value, pin: f.pin.value })); }
+    if (step === 2) { await api('/settings', Object.fromEntries(opts.map(([k, c]) => [k, c.value])), 'PUT'); return enter(user); }
+    step++; draw();
+  });
+  const draw = () => {
+    const body = [[field('Restoran adı', f.restaurant)], [field('Adınız', f.name), field('PIN (4-8 rakam)', f.pin), field('PIN tekrar', f.pin2), h('p', { class: 'muted' }, 'Bu hesap her şeyi yapabilir. Personeli sonra Ayarlar ekranından eklersiniz.')], opts.map(([, c]) => c.el)][step];
+    root.replaceChildren(h('aside', { class: 'tanitim' }, logo(), h('ol', { class: 'adimlar' }, STEPS.map(([t, x], i) => h('li', { class: i < step ? 'bitti' : i === step ? 'simdi' : '' }, h('i', {}, i < step ? icon('done') : String(i + 1)), h('div', {}, h('b', {}, t), h('span', {}, i < step ? 'Tamamlandı' : x)))))),
+      h('section', { class: 'islem' }, h('div', { class: 'baslik' }, icon(STEPS[step][2]), h('div', {}, h('h1', {}, STEPS[step][0]), h('p', {}, 'İlk kurulum'))),
+        h('form', { class: 'kur', onsubmit: (e) => { e.preventDefault(); next(); } }, body, h('div', { class: 'spread' }, step === 1 ? h('button', { type: 'button', onclick: () => { step--; draw(); } }, 'Geri') : h('span', {}), h('button', { class: 'primary' }, step === 2 ? 'Kurulumu bitir' : 'İleri')))));
+    root.querySelector('.kur input:not([type=checkbox])')?.focus();
+  };
+  draw(); return root;
 }
 async function enter(user) {
   state.user = user;
   state.settings = await api('/settings');
   $('#user').textContent = user.name;
+  $('#isletme').textContent = state.settings.restaurant_name;
   document.body.classList.remove('locked');
   lastActive = Date.now();
   go('tables');
@@ -168,6 +183,7 @@ async function refreshStatus() {
   } catch { el.className = 'warn'; el.textContent = 'Kasa bağlantısı yok'; }
 }
 
+$('#brand').replaceWith(Object.assign(logo(), { id: 'brand' }));
 guard(showLogin)();
 setInterval(() => { if (!document.hidden) refresh(); }, 3000);
 setInterval(refreshStatus, 5000);

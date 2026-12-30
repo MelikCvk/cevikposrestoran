@@ -4,26 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ÇevikPOS Merkez</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/marka/ikon.svg">
+  <link rel="stylesheet" href="/marka/marka.css">
   <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #eef1f0; color: #18211f; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; }
-    main { max-width: 1320px; margin: auto; padding: 20px 16px 60px; }
-    header { background: #18211f; color: #fff; padding: 10px 16px; display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
-    nav { display: flex; gap: 4px; flex-wrap: wrap; } nav button { background: none; color: #cbd5d2; border-color: transparent; } nav [aria-current] { background: #34403d; color: #fff; font-weight: 600; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100dvh; }
+    .yan { position: sticky; top: 0; height: 100dvh; } .yan .logo { padding: 0 6px 8px; }
+    main { max-width: 1400px; width: 100%; padding: 24px 28px 60px; }
     h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 8px; } p { margin: 0; }
-    textarea { font: inherit; width: 100%; padding: 8px 14px; border: 1px solid #b9c3c0; border-radius: 8px; }
-    button, input, select { font: inherit; color: inherit; min-height: 42px; padding: 6px 14px; border: 1px solid #b9c3c0; border-radius: 8px; background: #fff; } button { cursor: pointer; }
-    button.primary { background: #0b6b57; border-color: #0b6b57; color: #fff; font-weight: 600; } :focus-visible { outline: 3px solid #5aa9ff; outline-offset: 1px; }
+    textarea { font: inherit; width: 100%; padding: 8px 14px; border: 1px solid var(--field); border-radius: 10px; }
+    button, input, select { min-height: 42px; padding: 6px 14px; border: 1px solid var(--field); border-radius: 10px; background: #fff; } button { cursor: pointer; }
+    
     .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; } .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    section { background: #fff; border: 1px solid #d5dcda; border-radius: 10px; padding: 16px; margin-top: 16px; overflow-x: auto; }
-    .sum { font-size: 34px; font-weight: 700; } table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #d5dcda; white-space: nowrap; }
-    th, .muted { color: #5c6966; font-size: 14px; } .n { text-align: right; font-variant-numeric: tabular-nums; } .stale { color: #a3420f; font-weight: 600; }
-    dialog { width: min(520px, calc(100vw - 24px)); border: 0; border-radius: 12px; padding: 20px; } dialog::backdrop { background: #0008; } form { display: grid; gap: 12px; } label.f { display: grid; gap: 4px; } code { background: #eef1f0; padding: 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: normal; user-select: all; }
+    section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-top: 16px; overflow-x: auto; }
+    .sum { font-size: 34px; font-weight: 700; } table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th, .muted { color: var(--muted); font-size: 14px; } .n { text-align: right; font-variant-numeric: tabular-nums; } .stale { color: var(--danger); font-weight: 600; }
+    dialog { width: min(520px, calc(100vw - 24px)); border: 0; border-radius: 16px; padding: 24px; } dialog::backdrop { background: #0008; } form { display: grid; gap: 12px; } label.f { display: grid; gap: 4px; } code { background: var(--bg); padding: 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: normal; user-select: all; }
+    @media (max-width: 860px) { body { display: block; } .yan { position: static; height: auto; padding: 12px; } .yan nav { flex-direction: row; overflow-x: auto; } .yan nav button { width: auto; white-space: nowrap; } .yan nav .simge { display: none; } main { padding: 16px; } }
   </style>
 </head>
 <body>
-  <header><b>ÇevikPOS Merkez</b><nav id="nav" aria-label="Bölümler"></nav></header>
+  <aside class="yan"><div id="brand"></div><nav id="nav" aria-label="Bölümler"></nav></aside>
   <main><p id="error" class="stale" role="alert"></p><div id="view"></div></main>
   <script type="module" src="panel.js"></script>
 </body>

@@ -1,4 +1,5 @@
 import { management } from './yonetim.js';
+import { icon, logo } from '/marka/simge.js';
 
 const $ = (id) => document.getElementById(id);
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
@@ -135,11 +136,12 @@ const views = {
 let current;
 const show = guard(async (name) => {
   current = name;
-  $('nav').replaceChildren(...Object.entries(views).map(([k, [label]]) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, label)));
+  $('nav').replaceChildren(...Object.entries(views).map(([k, [label]]) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k), label)));
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
 Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show }), { releases });
+$('brand').replaceWith(logo('MERKEZ'));
 const me = await api('/me');
 if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(k)) delete views[k];
 if (Object.keys(views).length) show(Object.keys(views)[0]);

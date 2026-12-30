@@ -104,7 +104,7 @@ export function mountAuth(app, db) {
   app.get('/api/session', async (req, res) => {
     const [user, users, name] = await Promise.all([
       findSession(db, req),
-      db.query('select id, name from users where active order by name'),
+      db.query('select u.id, u.name, r.name role from users u join roles r on r.id = u.role_id where u.active order by u.name'),
       db.query(`select value from settings where key = 'restaurant_name'`),
     ]);
     res.json({ user: user && publicUser(user), users: users.rows, restaurant_name: name.rows[0]?.value ?? null });
