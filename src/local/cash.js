@@ -3,12 +3,13 @@ import { MAX_KURUS, int, text, audit, dayParam } from './lib.js';
 import { authorize, need, levelOf } from './auth.js';
 
 const summary = async (c, id) => (await c.query(
-  `select s.opening_amount, p.cash, p.card, m.cash_in, m.cash_out, s.opening_amount + p.cash + m.cash_in - m.cash_out expected
+  `select s.opening_amount, p.cash, p.card, m.cash_in, m.cash_out, l.collected, s.opening_amount + p.cash + m.cash_in - m.cash_out + l.collected expected
    from cash_shifts s,
      lateral (select coalesce(sum(amount) filter (where method = 'cash'), 0)::int cash,
        coalesce(sum(amount) filter (where method = 'card'), 0)::int card from payments where shift_id = s.id) p,
      lateral (select coalesce(sum(amount) filter (where kind = 'in'), 0)::int cash_in,
-       coalesce(sum(amount) filter (where kind = 'out'), 0)::int cash_out from cash_movements where shift_id = s.id) m
+       coalesce(sum(amount) filter (where kind = 'out'), 0)::int cash_out from cash_movements where shift_id = s.id) m,
+     lateral (select coalesce(-sum(amount), 0)::int collected from customer_ledger where shift_id = s.id and method = 'cash') l
    where s.id = $1`, [id])).rows[0];
 async function lockShift(c) {
   const s = (await c.query('select * from cash_shifts where closed_at is null for update')).rows[0];

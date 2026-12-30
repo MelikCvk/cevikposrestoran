@@ -1,24 +1,30 @@
-import { $, h, clock, guard, dialog, field, pinPad, api, can, state } from './core.js';
+import { $, h, clock, guard, toast, dialog, field, pinPad, api, can, state } from './core.js';
 import * as orders from './orders.js';
 import * as cash from './cash.js';
 import * as admin from './admin.js';
+import * as modules from './modules.js';
 
 const main = $('#main');
 const VIEWS = {
   tables: { label: 'Masalar', load: orders.load, render: orders.render, ok: () => true },
+  delivery: { label: 'Paket', ...modules.delivery, ok: () => can('order') },
   kitchen: { label: 'Mutfak', load: () => api('/kitchen'), render: orders.renderKitchen, ok: () => true },
   cash: { label: 'Kasa', load: cash.load, render: cash.render, ok: () => can('payment') },
+  customers: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
+  reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') },
+  stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
   report: { label: 'Gün Sonu', ok: () => can('reports') },
+  analysis: { label: 'Raporlar', ok: () => can('reports') },
   settings: { label: 'Ayarlar', load: admin.loadSettings, render: admin.renderSettings, ok: () => state.user.is_owner || can('tables') },
 };
 let view = null;
 let lastData = '';
 let generation = 0;
 
-function go(next) {
+function go(next, table = null) {
   view = next;
-  orders.openOrder(null);
+  orders.openOrder(table);
   $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, v.label)));
   main.replaceChildren();
   ui.reload();
@@ -34,12 +40,15 @@ const ui = {
     main.replaceChildren(...VIEWS[view].render(data, ui));
     ['.lines', '.products'].forEach((s, i) => { if ($(s)) $(s).scrollTop = scroll[i]; });
   },
+  openOrder(t) { go('tables', t); },
+  newOrder: (type, phone) => orders.newOrder(type, ui, phone),
   reload() { lastData = ''; generation++; return refresh(); },
 };
 const refresh = guard(async () => {
   if (!state.user || !view) return;
   const g = generation;
   if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); return; }
+  if (view === 'analysis') { if (!main.children.length) await modules.loadAnalysis(main, () => g === generation); return; }
   const data = await VIEWS[view].load();
   if (g === generation && state.user) ui.show(data); // bu arada ekran değiştiyse eski veri atılır
 });
@@ -91,6 +100,16 @@ setInterval(() => {
   if (state.user && min && view !== 'kitchen' && Date.now() - lastActive > min * 60000) logout();
 }, 5000);
 
+let lastIncoming = 0;
+let lastCall = null;
+function beep() {
+  try {
+    const ctx = new AudioContext(); const osc = ctx.createOscillator(); const gain = ctx.createGain();
+    osc.connect(gain).connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = 0.2; osc.start(); osc.stop(ctx.currentTime + 0.35); osc.onended = () => ctx.close();
+  } catch { /* ses çalınamıyorsa düğme yine görünür */ }
+}
+$('#incoming').addEventListener('click', () => modules.showIncoming(() => { ui.reload(); refreshStatus(); }));
+$('#clock').addEventListener('click', guard(async () => { const r = await api('/clock', {}); toast(r.working ? 'Mesai başladı' : 'Mesai bitti'); refreshStatus(); }));
 async function refreshStatus() {
   if (!state.user) return;
   const el = $('#sync');
@@ -99,6 +118,16 @@ async function refreshStatus() {
     el.className = s.last_error ? 'warn' : '';
     el.title = s.last_error ?? '';
     el.textContent = s.last_error ? `Merkeze aktarılamıyor, ${s.pending} kayıt sırada` : s.pending ? `${s.pending} kayıt sırada` : s.last_success_at ? `Merkezle eşit, ${clock(s.last_success_at)}` : 'Henüz aktarım yok';
+    $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
+    $('#incoming').hidden = !s.incoming || !can('order');
+    $('#incoming').textContent = `Yeni sipariş: ${s.incoming}`;
+    if (s.incoming > lastIncoming && can('order')) beep();
+    lastIncoming = s.incoming;
+    if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
+      lastCall = s.call.id;
+      dialog('Gelen arama', (close) => h('div', { class: 'stack' }, h('h2', {}, `Arayan: ${s.call.customer?.name ?? 'Kayıtsız numara'}`), h('p', {}, `0${s.call.phone}`),
+        h('button', { class: 'primary', onclick: () => { close(); orders.newOrder('delivery', ui, s.call.phone); } }, 'Paket siparişi aç'), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
+    }
     const p = $('#printer');
     p.hidden = !s.print_problems.length;
     p.textContent = `Basılamayan fiş: ${s.print_problems.length}`;

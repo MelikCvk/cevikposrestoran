@@ -9,7 +9,7 @@ const optionText = (i) => i.options.map((o) => o.name).join(', ');
 export function kitchenTicket({ title, order, items, user }) {
   return [
     { t: title, bold: true, center: true },
-    { t: order.table_name, big: true, center: true },
+    { t: order.table_name, big: true, center: true }, ...(order.customer_label ? [{ t: order.customer_label, center: true }] : []),
     { t: `Adisyon ${order.order_no}`, r: time(new Date()) }, { t: user }, { hr: true },
     ...items.flatMap((i) => [
       { t: `${i.qty} x ${i.product_name}`, big: true },
@@ -22,7 +22,8 @@ export function receipt({ settings, order }) {
   return [
     { t: settings.restaurant_name, big: true, center: true },
     { t: order.table_name, center: true },
-    { t: `Adisyon ${order.order_no}`, r: time(new Date()) }, { hr: true },
+    { t: `Adisyon ${order.order_no}`, r: time(new Date()) },
+    ...[order.customer_label, order.phone, order.address, order.delivery_note].filter(Boolean).map((t) => ({ t })), { hr: true },
     ...order.items.filter((i) => i.status !== 'void').flatMap((i) => [
       { t: `${i.qty} x ${i.product_name}`, r: i.status === 'comp' ? 'İKRAM' : tl(i.unit_price * i.qty) },
       ...(i.options.length ? [{ t: `  ${optionText(i)}` }] : []),

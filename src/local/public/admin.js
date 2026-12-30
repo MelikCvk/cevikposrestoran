@@ -1,38 +1,39 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
+import { campaignPanel, printQrCodes } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
 const edit = (label, onclick) => h('button', { 'aria-label': `${label} düzenle`, onclick }, 'Düzenle');
 const head = (title, ...buttons) => h('div', { class: 'spread head' }, h('h2', {}, title), h('div', { class: 'row wrap' }, buttons));
 
 // Seçenekler satır satır yazılır: "Porsiyon*: Tam, Bir buçuk +150" (* zorunlu, + birden çok seçim)
-const optionsToText = (groups) => groups.map((g) => `${g.name}${g.required ? '*' : ''}${g.multi ? '+' : ''}: ${g.choices.map((c) => c.name + (c.price ? ` +${plain(c.price).replace(',00', '').replace(',', '.')}` : '')).join(', ')}`).join('\n');
+const optionsToText = (groups) => groups.map((g) => `${g.name}${g.required ? '*' : ''}${g.multi ? '+' : ''}: ${g.choices.map((c) => c.name + (c.price ? ` +${plain(c.price).replace(',00', '').replace(',', '.')}` : '') + (c.factor ? ` x${c.factor}` : '')).join(', ')}`).join('\n');
 function textToOptions(t) {
   return t.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
     const m = /^([^:*+]+?)\s*([*+]*)\s*:\s*(.+)$/.exec(line);
     if (!m) throw new Error(`Seçenek satırı anlaşılamadı: ${line}`);
     return { name: m[1], required: m[2].includes('*'), multi: m[2].includes('+'), choices: m[3].split(',').map((c) => {
-      const [, name, price] = /^(.*?)(?:\s*\+\s*([\d.]+))?$/.exec(c.trim());
+      const [, name, price, factor] = /^(.*?)(?:\s*\+\s*([\d.]+))?(?:\s+x([\d.]+))?$/.exec(c.trim());
       const kurus = price ? parseTl(price) : 0;
       if (!name || kurus === null) throw new Error(`Seçenek anlaşılamadı: ${c}`);
-      return { name, price: kurus };
+      return { name, price: kurus, ...(factor && { factor: Number(factor) }) };
     }) };
   });
 }
 
 export async function loadMenu() {
-  const [menu, admin] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null]);
-  return { ...menu, printers: admin?.printers ?? null };
+  const [menu, admin, campaigns] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns')]);
+  return { ...menu, campaigns, printers: admin?.printers ?? null };
 }
-export function renderMenu({ categories, products, printers }, ui) {
+export function renderMenu({ categories, products, printers, campaigns }, ui) {
   const editProduct = (p) => {
     const name = text(p?.name, { maxlength: 80 });
     const price = text(p ? plain(p.price) : '', { inputmode: 'decimal' });
     const cat = select(categories.map((c) => [c.id, c.name]), p?.category_id);
     const vat = select([...new Set([1, 10, 20, p?.vat_rate ?? 10])].map((v) => [String(v), `%${v}`]), String(p?.vat_rate ?? 10));
-    const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
+    const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150 x1.5\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
     const active = check('Satışta', p?.active ?? true);
     formDialog(p ? 'Ürünü düzenle' : 'Yeni ürün', [field('Ad', name), field('Fiyat (KDV dahil, TL)', price), field('Kategori', cat), field('KDV', vat),
-      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150 gibi yazın.'), active.el], async () => {
+      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın.'), active.el], async () => {
       await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value) }, p ? 'PUT' : 'POST');
       ui.reload();
     });
@@ -50,8 +51,9 @@ export function renderMenu({ categories, products, printers }, ui) {
       h('button', { class: 'primary', disabled: !categories.length, onclick: () => editProduct() }, 'Ürün ekle'))),
     ...categories.map((c) => h('section', { class: 'panel scroll' }, head(c.name, edit(c.name, () => editCategory(c))), h('table', {},
       products.filter((p) => p.category_id === c.id).map((p) => h('tr', {},
-        h('td', {}, p.name, p.active ? null : h('span', { class: 'muted' }, ' (satışta değil)'), p.options.length ? h('div', { class: 'muted' }, p.options.map((g) => g.name).join(', ')) : null),
+        h('td', {}, p.name, p.active ? null : h('span', { class: 'muted' }, ' (satışta değil)'), p.sold_out ? h('span', { class: 'bad' }, ' tükendi') : null, p.options.length ? h('div', { class: 'muted' }, p.options.map((g) => g.name).join(', ')) : null),
         h('td', { class: 'num' }, tl(p.price)), h('td', { class: 'num' }, edit(p.name, () => editProduct(p)))))))),
+    campaignPanel(campaigns, categories, ui),
   ];
 }
 
@@ -71,8 +73,9 @@ export function renderSettings({ tables, admin }, ui) {
       const role = select(roles.map((r) => [r.id, r.name]), u?.role_id ?? roles.find((r) => !r.is_owner)?.id);
       const pin = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8, required: !u, placeholder: u ? 'Değişmeyecekse boş bırakın' : '' });
       const active = check('Çalışıyor', u?.active ?? true);
-      formDialog(u ? 'Personeli düzenle' : 'Yeni personel', [field('Ad', name), field('Rol', role), field('PIN (4-8 rakam)', pin), active.el],
-        () => save(u ? `/users/${u.id}` : '/users', { name: name.value, role_id: role.value, pin: pin.value || undefined, active: active.value }, u ? 'PUT' : 'POST'));
+      const courier = check('Kurye olarak paket taşır', u?.is_courier ?? false);
+      formDialog(u ? 'Personeli düzenle' : 'Yeni personel', [field('Ad', name), field('Rol', role), field('PIN (4-8 rakam)', pin), courier.el, active.el],
+        () => save(u ? `/users/${u.id}` : '/users', { name: name.value, role_id: role.value, pin: pin.value || undefined, active: active.value, is_courier: courier.value }, u ? 'PUT' : 'POST'));
     };
     const editRole = (r) => {
       const name = text(r?.name, { maxlength: 40 });
@@ -99,11 +102,15 @@ export function renderSettings({ tables, admin }, ui) {
       const none = ['', 'Yok'];
       const kitchen = select([none, ...printers.map((p) => [p.id, p.name])], s.kitchen_printer_id ?? '');
       const receipt = select([['', 'Bilgisayarın kendi yazıcısı'], ...printers.map((p) => [p.id, p.name])], s.receipt_printer_id ?? '');
+      const loyalty = text(String(s.loyalty_percent), { type: 'number', min: 0, max: 50 });
+      const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
+      const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), shift.el], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), shift.el, qr.el, web.el, kiosk.el], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value,
-          void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null }, 'PUT');
+          void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
+          loyalty_percent: Number(loyalty.value), meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
         ui.reload();
       });
     };
@@ -134,7 +141,7 @@ export function renderSettings({ tables, admin }, ui) {
       formDialog('Masayı düzenle', [field('Bölüm', area), field('Masa adı', name), active.el], () => save(`/dining-tables/${t.id}`, { area: area.value, name: name.value, active: active.value }, 'PUT'));
     };
     const areas = tables.reduce((m, t) => m.set(t.area, [...(m.get(t.area) ?? []), t]), new Map());
-    out.push(h('section', { class: 'panel' }, head('Masalar', h('button', { onclick: addTables }, 'Masa ekle')), [...areas].map(([a, list]) => [h('p', { class: 'muted' }, a),
+    out.push(h('section', { class: 'panel' }, head('Masalar', admin ? h('button', { onclick: printQrCodes }, 'QR kodları yazdır') : null, h('button', { onclick: addTables }, 'Masa ekle')), [...areas].map(([a, list]) => [h('p', { class: 'muted' }, a),
       h('div', { class: 'row wrap' }, list.map((t) => h('button', { 'aria-label': `${a} ${t.name} düzenle`, onclick: () => editTable(t) }, t.name)))])));
   }
   return out;

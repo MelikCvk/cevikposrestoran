@@ -1,0 +1,42 @@
+import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
+import { centralClient, checkCentralUrl } from './sync.js';
+import { getSettings } from './lib.js';
+import { saveIncoming } from './extras.js';
+
+const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
+
+async function runCommand(db, { type, payload }) {
+  if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
+  await withTx(db, async (c) => {
+    const p = (await c.query('select name, price from products where id = $1 for update', [payload.product_id])).rows[0];
+    if (!p) throw new Error('Ürün bulunamadı');
+    await c.query('update products set price = $2, active = $3 where id = $1', [payload.product_id, payload.price, payload.active]);
+    if (p.price !== payload.price) {
+      await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`,
+        [CENTRAL_USER, JSON.stringify({ product: p.name, from: p.price, to: payload.price })]);
+    }
+  });
+}
+
+// Merkezdeki QR/web/platform siparişlerini ve menü değişikliklerini çeker, sonuçları bildirir.
+export async function pollInbox({ db, url, apiKey }) {
+  const call = centralClient(url, apiKey);
+  const s = await getSettings(db);
+  const { slug } = await call('/api/sync/profile', { name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering });
+  await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
+    [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
+  const { orders, commands } = await call('/api/sync/inbox');
+  const commandResults = [];
+  for (const o of orders) await saveIncoming(db, { ...o.payload, id: o.id, source: o.source, external_ref: o.external_ref });
+  for (const c of commands) {
+    const error = await runCommand(db, c).then(() => null, (e) => e.message);
+    commandResults.push({ id: c.id, error });
+  }
+  const done = (await db.query(`select i.id, i.status, i.reason, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
+    where i.status <> 'pending' and not i.reported and i.source <> 'kiosk' limit 200`)).rows;
+  if (orders.length || commands.length || done.length) {
+    await call('/api/sync/inbox/ack', { pulled: orders.map((o) => o.id), statuses: done, commands: commandResults });
+    await db.query('update incoming_orders set reported = true where id = any($1::uuid[])', [done.map((d) => d.id)]);
+  }
+  return { orders: orders.length, commands: commands.length, reported: done.length };
+}

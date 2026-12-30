@@ -1,0 +1,124 @@
+// QR menü, web siparişi (/m/<şube>) ve kasadaki kiosk ekranı (/kiosk/) aynı sayfayı kullanır.
+const slug = /^\/m\/([\w-]+)/.exec(location.pathname)?.[1];
+const base = slug ? `/api/public/${slug}` : '/api/public';
+const tableId = new URLSearchParams(location.search).get('t');
+const $ = (id) => document.getElementById(id);
+const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (k === 'class') el.className = v; else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat(2).filter((c) => c != null && c !== false));
+  return el;
+}
+async function api(path, body) {
+  const res = await fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).catch(() => { throw new Error('Bağlantı kurulamadı'); });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? 'İşlem yapılamadı');
+  return data;
+}
+let menu;
+let cart = [];
+let idle = Date.now();
+const total = () => cart.reduce((a, i) => a + i.price * i.qty, 0);
+function dialog(build) {
+  const d = h('dialog', { onclose: () => d.remove() });
+  d.append(build(() => d.close()));
+  document.body.append(d);
+  d.showModal();
+}
+
+function render() {
+  document.title = $('title').textContent = menu.name;
+  $('info').textContent = [menu.table, menu.offline ? 'Şu an çevrimiçi sipariş alınamıyor.' : menu.modes.length ? 'Ürüne dokunarak sepete ekleyin.' : ''].filter(Boolean).join(' · ');
+  const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
+  $('cats').replaceChildren(...cats.map((c) => h('button', { onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, c.name)));
+  $('main').replaceChildren(...cats.map((c) => h('section', { id: c.id }, h('h2', {}, c.name), menu.products.filter((p) => p.category_id === c.id).map((p) => {
+    const inner = [h('span', {}, p.name, p.sold_out ? h('span', { class: 'muted' }, ' · Tükendi') : null), h('span', { class: 'num' }, tl(p.price))];
+    return menu.modes.length && !p.sold_out ? h('button', { class: 'item', onclick: () => choose(p) }, inner) : h('div', { class: 'item' }, inner);
+  }))));
+  const n = cart.reduce((a, i) => a + i.qty, 0);
+  $('cart').hidden = !n;
+  $('cart').replaceChildren(h('button', { class: 'primary', onclick: checkout }, h('span', {}, `Sepet (${n})`), h('span', { class: 'num' }, tl(total()))));
+}
+function choose(p) {
+  dialog((close) => {
+    const inputs = p.options.flatMap((g, gi) => g.choices.map((c, ci) => ({ g: gi, at: [gi, ci], c, el: h('input', { type: g.multi ? 'checkbox' : 'radio', name: `g${gi}`, checked: g.required && !g.multi && ci === 0 }) })));
+    const note = h('input', { maxlength: 200, placeholder: 'Örn. soğansız' });
+    const error = h('p', { class: 'error', role: 'alert' });
+    return h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      const picked = inputs.filter((x) => x.el.checked);
+      const missing = p.options.find((g, gi) => g.required && !picked.some((x) => x.g === gi));
+      if (missing) { error.textContent = `${missing.name} seçin`; return; }
+      const options = picked.map((x) => x.at);
+      const key = JSON.stringify([p.id, options, note.value.trim()]);
+      const same = cart.find((i) => i.key === key);
+      if (same) same.qty++; else cart.push({ key, product_id: p.id, name: p.name, detail: picked.map((x) => x.c.name).join(', '), options, note: note.value.trim(), qty: 1, price: p.price + picked.reduce((a, x) => a + x.c.price, 0) });
+      close(); render();
+    } }, h('h2', { style: 'margin:0' }, p.name),
+    p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name), inputs.filter((x) => x.g === gi).map((x) => h('label', { class: 'check' }, x.el, x.c.name, x.c.price ? h('span', { class: 'muted' }, `+${tl(x.c.price)}`) : null)))),
+    h('label', {}, 'Not', note), error, h('button', { class: 'primary' }, 'Sepete ekle'), h('button', { type: 'button', onclick: close }, 'Vazgeç'));
+  });
+}
+function checkout() {
+  dialog((close) => {
+    const lines = h('div', { class: 'stack' });
+    const draw = () => {
+      if (!cart.length) { close(); return; }
+      lines.replaceChildren(...cart.map((i) => h('div', { class: 'row' }, h('span', {}, i.name, h('br'), h('span', { class: 'muted' }, [i.detail, i.note].filter(Boolean).join(' · '))),
+        h('span', { class: 'row' }, h('button', { type: 'button', 'aria-label': `${i.name} azalt`, onclick: () => { if (!--i.qty) cart = cart.filter((x) => x !== i); render(); draw(); } }, '−'), String(i.qty),
+          h('button', { type: 'button', 'aria-label': `${i.name} artır`, onclick: () => { i.qty = Math.min(50, i.qty + 1); render(); draw(); } }, '+')))),
+      h('div', { class: 'row' }, h('b', {}, 'Toplam'), h('b', { class: 'num' }, tl(total()))));
+    };
+    draw();
+    const mode = menu.modes.includes('delivery') ? h('select', { style: 'min-height:46px' }, h('option', { value: 'delivery' }, 'Adrese gelsin'), h('option', { value: 'takeaway' }, 'Gelip alacağım')) : null;
+    const type = () => mode?.value ?? menu.modes[0];
+    const name = h('input', { maxlength: 60, autocomplete: 'name', required: true });
+    const phone = h('input', { type: 'tel', maxlength: 20, autocomplete: 'tel', placeholder: '5xx xxx xx xx' });
+    const address = h('textarea', { rows: 3, maxlength: 300, autocomplete: 'street-address' });
+    const note = h('input', { maxlength: 300 });
+    const field = (label, el) => h('label', {}, label, el);
+    const addressField = field('Adres', address);
+    const sync = () => { const d = type() === 'delivery'; addressField.hidden = !d; address.required = d; phone.required = d; };
+    mode?.addEventListener('change', sync); sync();
+    const error = h('p', { class: 'error', role: 'alert' });
+    const send = h('button', { class: 'primary' }, 'Siparişi gönder');
+    return h('form', { onsubmit: async (e) => {
+      e.preventDefault(); send.disabled = true; error.textContent = '';
+      try {
+        const { id } = await api('/orders', { type: type(), table_id: tableId, name: name.value, phone: phone.value, address: address.value, note: note.value, items: cart.map(({ product_id, qty, options, note: n }) => ({ product_id, qty, options, note: n })) });
+        cart = []; close(); render(); track(id);
+      } catch (err) { error.textContent = err.message; send.disabled = false; }
+    } }, h('h2', { style: 'margin:0' }, 'Siparişiniz'), lines,
+    mode, type() === 'table' ? null : [field('Adınız', name), menu.kiosk ? null : field('Telefon', phone), menu.kiosk ? null : addressField], field('Sipariş notu', note),
+    h('p', { class: 'muted' }, type() === 'table' ? 'Sipariş, personel onaylayınca mutfağa gider.' : 'Ödeme teslimatta veya kasada yapılır. Bilgileriniz yalnızca siparişi hazırlamak için kullanılır.'),
+    error, send, h('button', { type: 'button', onclick: close }, 'Menüye dön'));
+  });
+}
+function track(id) {
+  dialog((close) => {
+    const text = h('p', { role: 'status' }, 'Sipariş gönderildi, onay bekleniyor.');
+    const no = h('p', { style: 'font-size:34px;font-weight:700' });
+    const timer = setInterval(async () => {
+      const s = await api(`/orders/${id}`).catch(() => null);
+      if (!s || s.status === 'pending') return;
+      clearInterval(timer);
+      text.textContent = s.status === 'accepted' ? 'Siparişiniz onaylandı, hazırlanıyor.' : `Sipariş alınamadı: ${s.reason ?? ''}`;
+      if (s.order_no) no.textContent = `No: ${s.order_no}`;
+    }, 3000);
+    return h('div', { class: 'stack' }, h('h2', { style: 'margin:0' }, 'Sipariş durumu'), text, no, h('button', { class: 'primary', onclick: close }, 'Tamam'));
+  });
+}
+async function load() {
+  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); } catch (e) { $('info').textContent = e.message; }
+}
+load();
+addEventListener('pointerdown', () => { idle = Date.now(); }, true);
+// Kiosk: terk edilen sepet 90 saniyede temizlenir, menü tazelenir.
+setInterval(() => {
+  if (!menu?.kiosk || Date.now() - idle < 90_000) return;
+  idle = Date.now(); cart = []; document.querySelectorAll('dialog').forEach((d) => d.close()); load();
+}, 5000);

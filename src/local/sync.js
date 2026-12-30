@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 
-const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+export const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const RECONCILE_DAYS = 7;
 const KEEP_SENT_DAYS = 30;
 
 // POS işlemleriyle aynı kilit sırası; kilitlenme (deadlock) olmaması için sıra önemlidir.
 const SYNCED_TABLES = [
-  'roles', 'users', 'dining_tables', 'orders', 'order_items', 'cash_shifts', 'cash_movements', 'payments', 'products', 'categories', 'audit_log',
+  'roles', 'users', 'dining_tables', 'orders', 'order_items', 'cash_shifts', 'cash_movements', 'payments', 'ingredients', 'products', 'categories', 'audit_log',
 ];
 
 export function checkCentralUrl(url) {
@@ -17,12 +17,12 @@ export function checkCentralUrl(url) {
   return url.replace(/\/+$/, '');
 }
 
-function centralClient(url, apiKey) {
+export function centralClient(url, apiKey, headers = {}) {
   const base = checkCentralUrl(url);
   return async (path, body) => {
     const res = await fetch(base + path, {
       method: body ? 'POST' : 'GET',
-      headers: { authorization: `Bearer ${apiKey}`, 'x-app-version': version, ...(body && { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${apiKey}`, 'x-app-version': version, ...headers, ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
@@ -81,9 +81,9 @@ async function reconcile(db, call) {
   return mismatched;
 }
 
-export async function syncOnce({ db, url, apiKey, batchSize = 200 }) {
+export async function syncOnce({ db, url, apiKey, batchSize = 200, headers }) {
   try {
-    const call = centralClient(url, apiKey);
+    const call = centralClient(url, apiKey, headers);
     const hello = await call('/api/sync/hello');
     const recovered = await recoverIfRestored(db, hello.last);
     let sent = await drain(db, call, batchSize);

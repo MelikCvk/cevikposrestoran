@@ -3,20 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Restoran POS</title>
+  <title>ÇevikPOS Restoran</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="locked">
   <header>
-    <nav id="nav" aria-label="Ana menü"></nav>
-    <div class="right">
+    <b id="brand">ÇevikPOS Restoran</b>
+        <div class="right">
+      <button id="incoming" hidden></button>
       <button id="printer" hidden></button>
       <span id="sync" role="status"></span>
       <span id="user"></span>
+      <button id="clock">Mesai başlat</button>
       <button id="logout">Kilitle</button>
     </div>
   </header>
+  <nav id="nav" aria-label="Ana menü"></nav>
   <main id="main"></main>
   <div id="toast" role="alert" hidden></div>
   <script type="module" src="app.js"></script>

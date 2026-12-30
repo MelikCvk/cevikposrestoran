@@ -22,6 +22,9 @@ export const PERMISSIONS = {
   cash_movement: { label: 'Kasaya para giriş/çıkışı', approvable: true },
   menu: { label: 'Menü ve fiyat değiştirme', approvable: false },
   tables: { label: 'Masa düzenini değiştirme', approvable: false },
+  customers: { label: 'Müşteri kayıtları', approvable: false },
+  account: { label: 'Veresiye yazma', approvable: true },
+  stock: { label: 'Stok ve reçete', approvable: false },
   reports: { label: 'Raporları görme', approvable: false },
 };
 export const levelOf = (user, key) => (user.is_owner ? 'allow' : user.permissions[key] ?? 'deny');

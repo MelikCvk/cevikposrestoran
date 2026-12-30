@@ -203,7 +203,7 @@ test('masa taşıma ve birleştirme ödemeleri korur', async () => {
 test('gel-al siparişi', async () => {
   let { data: o } = await api('/takeaway/items', { label: 'Ayşe', product_id: products.Lahmacun.id, qty: 2 });
   o = (await api(`/orders/${o.id}/items`, { product_id: products.Ayran.id })).data;
-  assert.equal(o.table_name, 'Gel-al: Ayşe');
+  assert.equal(o.customer_label, 'Ayşe');
   assert.equal((await api('/tables')).data.takeaway[0].due, 32500);
   assert.equal((await pay(o, 32500, 'card')).data.status, 'paid');
 });
@@ -377,7 +377,7 @@ test('0.1 sürümündeki veritabanı veri kaybetmeden güncellenir', async () =>
   await upgraded.query(`with o as (insert into orders(table_id, table_name, status) select id, 'Salon 2', 'paid' from dining_tables limit 1 returning id)
     insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty) select o.id, p.id, p.name, 500, 10, 3 from o, (select * from products limit 1) p`);
   const n = await Promise.all([migrate(upgraded, LOCAL_MIGRATIONS), migrate(upgraded, LOCAL_MIGRATIONS)]);
-  assert.equal(n.flat().length, 2, 'iki süreç aynı anda başlasa da bir kez uygulanır');
+  assert.equal(n.flat().length, 3, 'iki süreç aynı anda başlasa da bir kez uygulanır');
   assert.deepEqual(await one(upgraded, `select type, status from orders where status = 'open'`), { type: 'table', status: 'open' });
   assert.equal((await one(upgraded, `select total from orders where status = 'paid'`)).total, 1500, 'eski adisyon toplamı dolmalı');
 });

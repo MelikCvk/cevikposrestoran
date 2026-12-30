@@ -3,63 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Merkez Panel</title>
+  <title>ÇevikPOS Merkez</title>
   <link rel="icon" href="data:,">
   <style>
+    * { box-sizing: border-box; }
     body { margin: 0; background: #eef1f0; color: #18211f; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; }
-    main { max-width: 1280px; margin: auto; padding: 24px 16px; }
-    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 8px; }
-    input { font: inherit; min-height: 44px; padding: 6px 12px; border: 1px solid #9aa6a3; border-radius: 8px; }
+    main { max-width: 1320px; margin: auto; padding: 20px 16px 60px; }
+    header { background: #18211f; color: #fff; padding: 10px 16px; display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+    nav { display: flex; gap: 4px; flex-wrap: wrap; } nav button { background: none; color: #cbd5d2; border-color: transparent; } nav [aria-current] { background: #34403d; color: #fff; font-weight: 600; }
+    h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 8px; } p { margin: 0; }
+    button, input, select { font: inherit; color: inherit; min-height: 42px; padding: 6px 14px; border: 1px solid #b9c3c0; border-radius: 8px; background: #fff; } button { cursor: pointer; }
+    button.primary { background: #0b6b57; border-color: #0b6b57; color: #fff; font-weight: 600; } :focus-visible { outline: 3px solid #5aa9ff; outline-offset: 1px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; } .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     section { background: #fff; border: 1px solid #d5dcda; border-radius: 10px; padding: 16px; margin-top: 16px; overflow-x: auto; }
-    .sum { font-size: 34px; font-weight: 700; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #d5dcda; white-space: nowrap; }
-    th, .muted { color: #5c6966; font-size: 14px; }
-    .n { text-align: right; font-variant-numeric: tabular-nums; }
-    .stale { color: #a3420f; font-weight: 600; }
+    .sum { font-size: 34px; font-weight: 700; } table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #d5dcda; white-space: nowrap; }
+    th, .muted { color: #5c6966; font-size: 14px; } .n { text-align: right; font-variant-numeric: tabular-nums; } .stale { color: #a3420f; font-weight: 600; }
+    dialog { width: min(520px, calc(100vw - 24px)); border: 0; border-radius: 12px; padding: 20px; } dialog::backdrop { background: #0008; } form { display: grid; gap: 12px; } label.f { display: grid; gap: 4px; } code { background: #eef1f0; padding: 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: normal; user-select: all; }
   </style>
 </head>
 <body>
-  <main>
-    <div class="top"><h1>Merkez Panel</h1><input type="date" id="day" aria-label="Gün"></div>
-    <p id="error" class="stale" role="alert"></p>
-    <section><span class="muted">Toplam tahsilat</span><div class="sum" id="sum">–</div></section>
-    <section><h2>Restoranlar</h2><table>
-      <thead><tr><th>Restoran</th><th class="n">Tahsilat</th><th class="n">Nakit</th><th class="n">Kart</th><th class="n">Adisyon</th><th class="n">İptal</th><th class="n">İkram</th><th class="n">İndirim</th><th class="n">Kasa farkı</th><th>Sürüm</th><th>Son bağlantı</th></tr></thead>
-      <tbody id="restaurants"></tbody></table></section>
-    <section><h2>En çok kazandıran ürünler</h2><table>
-      <thead><tr><th>Ürün</th><th class="n">Adet</th><th class="n">Tutar</th></tr></thead>
-      <tbody id="products"></tbody></table></section>
-  </main>
-  <script type="module">
-    const $ = (id) => document.getElementById(id);
-    const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
-    const row = (cells) => {
-      const tr = document.createElement('tr');
-      for (const [text, cls] of cells) { const td = tr.insertCell(); td.textContent = text; if (cls) td.className = cls; }
-      return tr;
-    };
-    let picked = '';
-    async function load() {
-      try {
-        const res = await fetch(`/api/panel/summary${picked && `?day=${picked}`}`);
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error);
-        $('error').textContent = '';
-        if (document.activeElement !== $('day')) $('day').value = d.day;
-        $('sum').textContent = tl(d.restaurants.reduce((a, r) => a + r.total, 0));
-        $('restaurants').replaceChildren(...d.restaurants.map((r) => row([
-          [r.name], [tl(r.total), 'n'], [tl(r.cash), 'n'], [tl(r.card), 'n'], [r.orders, 'n'], [tl(r.voids), 'n'], [tl(r.comps), 'n'], [tl(r.discounts), 'n'],
-          [r.cash_diff == null ? '–' : tl(r.cash_diff), r.cash_diff ? 'n stale' : 'n'], [r.app_version ?? '–'],
-          [r.last_seen_at ? new Date(r.last_seen_at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) + (r.stale ? ' (bağlantı yok)' : '') : 'Hiç bağlanmadı', r.stale ? 'stale' : ''],
-        ])));
-        $('products').replaceChildren(...(d.products.length ? d.products.map((p) => row([[p.name], [p.qty, 'n'], [tl(p.total), 'n']])) : [row([['Bu gün satış yok', 'muted']])]));
-      } catch (e) { $('error').textContent = `Veri alınamadı: ${e.message}`; }
-    }
-    $('day').addEventListener('change', (e) => { picked = e.target.value; load(); });
-    load();
-    setInterval(load, 30000);
-  </script>
+  <header><b>ÇevikPOS Merkez</b><nav id="nav" aria-label="Bölümler"></nav></header>
+  <main><p id="error" class="stale" role="alert"></p><div id="view"></div></main>
+  <script type="module" src="panel.js"></script>
 </body>
 </html>

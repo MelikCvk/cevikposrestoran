@@ -3,13 +3,16 @@ import { uuid, optUuid, int, text, audit, getSettings, DEFAULT_SETTINGS } from '
 import { PERMISSIONS, need, ownerOnly, hashPin } from './auth.js';
 import { queuePrint } from './printing.js';
 
+// Stok çarpanı: bir buçuk porsiyon reçetenin 1,5 katını düşer.
+const factor = (v) => { if (typeof v !== 'number' || !(v > 0 && v <= 20)) throw new HttpError(400, 'Geçersiz porsiyon çarpanı'); return v; };
 function parseOptions(groups) {
   if (!Array.isArray(groups) || groups.length > 10) throw new HttpError(400, 'Geçersiz seçenekler');
   return groups.map((g) => {
     if (!Array.isArray(g?.choices) || !g.choices.length || g.choices.length > 30) throw new HttpError(400, 'Her seçenek grubunda en az bir seçenek olmalı');
     return {
       name: text(g.name, 40, 'seçenek grubu adı'), required: g.required === true, multi: g.multi === true,
-      choices: g.choices.map((c) => ({ name: text(c?.name, 40, 'seçenek adı'), price: int(c.price, 0, 10_000_000, 'seçenek fiyatı') })),
+      choices: g.choices.map((c) => ({ name: text(c?.name, 40, 'seçenek adı'), price: int(c.price, 0, 10_000_000, 'seçenek fiyatı'),
+        ...(c.factor != null && c.factor !== 1 && { factor: factor(c.factor) }) })),
     };
   });
 }
@@ -21,7 +24,7 @@ export function mountAdmin(app, db) {
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, printer_id from categories order by sort, name'),
-      db.query('select id, category_id, name, price, vat_rate, active, options from products order by name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out from products order by name'),
     ]);
     res.json({ categories: categories.rows, products: products.rows });
   });
@@ -49,6 +52,9 @@ export function mountAdmin(app, db) {
   };
   app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));
   app.put('/api/products/:id', need('menu'), async (req, res) => res.json(await saveProduct(req, uuid(req.params.id))));
+
+  app.post('/api/products/:id/sold-out', need('order'), async (req, res) => res.json(mustExist(
+    await db.query('update products set sold_out = $2 where id = $1 returning id', [uuid(req.params.id), req.body?.sold_out === true]), 'Ürün')));
 
   // Masalar -------------------------------------------------------------------
   app.post('/api/dining-tables', need('tables'), async (req, res) => {
@@ -78,7 +84,7 @@ export function mountAdmin(app, db) {
   // Personel, rol ve ayarlar (yalnızca sahip) -----------------------------------
   app.get('/api/admin', ownerOnly, async (req, res) => {
     const [users, roles, printers, settings] = await Promise.all([
-      db.query('select id, name, role_id, active from users order by active desc, name'),
+      db.query('select id, name, role_id, active, is_courier from users order by active desc, name'),
       db.query('select id, name, is_owner, permissions, discount_limit from roles order by is_owner desc, name'),
       db.query('select id, name, host, port, width, active from printers order by name'), getSettings(db),
     ]);
@@ -89,13 +95,14 @@ export function mountAdmin(app, db) {
     const name = text(b.name, 60, 'ad');
     const roleId = uuid(b.role_id);
     const active = b.active !== false;
+    const courier = b.is_courier === true;
     const hash = b.pin || !id ? await hashPin(b.pin) : null;
     return withTx(db, async (c) => {
       await c.query('select pg_advisory_xact_lock(727402)');
       mustExist(await c.query('select id from roles where id = $1', [roleId]), 'Rol');
       const user = id
-        ? mustExist(await c.query('update users set name = $2, role_id = $3, active = $4 where id = $1 returning id', [id, name, roleId, active]), 'Personel')
-        : (await c.query('insert into users(name, role_id, active) values ($1, $2, $3) returning id', [name, roleId, active])).rows[0];
+        ? mustExist(await c.query('update users set name = $2, role_id = $3, active = $4, is_courier = $5 where id = $1 returning id', [id, name, roleId, active, courier]), 'Personel')
+        : (await c.query('insert into users(name, role_id, active, is_courier) values ($1, $2, $3, $4) returning id', [name, roleId, active, courier])).rows[0];
       if (!(await c.query('select 1 from users u join roles r on r.id = u.role_id where u.active and r.is_owner')).rowCount) {
         throw new HttpError(409, 'En az bir aktif işletme sahibi kalmalı');
       }
@@ -146,6 +153,9 @@ export function mountAdmin(app, db) {
       void_reasons: b.void_reasons.map((r) => text(r, 60, 'iptal sebebi')),
       kitchen_printer_id: await printerExists(optUuid(b.kitchen_printer_id)),
       receipt_printer_id: await printerExists(optUuid(b.receipt_printer_id)),
+      loyalty_percent: int(b.loyalty_percent, 0, 50, 'puan oranı'),
+      meal_cards: Array.isArray(b.meal_cards) ? b.meal_cards.slice(0, 20).map((m) => text(m, 30, 'yemek kartı')) : [],
+      kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
     };
     await withTx(db, async (c) => {
       for (const key of Object.keys(DEFAULT_SETTINGS)) {

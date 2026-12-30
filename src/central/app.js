@@ -1,6 +1,9 @@
 import express from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { mountPublicApi, mountInbox } from './public-api.js';
+import { mountUpdates, mountReleaseAdmin } from './releases.js';
+import { rateLimit } from '../shared/incoming.js';
 import { HttpError, withTx, errorHandler, BUSINESS_DAY_SQL } from '../shared/util.js';
 
 const sha256 = (s) => createHash('sha256').update(s).digest();
@@ -8,13 +11,14 @@ const sha256 = (s) => createHash('sha256').update(s).digest();
 // Kabul edilen tablolar ve kolonlar. Bu listenin dışındaki hiçbir şey SQL'e giremez.
 const ENTITIES = {
   categories: 'id uuid, name text, sort int',
-  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb',
+  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean',
   dining_tables: 'id uuid, area text, name text, sort int, active boolean',
-  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid',
-  order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid',
-  payments: 'id uuid, order_id uuid, method text, amount int, created_at timestamptz, business_day date, shift_id uuid, created_by uuid, refund_of uuid, reason text',
+  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz',
+  order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid, list_price int, campaign text, ready_at timestamptz',
+  payments: 'id uuid, order_id uuid, method text, amount int, created_at timestamptz, business_day date, shift_id uuid, created_by uuid, refund_of uuid, reason text, detail text',
   roles: 'id uuid, name text, is_owner boolean, permissions jsonb, discount_limit int',
-  users: 'id uuid, name text, role_id uuid, active boolean',
+  users: 'id uuid, name text, role_id uuid, active boolean, is_courier boolean',
+  ingredients: 'id uuid, name text, unit text, stock numeric, min_stock numeric, avg_cost numeric, active boolean',
   audit_log: 'id uuid, at timestamptz, business_day date, user_id uuid, user_name text, approver_id uuid, approver_name text, action text, order_id uuid, detail jsonb',
   cash_shifts: 'id uuid, business_day date, opened_at timestamptz, opened_by uuid, opening_amount int, closed_at timestamptz, closed_by uuid, expected_cash int, counted_cash int, note text',
   cash_movements: 'id uuid, shift_id uuid, kind text, amount int, reason text, user_id uuid, created_at timestamptz',
@@ -27,10 +31,15 @@ const UPSERT = new Map(Object.entries(ENTITIES).map(([table, def]) => {
     on conflict (restaurant_id, id) do update set ${set} where ${table}.version < excluded.version`];
 }));
 
+function slugOf(name) {
+  const map = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' };
+  const base = name.toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => map[c]).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  return `${base || 'sube'}-${randomBytes(3).toString('hex')}`;
+}
 export async function addRestaurant(db, name) {
   const apiKey = `rp_${randomBytes(32).toString('base64url')}`;
   const { rows } = await db.query(
-    'insert into restaurants(name, api_key_hash) values ($1, $2) returning id', [name, sha256(apiKey).toString('hex')]);
+    'insert into restaurants(name, api_key_hash, slug) values ($1, $2, $3) returning id', [name, sha256(apiKey).toString('hex'), slugOf(name)]);
   return { id: rows[0].id, apiKey };
 }
 
@@ -39,6 +48,9 @@ export function createCentralApp(db, { panelPassword }) {
   const passwordHash = sha256(panelPassword);
   const app = express();
   app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY)); // Caddy arkasında 1
+  app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }); next(); });
+  app.get('/healthz', async (req, res) => { await db.query('select 1'); res.json({ ok: true }); });
 
   // --- Restoranlardan veri alma ---
   const sync = express.Router();
@@ -46,8 +58,8 @@ export function createCentralApp(db, { panelPassword }) {
   sync.use(async (req, res, next) => {
     const key = /^Bearer (\S+)$/.exec(req.get('authorization') ?? '')?.[1];
     const { rows } = key
-      ? await db.query('update restaurants set last_seen_at = now(), app_version = $2 where api_key_hash = $1 and active returning id, name, last_seq::int, last_entity_id',
-        [sha256(key).toString('hex'), req.get('x-app-version')?.slice(0, 20) ?? null])
+      ? await db.query('update restaurants set last_seen_at = now(), app_version = $2, update_error = $3 where api_key_hash = $1 and active returning id, name, slug, pilot, last_seq::int, last_entity_id',
+        [sha256(key).toString('hex'), req.get('x-app-version')?.slice(0, 20) ?? null, req.get('x-update-error')?.slice(0, 200) ?? null])
       : { rows: [] };
     if (!rows[0]) throw new HttpError(401, 'Geçersiz API anahtarı');
     req.restaurant = rows[0];
@@ -90,14 +102,23 @@ export function createCentralApp(db, { panelPassword }) {
        where restaurant_id = $1 and business_day >= ${BUSINESS_DAY_SQL} - $2::int group by 1`, [req.restaurant.id, days]);
     res.json({ days: rows });
   });
+  mountInbox(sync, db);
+  mountUpdates(sync, db);
   app.use('/api/sync', sync);
+  mountPublicApi(app, db);
 
   // --- Yönetim paneli ---
-  app.use((req, res, next) => {
+  const failures = rateLimit(10, 60_000, true);
+  app.use(failures, (req, res, next) => {
     const encoded = /^Basic (\S+)$/.exec(req.get('authorization') ?? '')?.[1] ?? '';
     const given = Buffer.from(encoded, 'base64').toString();
     const password = given.slice(given.indexOf(':') + 1);
-    if (timingSafeEqual(sha256(password), passwordHash)) return next();
+    if (timingSafeEqual(sha256(password), passwordHash)) {
+      // Tarayıcı şifreyi başka sitelerin isteklerine de ekler; değişiklikler özel başlık ister (CSRF).
+      if (req.method !== 'GET' && req.get('x-panel') !== '1') throw new HttpError(403, 'Geçersiz istek');
+      return next();
+    }
+    if (encoded) failures.hit(req.ip);
     res.set('WWW-Authenticate', 'Basic realm="Merkez Panel", charset="UTF-8"').status(401).send('Giriş gerekli');
   });
   app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
@@ -107,7 +128,8 @@ export function createCentralApp(db, { panelPassword }) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');
     const [restaurants, products] = await Promise.all([
       db.query(
-        `select r.id, r.name, r.app_version, r.last_seen_at, coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale,
+        `select r.id, r.name, r.app_version, r.update_error,
+           (select count(*)::int from ingredients g where g.restaurant_id = r.id and g.active and g.min_stock > 0 and g.stock <= g.min_stock) low_stock, r.last_seen_at, coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale,
            coalesce(sum(p.amount), 0)::int total,
            coalesce(sum(p.amount) filter (where p.method = 'cash'), 0)::int cash,
            coalesce(sum(p.amount) filter (where p.method = 'card'), 0)::int card,
@@ -126,6 +148,46 @@ export function createCentralApp(db, { panelPassword }) {
     ]);
     res.json({ day, restaurants: restaurants.rows, products: products.rows });
   });
+
+  const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };
+  const UUID = /^[0-9a-f-]{36}$/i;
+  const branchId = (v) => { if (!UUID.test(v ?? '')) throw new HttpError(400, 'Geçersiz şube'); return v; };
+  const json = express.json({ limit: '200kb' });
+  app.get('/api/panel/branches', async (req, res) => res.json((await db.query(
+    `select id, name, slug, active, pilot, app_version, update_error, last_seen_at, integration_key_hash is not null has_integration, profile from restaurants order by active desc, name`)).rows));
+  app.post('/api/panel/branches', json, async (req, res) => res.status(201).json(await addRestaurant(db, text(req.body?.name, 80))));
+  app.put('/api/panel/branches/:id', json, async (req, res) => {
+    const r = await db.query('update restaurants set name = $2, active = $3, pilot = $4 where id = $1', [branchId(req.params.id), text(req.body?.name, 80), req.body.active !== false, req.body.pilot === true]);
+    if (!r.rowCount) throw new HttpError(404, 'Şube bulunamadı');
+    res.json({ ok: true });
+  });
+  // Eski anahtar anında geçersiz olur; yeni anahtar yalnızca bu yanıtta görünür.
+  app.post('/api/panel/branches/:id/keys/:kind', async (req, res) => {
+    const column = { sync: 'api_key_hash', integration: 'integration_key_hash' }[req.params.kind];
+    if (!column) throw new HttpError(404, 'Bulunamadı');
+    const key = `${req.params.kind === 'sync' ? 'rp' : 'ri'}_${randomBytes(32).toString('base64url')}`;
+    const r = await db.query(`update restaurants set ${column} = $2 where id = $1`, [branchId(req.params.id), sha256(key).toString('hex')]);
+    if (!r.rowCount) throw new HttpError(404, 'Şube bulunamadı');
+    res.json({ key });
+  });
+  app.get('/api/panel/menu', async (req, res) => {
+    const [products, waiting] = await Promise.all([
+      db.query(`select p.name, json_agg(json_build_object('restaurant_id', r.id, 'restaurant', r.name, 'price', p.price, 'active', p.active) order by r.name) branches
+        from products p join restaurants r on r.id = p.restaurant_id where r.active group by p.name order by p.name`),
+      db.query('select count(*)::int n from commands where done_at is null')]);
+    res.json({ products: products.rows, waiting: waiting.rows[0].n });
+  });
+  app.post('/api/panel/menu', json, async (req, res) => {
+    const name = text(req.body?.name, 80);
+    const { price, active } = req.body;
+    if (!Number.isInteger(price) || price < 0 || price > 10_000_000 || typeof active !== 'boolean') throw new HttpError(400, 'Fiyat hatalı');
+    if (!Array.isArray(req.body.restaurant_ids) || !req.body.restaurant_ids.length) throw new HttpError(400, 'Şube seçin');
+    const r = await db.query(`insert into commands(restaurant_id, type, payload)
+      select restaurant_id, 'product_update', jsonb_build_object('product_id', id, 'price', $2::int, 'active', $3::boolean) from products where name = $1 and restaurant_id = any($4::uuid[])`,
+    [name, price, active, req.body.restaurant_ids.map(branchId)]);
+    res.json({ sent: r.rowCount });
+  });
+  mountReleaseAdmin(app, db);
 
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

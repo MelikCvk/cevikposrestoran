@@ -1,6 +1,8 @@
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
-import { MAX_KURUS, uuid, int, text, audit, getSettings } from './lib.js';
+import { MAX_KURUS, uuid, optUuid, int, text, audit, getSettings } from './lib.js';
 import { authorize, need } from './auth.js';
+import { balanceOf } from './customers.js';
+import { consumeStock } from './stock.js';
 import { queueKitchen, queuePrint, receipt } from './printing.js';
 
 const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
@@ -8,15 +10,19 @@ const totals = async (c, id) => (await c.query('select * from order_totals($1)',
 export async function orderView(c, id) {
   const order = (await c.query(
     `select o.id, o.order_no::int, o.type, o.table_id, o.table_name, o.status, o.opened_at, o.discount_kind, o.discount_value, o.discount_reason,
+       o.customer_id, o.customer_label, o.phone, o.address, o.delivery_note, o.source, o.delivery_status, o.courier_id,
        u.name opened_by from orders o left join users u on u.id = o.opened_by where o.id = $1`, [id])).rows[0];
   if (!order) throw new HttpError(404, 'Adisyon bulunamadı');
   const items = (await c.query(
-    `select id, product_id, product_name, unit_price, qty, note, options, status, void_reason, kitchen_status
+    `select id, product_id, product_name, unit_price, list_price, campaign, qty, note, options, status, void_reason, kitchen_status
      from order_items where order_id = $1 order by created_at, id`, [id])).rows;
   const payments = (await c.query(
-    `select p.id, p.method, p.amount, p.refund_of, p.created_at, exists(select 1 from payments r where r.refund_of = p.id) refunded
+    `select p.id, p.method, p.detail, p.amount, p.refund_of, p.created_at, exists(select 1 from payments r where r.refund_of = p.id) refunded
      from payments p where p.order_id = $1 order by p.created_at`, [id])).rows;
-  return { ...order, items, payments, ...(await totals(c, id)) };
+  const customer = order.customer_id && {
+    ...(await c.query('select id, name, credit_limit from customers where id = $1', [order.customer_id])).rows[0], ...(await balanceOf(c, order.customer_id)),
+  };
+  return { ...order, customer, items, payments, ...(await totals(c, id)) };
 }
 
 // Adisyonu kilitler; iki cihaz aynı anda ödeme alıp iptal yapamaz.
@@ -32,6 +38,7 @@ async function sendToKitchen(c, order, user) {
     `update order_items set kitchen_status = 'sent', sent_at = now()
      where order_id = $1 and status in ('active', 'comp') and kitchen_status = 'new'
      returning product_id, product_name, qty, note, options`, [order.id]);
+  await consumeStock(c, rows, user.id);
   await queueKitchen(c, { title: 'SİPARİŞ', order, items: rows, user: user.name, settings: await getSettings(c) });
 }
 
@@ -42,6 +49,28 @@ async function closeOrder(c, order, status, user) {
     `update orders set status = $2, closed_at = now(), closed_by = $3, business_day = ${BUSINESS_DAY_SQL},
        subtotal = $4, discount_amount = $5, total = $6 where id = $1`,
     [order.id, status, user.id, t.subtotal, t.discount, t.total]);
+  if (status === 'paid' && order.customer_id) {
+    const pct = (await getSettings(c)).loyalty_percent;
+    // Puanla ödenen kısım yeniden puan kazandırmaz.
+    await c.query(`insert into points_ledger(customer_id, order_id, kind, amount)
+      select $1, $2, 'earn', x from (select floor(coalesce(sum(amount), 0) * $3::int / 100.0)::int x from payments where order_id = $2 and method <> 'points') s where x > 0`,
+    [order.customer_id, order.id, pct]);
+  }
+}
+// Veresiye ve puan hareketleri ödeme satırıyla aynı işlemde yazılır; iade eksi tutarla geri alır.
+async function applyCustomer(c, order, { method, amount }, user) {
+  if (!['account', 'points'].includes(method)) return;
+  if (!order.customer_id) throw new HttpError(409, 'Önce adisyona müşteri ekleyin');
+  const customer = (await c.query('select * from customers where id = $1 for update', [order.customer_id])).rows[0];
+  const { balance, points } = await balanceOf(c, customer.id);
+  if (method === 'account') {
+    if (amount > 0 && balance + amount > customer.credit_limit) throw new HttpError(409, 'Müşterinin veresiye sınırı yetersiz');
+    await c.query(`insert into customer_ledger(customer_id, amount, order_id, method, note, user_id) values ($1, $2, $3, 'account', $4, $5)`,
+      [customer.id, amount, order.id, amount > 0 ? 'Veresiye' : 'Veresiye iadesi', user.id]);
+  } else {
+    if (amount > points) throw new HttpError(409, 'Müşterinin puanı yetersiz');
+    await c.query(`insert into points_ledger(customer_id, order_id, kind, amount) values ($1, $2, 'spend', $3)`, [customer.id, order.id, -amount]);
+  }
 }
 // Borç bittiyse adisyonu kapatır; ürün kalmadıysa iptal eder.
 async function settle(c, order, user) {
@@ -69,17 +98,27 @@ function resolveOptions(product, selected = []) {
     picks.forEach((i) => chosen.push(group.choices[i]));
   });
   if (chosen.length !== selected.length) throw new HttpError(400, 'Menü değişmiş, tekrar seçin');
-  return chosen.map(({ name, price }) => ({ name, price }));
+  return chosen.map(({ name, price, factor }) => ({ name, price, ...(factor && { factor }) }));
 }
 
-async function addItem(c, orderId, body, user) {
+async function activeCampaign(c, categoryId) {
+  return (await c.query(
+    `select name, percent from campaigns, (select now() at time zone 'Europe/Istanbul' t) x
+     where active and (category_id is null or category_id = $1) and extract(isodow from t)::int = any(days)
+       and case when start_time < end_time then t::time >= start_time and t::time < end_time else t::time >= start_time or t::time < end_time end
+     order by percent desc limit 1`, [categoryId])).rows[0];
+}
+async function addItem(c, orderId, body, user, fixedPrice = null) {
   const productId = uuid(body?.product_id);
   const qty = int(body.qty ?? 1, 1, 999, 'adet');
   const note = text(body.note, 200, 'not', false);
   const product = (await c.query('select * from products where id = $1 and active', [productId])).rows[0];
   if (!product) throw new HttpError(404, 'Ürün satışta değil');
+  if (product.sold_out) throw new HttpError(409, `${product.name} tükendi`);
   const options = resolveOptions(product, body.options);
-  const price = product.price + options.reduce((a, o) => a + o.price, 0);
+  const listPrice = product.price + options.reduce((a, o) => a + o.price, 0);
+  const campaign = fixedPrice === null ? await activeCampaign(c, product.category_id) : null;
+  const price = fixedPrice ?? (campaign ? Math.round((listPrice * (100 - campaign.percent)) / 100) : listPrice);
   // Aynı ürün henüz mutfağa gitmediyse adedi artır.
   const merged = await c.query(
     `update order_items set qty = qty + $1 where id = (
@@ -88,9 +127,9 @@ async function addItem(c, orderId, body, user) {
     [qty, orderId, productId, price, note, JSON.stringify(options)]);
   if (!merged.rowCount) {
     await c.query(
-      `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [orderId, productId, product.name, price, product.vat_rate, qty, note, JSON.stringify(options), user.id]);
+      `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by, list_price, campaign)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [orderId, productId, product.name, price, product.vat_rate, qty, note, JSON.stringify(options), user.id, listPrice, campaign?.name]);
   }
   if ((await totals(c, orderId)).subtotal > MAX_KURUS) throw new HttpError(400, 'Adisyon tutarı çok yüksek');
 }
@@ -100,8 +139,8 @@ async function markItem(c, item, qty, status, reason) {
   if (qty === item.qty) return c.query('update order_items set status = $2, void_reason = $3 where id = $1', [item.id, status, reason || null]);
   await c.query('update order_items set qty = qty - $2 where id = $1', [item.id, qty]);
   return c.query(
-    `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, status, void_reason, kitchen_status, created_at, sent_at, created_by)
-     select order_id, product_id, product_name, unit_price, vat_rate, $2, note, options, $3, $4, kitchen_status, created_at, sent_at, created_by
+    `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, status, void_reason, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at)
+     select order_id, product_id, product_name, unit_price, vat_rate, $2, note, options, $3, $4, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at
      from order_items where id = $1`, [item.id, qty, status, reason || null]);
 }
 
@@ -112,18 +151,61 @@ async function currentShift(c) {
   return shift?.id ?? null;
 }
 const insertPayment = (c, p) => c.query(
-  `insert into payments(id, order_id, method, amount, business_day, shift_id, created_by, refund_of, reason)
-   values (coalesce($1, gen_random_uuid()), $2, $3, $4, ${BUSINESS_DAY_SQL}, $5, $6, $7, $8)`,
-  [p.id, p.order_id, p.method, p.amount, p.shift_id, p.user.id, p.refund_of, p.reason]);
+  `insert into payments(id, order_id, method, amount, business_day, shift_id, created_by, refund_of, reason, detail)
+   values (coalesce($1, gen_random_uuid()), $2, $3, $4, ${BUSINESS_DAY_SQL}, $5, $6, $7, $8, $9)`,
+  [p.id, p.order_id, p.method, p.amount, p.shift_id, p.user.id, p.refund_of, p.reason, p.detail]);
+const METHODS = ['cash', 'card', 'meal', 'online', 'account', 'points'];
+
+async function createOrder(c, { type, customer, label, phone, address = '', note = '', source = 'pos', user }) {
+  return (await c.query(
+    `insert into orders(type, table_name, customer_id, customer_label, phone, address, delivery_note, source, delivery_status, opened_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+    [type, type === 'delivery' ? 'Paket' : 'Gel-al', customer?.id, label ?? '', phone ?? '', address, note, source, type === 'delivery' ? 'preparing' : null, user.id])).rows[0].id;
+}
+
+// QR, kiosk, web veya platform siparişini adisyona çevirip mutfağa gönderir.
+export const acceptIncoming = (db, id, user) => withTx(db, async (c) => {
+  const o = (await c.query('select * from incoming_orders where id = $1 for update', [id])).rows[0];
+  if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
+  if (o.status !== 'pending') throw new HttpError(409, 'Sipariş zaten işlenmiş');
+  let orderId;
+  if (o.type === 'table') {
+    const table = (await c.query('select * from dining_tables where id = $1 and active for update', [o.table_id])).rows[0];
+    if (!table) throw new HttpError(404, 'Masa bulunamadı');
+    orderId = (await c.query(`select id from orders where table_id = $1 and status = 'open' for update`, [table.id])).rows[0]?.id
+      ?? (await c.query('insert into orders(table_id, table_name, source, opened_by) values ($1, $2, $3, $4) returning id', [table.id, `${table.area} ${table.name}`, o.source, user.id])).rows[0].id;
+  } else {
+    // Telefonu olan müşteri kayda alınır; sonraki siparişinde adresi hazır gelir.
+    const customer = /^\d{10}$/.test(o.phone) && (await c.query(
+      `insert into customers(name, phone) values ($1, $2) on conflict (phone) do update set active = true returning *`, [o.name || 'Müşteri', o.phone])).rows[0];
+    if (customer && o.address) {
+      await c.query(`insert into customer_addresses(customer_id, label, address) select $1, 'Adres', $2
+        where not exists (select 1 from customer_addresses where customer_id = $1 and address = $2 and active)`, [customer.id, o.address]);
+    }
+    orderId = await createOrder(c, { type: o.type, customer: customer || null, label: o.name, phone: o.phone, address: o.address, note: o.note, source: o.source, user });
+  }
+  for (const i of o.items) await addItem(c, orderId, i, user, i.unit_price ?? null);
+  const order = await lockOpenOrder(c, orderId);
+  await sendToKitchen(c, order, user);
+  if (o.prepaid) {
+    const { total, paid } = await totals(c, orderId);
+    if (total > paid) await insertPayment(c, { order_id: orderId, method: 'online', detail: o.source, amount: total - paid, shift_id: (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0]?.id, user });
+    await settle(c, order, user);
+  }
+  await c.query(`update incoming_orders set status = 'accepted', order_id = $2 where id = $1`, [id, orderId]);
+  return orderView(c, orderId);
+});
 
 export function mountOrders(app, db) {
   app.get('/api/tables', async (req, res) => {
     const [tables, takeaway] = await Promise.all([
-      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due
+      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due,
+          (select json_build_object('name', r.name, 'at', r.at, 'party', r.party) from reservations r where r.table_id = t.id and r.status = 'booked'
+             and r.at between now() - interval '30 minutes' and now() + interval '2 hours' order by r.at limit 1) reservation
         from dining_tables t left join orders o on o.table_id = t.id and o.status = 'open'
         left join lateral order_totals(o.id) x on true where t.active or o.id is not null order by t.sort, t.name`),
-      db.query(`select o.id order_id, o.table_name name, o.order_no::int, x.total - x.paid due
-        from orders o, lateral order_totals(o.id) x where o.status = 'open' and o.type = 'takeaway' order by o.opened_at`),
+      db.query(`select o.id order_id, coalesce(nullif(o.customer_label, ''), o.table_name) name, o.type, o.order_no::int, x.total - x.paid due
+        from orders o, lateral order_totals(o.id) x where o.status = 'open' and o.type <> 'table' order by o.opened_at`),
     ]);
     res.json({ tables: tables.rows, takeaway: takeaway.rows });
   });
@@ -133,8 +215,8 @@ export function mountOrders(app, db) {
   });
   app.get('/api/orders/closed', need('payment'), async (req, res) => {
     const { rows } = await db.query(
-      `select o.id, o.order_no::int, o.table_name, o.status, o.total, o.closed_at,
-         (select coalesce(json_agg(json_build_object('id', p.id, 'method', p.method, 'amount', p.amount, 'refund_of', p.refund_of,
+      `select o.id, o.order_no::int, o.table_name, o.customer_label, o.status, o.total, o.closed_at,
+         (select coalesce(json_agg(json_build_object('id', p.id, 'method', p.method, 'detail', p.detail, 'amount', p.amount, 'refund_of', p.refund_of,
             'refunded', exists(select 1 from payments r where r.refund_of = p.id)) order by p.created_at), '[]') from payments p where p.order_id = o.id) payments
        from orders o where o.business_day = ${BUSINESS_DAY_SQL} and o.status in ('paid', 'refunded') order by o.closed_at desc`);
     res.json(rows);
@@ -155,10 +237,15 @@ export function mountOrders(app, db) {
     }));
   });
   app.post('/api/takeaway/items', need('order'), async (req, res) => {
-    const label = text(req.body?.label, 40, 'müşteri adı', false);
+    const label = text(req.body?.label, 60, 'müşteri adı', false);
+    const customerId = optUuid(req.body.customer_id);
+    const delivery = req.body.type === 'delivery';
+    const address = text(req.body.address, 300, 'adres', delivery);
+    const note = text(req.body.delivery_note, 300, 'teslimat notu', false);
     res.status(201).json(await withTx(db, async (c) => {
-      const { id } = (await c.query(`insert into orders(type, table_name, opened_by) values ('takeaway', $1, $2) returning id`,
-        [label ? `Gel-al: ${label}` : 'Gel-al', req.user.id])).rows[0];
+      const customer = customerId && (await c.query('select * from customers where id = $1', [customerId])).rows[0];
+      if (customerId && !customer) throw new HttpError(404, 'Müşteri bulunamadı');
+      const id = await createOrder(c, { type: delivery ? 'delivery' : 'takeaway', customer, label: customer?.name ?? label, phone: customer?.phone ?? '', address, note, user: req.user });
       await addItem(c, id, req.body, req.user);
       return orderView(c, id);
     }));
@@ -170,6 +257,43 @@ export function mountOrders(app, db) {
       await addItem(c, id, req.body, req.user);
       return orderView(c, id);
     }));
+  });
+
+  app.post('/api/orders/:id/customer', need('customers'), async (req, res) => {
+    const id = uuid(req.params.id);
+    const customerId = optUuid(req.body?.customer_id);
+    res.json(await withTx(db, async (c) => {
+      const order = await lockOpenOrder(c, id);
+      if ((await c.query(`select 1 from payments where order_id = $1 and method in ('account', 'points') limit 1`, [id])).rowCount) throw new HttpError(409, 'Veresiye veya puan ödemesi alınmış adisyonun müşterisi değişmez');
+      const customer = customerId && (await c.query('select * from customers where id = $1 and active', [customerId])).rows[0];
+      if (customerId && !customer) throw new HttpError(404, 'Müşteri bulunamadı');
+      await c.query('update orders set customer_id = $2, customer_label = $3 where id = $1', [id, customerId, customer ? customer.name : order.type === 'table' ? '' : order.customer_label]);
+      return orderView(c, id);
+    }));
+  });
+
+  // Paket servis ---------------------------------------------------------------
+  app.get('/api/delivery', need('order'), async (req, res) => {
+    const [orders, couriers] = await Promise.all([
+      db.query(`select o.id, o.order_no::int, o.customer_label, o.phone, o.address, o.delivery_note, o.source, o.status, o.delivery_status, o.courier_id, o.opened_at, o.delivered_at,
+          x.total, x.total - x.paid due, (select string_agg(qty || ' × ' || product_name, ', ' order by created_at) from order_items where order_id = o.id and status <> 'void') items
+        from orders o, lateral order_totals(o.id) x where o.type = 'delivery' and o.status in ('open', 'paid')
+          and (o.status = 'open' or o.delivery_status <> 'delivered' or o.business_day = ${BUSINESS_DAY_SQL}) order by o.opened_at`),
+      db.query('select id, name from users where active and is_courier order by name'),
+    ]);
+    res.json({ orders: orders.rows, couriers: couriers.rows });
+  });
+  app.post('/api/orders/:id/delivery', need('order'), async (req, res) => {
+    const id = uuid(req.params.id);
+    const { status } = req.body ?? {};
+    if (!['preparing', 'on_way', 'delivered'].includes(status)) throw new HttpError(400, 'Geçersiz teslimat durumu');
+    const courier = optUuid(req.body.courier_id);
+    if (status === 'on_way' && !courier) throw new HttpError(400, 'Kurye seçin');
+    if (courier && !(await db.query('select 1 from users where id = $1 and is_courier and active', [courier])).rowCount) throw new HttpError(400, 'Kurye bulunamadı');
+    const r = await db.query(`update orders set delivery_status = $2, courier_id = coalesce($3, courier_id), delivered_at = case when $2 = 'delivered' then now() end
+      where id = $1 and type = 'delivery' and status in ('open', 'paid')`, [id, status, courier]);
+    if (!r.rowCount) throw new HttpError(404, 'Paket siparişi bulunamadı');
+    res.json({ ok: true });
   });
 
   const findItem = async (id) => {
@@ -266,10 +390,11 @@ export function mountOrders(app, db) {
       const name = `${table.area} ${table.name}`;
       const detail = { from: source.table_name, to: name };
       if (!other) {
-        await c.query(`update orders set table_id = $2, table_name = $3, type = 'table' where id = $1`, [id, target, name]);
+        await c.query(`update orders set table_id = $2, table_name = $3, type = 'table', delivery_status = null where id = $1`, [id, target, name]);
         await audit(c, who, 'table_move', id, detail);
         return orderView(c, id);
       }
+      if (source.customer_id && (await c.query(`select 1 from payments where order_id = $1 and method in ('account', 'points') limit 1`, [id])).rowCount) throw new HttpError(409, 'Veresiye veya puanla ödeme alınmış adisyon birleştirilemez');
       if (source.discount_kind) throw new HttpError(409, 'Birleştirmeden önce bu adisyonun indirimini kaldırın');
       await c.query('update order_items set order_id = $2 where order_id = $1', [id, other.id]);
       await c.query('update payments set order_id = $2 where order_id = $1', [id, other.id]);
@@ -285,7 +410,9 @@ export function mountOrders(app, db) {
     const id = uuid(req.body?.id);
     const amount = int(req.body.amount, 1, MAX_KURUS, 'tutar');
     const { method } = req.body;
-    if (!['cash', 'card'].includes(method)) throw new HttpError(400, 'Geçersiz ödeme türü');
+    if (!METHODS.includes(method)) throw new HttpError(400, 'Geçersiz ödeme türü');
+    const detail = text(req.body.detail, 40, 'kart türü', false) || null;
+    const who = method === 'account' ? await authorize(db, req, 'account') : { user: req.user };
     res.json(await withTx(db, async (c) => {
       if (!(await c.query('select 1 from orders where id = $1 for update', [orderId])).rowCount) throw new HttpError(404, 'Adisyon bulunamadı');
       const previous = (await c.query('select * from payments where id = $1', [id])).rows[0];
@@ -298,7 +425,9 @@ export function mountOrders(app, db) {
       const order = await lockOpenOrder(c, orderId);
       const { total, paid } = await totals(c, orderId);
       if (amount > total - paid) throw new HttpError(409, 'Tutar kalan borçtan fazla');
-      await insertPayment(c, { id, order_id: orderId, method, amount, shift_id: await currentShift(c), user: req.user });
+      await insertPayment(c, { id, order_id: orderId, method, amount, detail, shift_id: await currentShift(c), user: req.user });
+      await applyCustomer(c, order, { method, amount }, req.user);
+      if (method === 'account') await audit(c, who, 'account_charge', orderId, { table: order.table_name, amount });
       await settle(c, order, req.user);
       return orderView(c, orderId);
     }));
@@ -331,9 +460,15 @@ export function mountOrders(app, db) {
       if (p.refund_of || (await c.query('select 1 from payments where refund_of = $1', [id])).rowCount) throw new HttpError(409, 'Bu ödeme zaten iade edilmiş');
       if (method === p.method) throw new HttpError(400, 'Ödeme zaten bu türde');
       const base = { order_id: order.id, shift_id: await currentShift(c), user: who.user, reason };
-      await insertPayment(c, { ...base, method: p.method, amount: -p.amount, refund_of: id });
+      if (method && !['cash', 'card'].includes(p.method)) throw new HttpError(409, 'Yalnızca nakit ve kart ödemesi düzeltilebilir');
+      await insertPayment(c, { ...base, method: p.method, detail: p.detail, amount: -p.amount, refund_of: id });
+      await applyCustomer(c, order, { method: p.method, amount: -p.amount }, who.user);
       if (method) await insertPayment(c, { ...base, method, amount: p.amount });
-      if (order.status === 'paid' && (await totals(c, order.id)).paid === 0) await c.query(`update orders set status = 'refunded' where id = $1`, [order.id]);
+      if (order.status === 'paid' && (await totals(c, order.id)).paid === 0) {
+        await c.query(`update orders set status = 'refunded' where id = $1`, [order.id]);
+        await c.query(`insert into points_ledger(customer_id, order_id, kind, amount) select customer_id, order_id, 'earn', -sum(amount) from points_ledger
+          where order_id = $1 and kind = 'earn' group by 1, 2 having sum(amount) > 0`, [order.id]);
+      }
       await audit(c, who, method ? 'payment_method' : 'refund', order.id, { table: order.table_name, amount: p.amount, from: p.method, to: method, reason });
       return orderView(c, order.id);
     }));
@@ -352,13 +487,13 @@ export function mountOrders(app, db) {
 
   app.get('/api/kitchen', async (req, res) => {
     const { rows } = await db.query(
-      `select i.id, i.product_name, i.qty, i.note, i.options, i.sent_at, o.id order_id, o.order_no::int, o.table_name
-       from order_items i join orders o on o.id = i.order_id
+      `select i.id, i.product_name, i.qty, i.note, i.options, i.sent_at, o.id order_id, o.order_no::int, o.table_name, o.customer_label, k.name category
+       from order_items i join orders o on o.id = i.order_id join products p on p.id = i.product_id join categories k on k.id = p.category_id
        where i.status in ('active', 'comp') and i.kitchen_status = 'sent' order by i.sent_at, i.created_at`);
     res.json(rows);
   });
   app.post('/api/kitchen/:id/ready', async (req, res) => {
-    await db.query(`update order_items set kitchen_status = 'ready' where id = $1 and kitchen_status = 'sent'`, [uuid(req.params.id)]);
+    await db.query(`update order_items set kitchen_status = 'ready', ready_at = now() where id = $1 and kitchen_status = 'sent'`, [uuid(req.params.id)]);
     res.json({ ok: true });
   });
 }

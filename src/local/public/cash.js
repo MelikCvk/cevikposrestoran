@@ -31,11 +31,11 @@ export function render({ cash, closed }, ui) {
         can('shift') ? h('button', { class: 'primary', onclick: closeShift }, 'Kasayı kapat') : null,
       ] : can('shift') ? h('button', { class: 'primary', onclick: openShift }, 'Kasayı aç') : null)),
     s ? h('div', { class: 'panel stats' }, cell('Açılış', tl(s.opening_amount)), cell('Nakit satış', tl(s.cash)), cell('Kart satış', tl(s.card)),
-      cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Çekmecede olmalı', tl(s.expected))) : null,
+      cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Veresiye tahsilatı', tl(s.collected)), cell('Çekmecede olmalı', tl(s.expected))) : null,
     movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
       h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,
     h('section', { class: 'panel scroll' }, h('h2', {}, 'Bugün kapanan adisyonlar'), closed.length ? h('table', {}, closed.map((o) => h('tr', {},
-      h('td', {}, clock(o.closed_at)), h('td', {}, `${o.table_name} (${o.order_no})`, o.status === 'refunded' ? h('span', { class: 'muted' }, ' iade edildi') : null),
+      h('td', {}, clock(o.closed_at)), h('td', {}, `${o.customer_label ? `${o.table_name}: ${o.customer_label}` : o.table_name} (${o.order_no})`, o.status === 'refunded' ? h('span', { class: 'muted' }, ' iade edildi') : null),
       h('td', { class: 'num' }, tl(o.total)),
       h('td', { class: 'num' }, can('refund') && o.payments.length ? h('button', { 'aria-label': `Adisyon ${o.order_no} ödemeleri`, onclick: () => paymentsDialog(o, () => ui.reload()) }, 'Ödemeler') : null))))
       : h('p', { class: 'muted' }, 'Henüz kapanan adisyon yok.')),
@@ -45,9 +45,11 @@ export function render({ cash, closed }, ui) {
 const ACTIONS = {
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
-  price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği',
+  price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
+  stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
 };
 function describe({ action, detail: d }) {
+  if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;
   if (action === 'price_change') return `${d.product}: ${tl(d.from)} → ${tl(d.to)}`;
   if (action.startsWith('table_')) return `${d.from} → ${d.to}`;
   if (action === 'shift_close') return `Fark ${tl(d.amount)}${d.reason ? `, ${d.reason}` : ''}`;
@@ -63,7 +65,7 @@ export async function loadReport(main, isCurrent, day = '') {
   main.replaceChildren(
     h('div', { class: 'spread head' }, h('h1', {}, 'Gün Sonu'), h('input', { type: 'date', 'aria-label': 'Gün', class: 'auto', value: r.day,
       onchange: guard((e) => e.target.value && loadReport(main, isCurrent, e.target.value)) })),
-    h('div', { class: 'panel stats' }, cell('Tahsilat', tl(r.total)), cell('Nakit', tl(r.cash)), cell('Kart', tl(r.card)), cell('Kapanan adisyon', r.orders), cell('İndirim', tl(r.discounts)), cell('İade', tl(r.refunds))),
+    h('div', { class: 'panel stats' }, cell('Tahsilat', tl(r.total)), cell('Nakit', tl(r.cash)), cell('Kart', tl(r.card)), cell('Diğer ödemeler', tl(r.total - r.cash - r.card)), cell('Kapanan adisyon', r.orders), cell('İndirim', tl(r.discounts)), cell('İade', tl(r.refunds))),
     r.open_orders ? h('p', { class: 'muted' }, `Şu an ${r.open_orders} açık adisyon var; günü kapatmadan kontrol edin.`) : '',
     list('Satılan ürünler', [['Ürün'], ['Adet', 1], ['İkram', 1], ['Tutar', 1]], r.products.map((p) => [p.name, p.qty ?? 0, p.comp || '–', tl(p.total)]), 'Bu gün satış yok.'),
     list('KDV dökümü (bilgi amaçlı)', [['Oran'], ['KDV dahil satış', 1], ['KDV', 1]], r.vat.map((v) => [`%${v.rate}`, tl(v.gross), tl(v.vat)]), 'Bu gün satış yok.'),

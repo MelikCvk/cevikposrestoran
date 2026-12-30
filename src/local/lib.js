@@ -32,6 +32,11 @@ export const DEFAULT_SETTINGS = {
   void_reasons: ['Müşteri vazgeçti', 'Yanlış girildi', 'Ürün sorunlu'],
   kitchen_printer_id: null,
   receipt_printer_id: null,
+  loyalty_percent: 0,
+  meal_cards: ['Multinet', 'Pluxee', 'Edenred', 'Setcard', 'Metropol'],
+  kiosk_enabled: false,
+  qr_ordering: false,
+  web_ordering: false,
 };
 export async function getSettings(c) {
   const { rows } = await c.query('select key, value from settings');
