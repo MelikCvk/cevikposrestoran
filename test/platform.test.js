@@ -37,11 +37,7 @@ before(async () => {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
-  const wrap = {}; // merkez açılmadan önce veritabanı bilinmediği için gecikmeli kurulur
-  s = await startSystem({ central: { platforms: { mountPanel: (app) => { wrap.app = app; app.use((req, res, next) => (wrap.router ? wrap.router(req, res, next) : next())); } } } });
-  const { default: express } = await import('express');
-  platforms = createPlatforms(s.central, { key: 'test-anahtari-0123456789', adapters: { trendyol: trendyol({ base: { canli: base, test: base } }) } });
-  wrap.router = express.Router(); platforms.mountPanel(wrap.router);
+  s = await startSystem({ central: (db) => ({ platforms: platforms = createPlatforms(db, { key: 'test-anahtari-0123456789', adapters: { trendyol: trendyol({ base: { canli: base, test: base } }) } }) }) });
   await syncOnce({ db: s.local, url: s.hubUrl, apiKey: s.apiKey });
 });
 after(async () => { await s?.stop(); server.close(); });

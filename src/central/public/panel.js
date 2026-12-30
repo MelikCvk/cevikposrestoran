@@ -72,7 +72,7 @@ const views = {
       const inputs = p.fields.map(([f, label, kind]) => [f, field(label, Array.isArray(kind) ? pick([...(l ? [['', 'Değiştirme']] : []), ...kind.map((k) => [k, { canli: 'Canlı', test: 'Test' }[k] ?? k])], '') : h('input', { type: kind === 'gizli' ? 'password' : 'text', autocomplete: 'off', required: !l, maxlength: 500, placeholder: l ? 'Değişmeyecekse boş bırakın' : null }))]);
       const prep = h('input', { type: 'number', min: 5, max: 120, required: true, value: String(l?.prep_minutes ?? 30) });
       const auto = check('Mutfak ekranı yoksa süre dolunca "hazır" bildir', l?.auto_ready ?? false); const active = check('Etkin', l?.active ?? true);
-      form(`${nameOf(platform)}: ${l?.restaurant ?? branches.find((b) => b.id === branch).name}`, [inputs.map(([, e]) => e), field('Hazırlama süresi (dakika)', prep), auto.el, active.el], async () => {
+      form(`${nameOf(platform)}: ${l?.restaurant ?? branches.find((b) => b.id === branch).name}`, [p.hint ? h('p', { class: 'muted' }, p.hint) : null, p.hook ? [h('p', {}, 'Base URL:'), h('code', {}, location.origin + p.hook), h('p', {}, 'Remote ID:'), h('code', {}, branch)] : null, inputs.map(([, e]) => e), field('Hazırlama süresi (dakika)', prep), auto.el, active.el].flat(2).filter(Boolean), async () => {
         await api(`/platforms/${branch}/${platform}`, { credentials: Object.fromEntries(inputs.map(([f, e]) => [f, e.querySelector('input,select').value])), prep_minutes: Number(prep.value), auto_ready: auto.value, active: active.value }, 'PUT'); show('platforms');
       }, 'Bağlantıyı dene ve kaydet');
     };

@@ -3,8 +3,9 @@ import express from 'express';
 import { HttpError } from '../../shared/util.js';
 import { seal, unseal, PlatformError } from './ortak.js';
 import { trendyol } from './trendyol.js';
+import { yemeksepeti, verifyToken, parseOrder as parseYemeksepeti } from './yemeksepeti.js';
 
-export const ADAPTERS = { trendyol: trendyol() };
+export const ADAPTERS = { trendyol: trendyol(), yemeksepeti: yemeksepeti() };
 const MENU_EVERY = '6 hours';
 const STEPS = ['accept', 'ready', 'on_way', 'delivered'];
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -14,7 +15,10 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
 
   async function receive(l, o) {
     // Aynı sipariş her yoklamada yeniden görünür.
-    if ((await db.query('select 1 from web_orders where restaurant_id = $1 and source = $2 and external_ref = $3', [l.restaurant_id, l.platform, o.ref])).rowCount) return;
+    const known = async () => (await db.query('select id from web_orders where restaurant_id = $1 and source = $2 and external_ref = $3', [l.restaurant_id, l.platform, o.ref])).rows[0]?.id;
+    const old = await known();
+    if (old) return old;
+    if (!o.items.length) throw new Error('Siparişte ürün yok');
     const ids = [...new Set(o.items.map((i) => i.external_id))];
     for (const id of ids) {
       const i = o.items.find((x) => x.external_id === id);
@@ -27,6 +31,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
     const payload = { type: o.type, table_id: null, name: o.name, phone: '', address: o.address, note: o.note, prepaid: o.prepaid, items, discount: o.discount, total };
     await db.query(`insert into web_orders(restaurant_id, source, external_ref, payload, platform_data) values ($1, $2, $3, $4, $5) on conflict (restaurant_id, source, external_ref) do nothing`,
       [l.restaurant_id, l.platform, o.ref, JSON.stringify(payload), JSON.stringify(o.data)]);
+    return known();
   }
   // Platformdaki iptal: şube henüz çekmediyse sessizce düşer, çektiyse kasaya haber gider.
   async function cancel(l, ref) {
@@ -36,7 +41,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
     if (!direct.rowCount) await db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'incoming_cancel', $2)`, [l.restaurant_id, JSON.stringify({ id: o.id })]);
   }
   const matchByName = (l) => db.query(
-    `update platform_products x set product_id = (select p.id from products p where p.restaurant_id = x.restaurant_id and p.active and lower(translate(p.name, 'İI', 'iı')) = lower(translate(x.name, 'İI', 'iı')) order by p.id limit 1)
+    `update platform_products x set product_id = (select p.id from products p where p.restaurant_id = x.restaurant_id and p.active and (p.id::text = x.external_id or lower(translate(p.name, 'İI', 'iı')) = lower(translate(x.name, 'İI', 'iı'))) order by p.id::text = x.external_id desc, p.id limit 1)
      where x.restaurant_id = $1 and x.platform = $2 and x.product_id is null and not x.manual`, [l.restaurant_id, l.platform]);
 
   async function loadMenu(l, a, c) {
@@ -66,7 +71,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
       const want = cancelled ? ['reject'] : STEPS.slice(0, w.delivery_status === 'delivered' ? 4 : w.delivery_status === 'on_way' ? 3 : w.is_ready ? 2 : 1);
       for (const step of want.filter((s) => !w.sent.includes(s))) {
         let error = null;
-        try { await a[step]?.(c, { ref: w.ref, data: w.data, reason: w.reason, prep_minutes: l.prep_minutes }); } catch (e) {
+        try { await a[step]?.(c, { id: w.id, ref: w.ref, data: w.data, reason: w.reason, prep_minutes: l.prep_minutes }); } catch (e) {
           error = e.message;
           if (!e.permanent) {
             await db.query(`update web_orders set platform_error = $2, platform_retry_at = now() + interval '20 seconds' where id = $1`, [w.id, error]);
@@ -84,7 +89,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
     const { rows } = await db.query(`select x.external_id id, p.active and not coalesce(p.sold_out, false) as "on" from platform_products x join products p on p.restaurant_id = x.restaurant_id and p.id = x.product_id
       where x.restaurant_id = $1 and x.platform = $2 and (p.active and not coalesce(p.sold_out, false)) <> coalesce(x.available, true) limit 20`, [l.restaurant_id, l.platform]);
     for (const p of rows) {
-      await a.setProduct(c, p.id, p.on);
+      await a.setProduct(c, p.id, p.on, l.restaurant_id);
       await db.query('update platform_products set available = $4 where restaurant_id = $1 and platform = $2 and external_id = $3', [l.restaurant_id, l.platform, p.id, p.on]);
     }
   }
@@ -122,6 +127,30 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
   return {
     tick,
     start(ms = 10_000) { const t = setInterval(() => tick().catch((e) => console.error('Platform:', e.message)), ms); t.unref(); return () => clearInterval(t); },
+    // Yemeksepeti'nin çağırdığı uçlar. Remote ID, şubenin kimliğidir; her istek o şubenin gizli anahtarıyla imzalı olmalı.
+    mountHooks(app) {
+      const r = express.Router();
+      const signed = async (req, res, next) => {
+        const l = ready && UUID.test(req.params.remote) && (await db.query(`select l.* from platform_links l join restaurants r on r.id = l.restaurant_id where l.restaurant_id = $1 and l.platform = 'yemeksepeti' and l.active and r.active`, [req.params.remote])).rows[0];
+        if (!l || !verifyToken(req.get('authorization'), unsealOr(l).secret)) throw new HttpError(401, 'Geçersiz imza');
+        req.link = l; next();
+      };
+      const json = express.json({ limit: '500kb' });
+      r.post('/order/:remote', signed, json, async (req, res) => {
+        let o;
+        try { o = parseYemeksepeti(req.body); if (typeof o.ref !== 'string' || !o.ref || o.ref.length > 200 || !o.items.length || o.items.some((i) => !i.name || i.unit_price < 0)) throw new Error('eksik'); }
+        catch (e) { console.error('Yemeksepeti siparişi okunamadı:', e.message); return res.status(400).json({ reason: 'MENU_ACCOUNT_SETTINGS', message: 'Order payload could not be read' }); }
+        res.json({ remoteResponse: { remoteOrderId: await receive(req.link, o) } });
+      });
+      r.put('/remoteId/:remote/remoteOrder/:order/posOrderStatus', signed, json, async (req, res) => {
+        const o = UUID.test(req.params.order) && (await db.query(`select external_ref from web_orders where id = $1 and restaurant_id = $2 and source = 'yemeksepeti'`, [req.params.order, req.link.restaurant_id])).rows[0];
+        if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
+        if (req.body?.status === 'ORDER_CANCELLED') await cancel(req.link, o.external_ref);
+        res.json({ ok: true });
+      });
+      r.put('/remoteId/:remote/availability', signed, json, (req, res) => res.json({ ok: true }));
+      app.use('/api/platform/yemeksepeti', r);
+    },
     mountPanel(app) {
       const json = express.json({ limit: '100kb' });
       app.get('/api/panel/platforms', async (req, res) => {
@@ -131,7 +160,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
             (select count(*)::int from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.created_at > now() - interval '1 day') orders,
             (select w.platform_error from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.platform_error is not null and w.created_at > now() - interval '1 day' order by w.created_at desc limit 1) order_error
           from platform_links l join restaurants r on r.id = l.restaurant_id order by r.name, l.platform`);
-        res.json({ ready, links: rows, platforms: Object.entries(adapters).map(([id, a]) => ({ id, name: a.name, fields: a.fields })) });
+        res.json({ ready, links: rows, platforms: Object.entries(adapters).map(([id, a]) => ({ id, name: a.name, fields: a.fields, hint: a.hint ?? '', hook: a.hook ? `/api/platform/${a.hook}` : null })) });
       });
       app.put('/api/panel/platforms/:branch/:platform', json, async (req, res) => {
         if (!ready) throw new HttpError(409, 'Sunucuda PLATFORM_KEY tanımlı değil. README > Yemek platformları bölümüne bakın.');

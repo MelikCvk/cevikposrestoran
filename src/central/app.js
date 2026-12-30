@@ -108,6 +108,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
+  platforms.mountHooks(app);
   mountOwner(app, db);
 
   // --- Yönetim paneli ---
