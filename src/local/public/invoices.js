@@ -21,27 +21,29 @@ export function invoiceForm(title, old, save) {
 export const makeInvoice = (o, ui) => () => invoiceForm(`Adisyon ${o.order_no}: ${tl(o.total)}`, null, async (c) => { told(await api(`/orders/${o.id}/invoice`, c)); ui.reload(); });
 
 export function invoicePanel(inv, ui) {
-  if (!inv?.rows.length) return null;
+  const bills = !inv || !(inv.bills?.length || inv.bills_waiting) ? null : h('section', { class: 'panel' }, h('h2', {}, 'e-Adisyon'), inv.bills_waiting ? h('p', { class: 'muted' }, `${inv.bills_waiting} adisyon gönderilmeyi bekliyor.`) : null,
+    inv.bills.map((b) => h('p', { class: 'bad' }, `${b.table_name} (${b.order_no}): ${b.error}`)), inv.bills.length ? h('button', { onclick: guard(async () => { await api('/ebills/retry', {}); toast('Yeniden gönderiliyor'); ui.reload(); }) }, 'Yeniden gönder') : null);
+  if (!inv?.rows.length) return bills;
   const retry = (i) => () => invoiceForm(`Adisyon ${i.order_no}: ${tl(i.total)}`, { ...i.customer, error: i.error }, async (c) => { told(await api(`/invoices/${i.id}/retry`, c)); ui.reload(); });
   const cancel = (i) => () => { const reason = h('input', { required: true, maxlength: 200, autocomplete: 'off' });
     formDialog(i.number ? `${i.number} iptal edilsin mi?` : 'Fatura iptal edilsin mi?', [field('Sebep', reason)], async () => { await api(`/invoices/${i.id}/cancel`, { reason: reason.value }); toast('Fatura iptal edildi'); ui.reload(); }, 'Faturayı iptal et'); };
-  return h('section', { class: 'panel scroll' }, h('h2', {}, 'Faturalar'), inv.test ? h('p', { class: 'bad' }, 'Deneme ortamı: bu faturalar geçerli değil.') : null, h('table', {}, inv.rows.map((i) => h('tr', {},
+  return h('div', {}, bills, h('section', { class: 'panel scroll' }, h('h2', {}, 'Faturalar'), inv.test ? h('p', { class: 'bad' }, 'Deneme ortamı: bu faturalar geçerli değil.') : null, h('table', {}, inv.rows.map((i) => h('tr', {},
     h('td', {}, `${i.table_name} (${i.order_no})`), h('td', {}, i.customer.name), h('td', { class: i.status === 'failed' ? 'bad' : '' }, i.number ? `${KIND[i.kind]} ${i.number}${i.status === 'cancelled' ? ' (iptal)' : ''}` : STATUS[i.status], i.error && i.status !== 'sent' && i.status !== 'cancelled' ? h('div', { class: 'muted' }, i.error) : null),
     h('td', { class: 'num' }, tl(i.total)), h('td', { class: 'num' }, h('div', { class: 'row wrap' },
       i.status === 'sent' ? h('a', { class: 'button', href: `/api/invoices/${i.id}/pdf`, target: '_blank', rel: 'noopener' }, 'PDF') : null,
       i.status === 'failed' ? h('button', { onclick: retry(i) }, 'Düzelt') : null,
-      can('refund') && (i.status === 'failed' || (i.status === 'sent' && i.kind === 'earsiv')) ? h('button', { class: 'danger', onclick: cancel(i) }, 'İptal') : null))))));
+      can('refund') && (i.status === 'failed' || (i.status === 'sent' && i.kind === 'earsiv')) ? h('button', { class: 'danger', onclick: cancel(i) }, 'İptal') : null)))))));
 }
 
 export async function editInvoicing(ui) {
   const s = await api('/efatura');
   const env = select([['test', 'Deneme (geçersiz fatura)'], ['canli', 'Canlı']], s.env ?? 'test');
   const key = h('input', { type: 'password', autocomplete: 'off', placeholder: s.enabled ? 'Değişmeyecekse boş bırakın' : '' });
-  const a = h('input', { required: true, maxlength: 3, autocomplete: 'off', value: s.series_efatura ?? 'EFT' }); const b = h('input', { required: true, maxlength: 3, autocomplete: 'off', value: s.series_earsiv ?? 'EAR' });
+  const a = h('input', { required: true, maxlength: 3, autocomplete: 'off', value: s.series_efatura ?? 'EFT' }); const b = h('input', { required: true, maxlength: 3, autocomplete: 'off', value: s.series_earsiv ?? 'EAR' }); const ad = h('input', { maxlength: 3, autocomplete: 'off', value: s.series_eadisyon ?? '', placeholder: 'Boş = kapalı' });
   formDialog('e-Fatura (Nilvera)', [s.enabled ? h('p', { class: 'muted' }, `${s.company.name} (${s.company.tax_no}) adına kesiliyor.`) : h('p', { class: 'muted' }, 'Nilvera üyeliği gerekir. API anahtarını ve serileri Nilvera panelinden alın.'),
-    field('Ortam', env), field('API anahtarı', key), field('e-Fatura serisi', a), field('e-Arşiv serisi', b),
+    field('Ortam', env), field('API anahtarı', key), field('e-Fatura serisi', a), field('e-Arşiv serisi', b), field('e-Adisyon serisi', ad), h('p', { class: 'muted' }, 'e-Adisyon yalnızca GİB\'in bildirdiği işletmelere zorunludur. Seri yazılınca kapanan masa adisyonları kendiliğinden gönderilir. Açmadan önce mali müşavirinize danışın.'),
     s.enabled ? h('button', { type: 'button', class: 'danger', onclick: guard(async () => { await api('/efatura', { enabled: false }, 'PUT'); document.querySelector('dialog[open]')?.close(); ui.reload(); }) }, 'Bağlantıyı kaldır') : null].filter(Boolean), async () => {
-    const r = await api('/efatura', { env: env.value, api_key: key.value, series_efatura: a.value, series_earsiv: b.value }, 'PUT');
+    const r = await api('/efatura', { env: env.value, api_key: key.value, series_efatura: a.value, series_earsiv: b.value, series_eadisyon: ad.value }, 'PUT');
     toast(`${r.company.name} bağlandı`); ui.reload();
   });
 }

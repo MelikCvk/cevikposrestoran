@@ -1,5 +1,6 @@
 import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
 import { courierPart } from './invoices.js';
+import { lines, qty, readQty } from './ofis.js';
 
 const input = (value = '', props = {}) => h('input', { value, autocomplete: 'off', ...props });
 const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: 'num' }, value));
@@ -18,16 +19,16 @@ export function editCustomer(c, done) {
   const tel = input(phone(c?.phone), { type: 'tel', maxlength: 20, placeholder: '05xx xxx xx xx' });
   const addresses = h('textarea', { rows: 3, placeholder: 'Ev: Lale Sk. No 5 Daire 2' }, (c?.addresses ?? []).map((a) => `${a.label}: ${a.address}`).join('\n'));
   const note = input(c?.note, { maxlength: 300 });
-  const limit = input(plain(c?.credit_limit ?? 0), { inputmode: 'decimal' });
-  formDialog(c?.id ? 'Müşteriyi düzenle' : 'Yeni müşteri', [field('Ad', name), field('Telefon', tel), field('Adresler (her satıra bir tane)', addresses), field('Not', note),
+  const limit = input(plain(c?.credit_limit ?? 0), { inputmode: 'decimal' }); const card = input(c?.card_no ?? '', { maxlength: 40 }); const born = h('input', { type: 'date', value: c?.birthday ?? '' });
+  formDialog(c?.id ? 'Müşteriyi düzenle' : 'Yeni müşteri', [field('Ad', name), field('Telefon', tel), field('Adresler (her satıra bir tane)', addresses), field('Not', note), field('Kart numarası (varsa)', card), field('Doğum günü', born),
     state.user.permissions.account === 'allow' ? field('Veresiye sınırı (TL, 0 = kapalı)', limit) : null], async () => {
     const list = addresses.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(':'); return i > 0 && i <= 30 ? { label: l.slice(0, i).trim(), address: l.slice(i + 1).trim() } : { label: 'Adres', address: l }; });
-    done(await api(c?.id ? `/customers/${c.id}` : '/customers', { name: name.value, phone: tel.value, note: note.value, credit_limit: needTl(limit, 'Sınır'), addresses: list }, c?.id ? 'PUT' : 'POST'));
+    done(await api(c?.id ? `/customers/${c.id}` : '/customers', { name: name.value, phone: tel.value, note: note.value, card_no: card.value, birthday: born.value || null, credit_limit: needTl(limit, 'Sınır'), addresses: list }, c?.id ? 'PUT' : 'POST'));
   });
 }
 export function pickCustomer(done, initial = '') {
   dialog('Müşteri seç', (close) => {
-    const q = input(initial, { type: 'search', placeholder: 'Ad veya telefon', 'aria-label': 'Müşteri ara', autofocus: true });
+    const q = input(initial, { type: 'search', placeholder: 'Ad, telefon veya kart no', 'aria-label': 'Müşteri ara', autofocus: true });
     const list = h('div', { class: 'stack' });
     let last = 0;
     const search = guard(async () => {
@@ -50,7 +51,10 @@ export const customers = {
   render(list, ui) {
     const q = input(customerQuery, { type: 'search', placeholder: 'Ad veya telefon ara', 'aria-label': 'Müşteri ara' });
     q.addEventListener('change', () => { customerQuery = q.value; ui.reload(); });
-    return [page('Müşteriler', h('button', { class: 'primary', onclick: () => editCustomer(null, () => ui.reload()) }, 'Müşteri ekle')), h('div', { class: 'head' }, q),
+    const cards = () => { const area = h('textarea', { rows: 8, placeholder: 'KART001\tAyşe Yılmaz\t1.500' });
+      formDialog('Excel\'den kart yükle', [h('p', {}, 'Sütun sırası: Kart no, Ad, Tutar. Excel\'de tabloyu kopyalayıp yapıştırın.'), field('Tablo', area), h('p', { class: 'muted' }, 'Kasaya para girmez; firmaya bedelini ayrıca faturalayın.')], async () => { const r = await api('/cards/import', { text: area.value }); toast(`${r.count} kart yüklendi`); ui.reload(); }, 'Yükle'); };
+    const birthdays = guard(async () => { const b = await api('/customers/birthdays'); dialog('Doğum günleri', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Bu haftaki doğum günleri'), table([['Gün'], ['Ad'], ['Telefon']], b.map((x) => [x.day, x.name, phone(x.phone)]), 'Bu hafta doğum günü yok.'), h('button', { class: 'quiet', onclick: close }, 'Kapat'))); });
+    return [page('Müşteriler', h('button', { onclick: birthdays }, 'Doğum günleri'), state.user.is_owner ? h('button', { onclick: cards }, 'Toplu kart yükle') : null, h('button', { class: 'primary', onclick: () => editCustomer(null, () => ui.reload()) }, 'Müşteri ekle')), h('div', { class: 'head' }, q),
       h('section', { class: 'panel scroll' }, table([['Ad'], ['Telefon'], ['Hesap', 1], ['Puan', 1], ['', 1]], list.map((c) => [c.name, phone(c.phone), c.balance < 0 ? `${tl(-c.balance)} kapora` : c.balance ? `${tl(c.balance)} borç` : '–', tl(c.points),
         h('button', { 'aria-label': `${c.name} ayrıntı`, onclick: () => detail(c.id, ui) }, 'Ayrıntı')]), 'Müşteri bulunamadı.'))];
   },
@@ -65,7 +69,7 @@ const detail = guard(async (id, ui) => {
       formDialog(deposit ? 'Kapora al' : 'Veresiye tahsilatı', [field('Tutar (TL)', amount), field('Ödeme', method)], async () => { await api(`/customers/${id}/collect`, { amount: needTl(amount), method: method.value, deposit }); toast('Tahsilat kaydedildi'); ui.reload(); }, 'Tahsil et');
     };
     return h('div', { class: 'stack' }, h('h2', {}, c.name), h('p', { class: 'muted' }, [phone(c.phone), c.note].filter(Boolean).join(' · ')),
-      h('div', { class: 'stats flat' }, cell(c.balance < 0 ? 'Kapora' : 'Borç', tl(Math.abs(c.balance))), cell('Veresiye sınırı', tl(c.credit_limit)), cell('Puan', tl(c.points))),
+      h('div', { class: 'stats flat' }, cell(c.balance < 0 ? 'Kapora' : 'Borç', tl(Math.abs(c.balance))), cell('Veresiye sınırı', tl(c.credit_limit)), cell('Puan', tl(c.points)), c.tier ? cell('Seviye', c.tier) : null, c.stamps ? cell('Damga', c.stamps.free ? `${c.stamps.free} ikram hakkı` : `${c.stamps.count}/${c.stamps.every}`) : null),
       c.addresses.map((a) => h('p', {}, h('b', {}, `${a.label}: `), a.address)),
       c.ledger.length ? h('div', { class: 'scroll' }, table([['Tarih'], ['Hareket'], ['Tutar', 1]], c.ledger.slice(0, 15).map((l) => [date(l.created_at), l.note, tl(l.amount)]))) : null,
       c.orders.length ? h('div', { class: 'scroll' }, table([['Tarih'], ['Sipariş'], ['Tutar', 1]], c.orders.slice(0, 8).map((o) => [date(o.closed_at), o.items, tl(o.total)]))) : null,
@@ -105,7 +109,7 @@ export const delivery = {
 };
 
 // Rezervasyon ------------------------------------------------------------------------------
-const STATUS = { booked: 'Bekleniyor', seated: 'Geldi', cancelled: 'İptal', no_show: 'Gelmedi' };
+const STATUS = { requested: 'Onay bekliyor', booked: 'Bekleniyor', seated: 'Geldi', cancelled: 'İptal', no_show: 'Gelmedi' };
 export const reservations = {
   load: async () => { const [list, t] = await Promise.all([api('/reservations'), api('/tables')]); return { list, tables: t.tables.map(({ id, area, name }) => ({ id, area, name })) }; },
   render({ list, tables }, ui) {
@@ -116,9 +120,9 @@ export const reservations = {
       const party = h('input', { type: 'number', min: 1, max: 500, required: true, value: r?.party ?? 2 });
       const t = select([['', 'Sonra belirlenecek'], ...tables.map((x) => [x.id, `${x.area} ${x.name}`])], r?.table_id ?? '');
       const price = input(plain(r?.price ?? 0), { inputmode: 'decimal' }); const place = input(r?.place, { maxlength: 200, placeholder: 'Salon veya teslim adresi' }); const menu = h('textarea', { rows: 4, maxlength: 2000 }, r?.menu ?? '');
-      const note = input(r?.note, { maxlength: 300 }); const status = select(Object.entries(STATUS), r?.status ?? 'booked');
-      formDialog(event ? 'Etkinlik / catering' : r ? 'Rezervasyonu düzenle' : 'Yeni rezervasyon', [field('Ad', name), field('Telefon', tel), field('Tarih ve saat', at), field('Kişi sayısı', party), event ? [field('Yer', place), field('Menü ve hizmetler', menu), field('Toplam teklif (TL)', price)] : field('Masa', t), field('Not', note), r ? field('Durum', status) : null], async () => {
-        await api(r?.id ? `/reservations/${r.id}` : '/reservations', { name: name.value, phone: tel.value, at: new Date(at.value).toISOString(), party: Number(party.value), table_id: event ? null : t.value, kind: event ? 'event' : 'table', customer_id: r?.customer_id, price: event ? needTl(price, 'Teklif') : 0, menu: menu.value, place: place.value, note: note.value, status: status.value }, r?.id ? 'PUT' : 'POST');
+      const note = input(r?.note, { maxlength: 300 }); const status = select(Object.entries(STATUS), r?.status ?? 'booked'); const wait = r?.kind === 'wait';
+      formDialog(event ? 'Etkinlik / catering' : wait ? 'Bekleyen misafir' : r ? 'Rezervasyonu düzenle' : 'Yeni rezervasyon', [field('Ad', name), field('Telefon', tel), field('Tarih ve saat', at), field('Kişi sayısı', party), event ? [field('Yer', place), field('Menü ve hizmetler', menu), field('Toplam teklif (TL)', price)] : field('Masa', t), field('Not', note), r ? field('Durum', status) : null], async () => {
+        await api(r?.id ? `/reservations/${r.id}` : '/reservations', { name: name.value, phone: tel.value, at: new Date(at.value).toISOString(), party: Number(party.value), table_id: event ? null : t.value, kind: event ? 'event' : wait ? 'wait' : 'table', customer_id: r?.customer_id, price: event ? needTl(price, 'Teklif') : 0, menu: menu.value, place: place.value, note: note.value, status: status.value }, r?.id ? 'PUT' : 'POST');
         ui.reload();
       });
     };
@@ -133,35 +137,75 @@ export const reservations = {
       const p = select(products.filter((x) => x.active).map((x) => [x.id, `${x.name} (KDV %${x.vat_rate})`]));
       formDialog('Adisyon aç', [h('p', {}, `${tl(r.price)} tutarında adisyon açılır.`), field('Raporda görüneceği ürün', p)], async () => { const o = await api(`/reservations/${r.id}/order`, { product_id: p.value }); ui.openOrder({ orderId: o.id, name: o.customer_label }); }, 'Adisyon aç');
     });
+    const waitlist = () => { const name = input('', { required: true, maxlength: 60 }); const tel = input('', { type: 'tel', maxlength: 20 }); const party = h('input', { type: 'number', min: 1, max: 500, required: true, value: 2 });
+      formDialog('Bekleme listesine ekle', [field('Ad', name), field('Telefon', tel), field('Kişi sayısı', party)], async () => { await api('/reservations', { name: name.value, phone: tel.value, party: Number(party.value), at: new Date().toISOString(), kind: 'wait', status: 'booked', price: 0, menu: '', place: '', note: '' }); ui.reload(); }, 'Ekle'); };
+    const waiting = list.filter((r) => r.kind === 'wait' && r.status === 'booked'); const asked = list.filter((r) => r.status === 'requested'); list = list.filter((r) => !waiting.includes(r) && !asked.includes(r) && r.kind !== 'wait');
     const newEvent = () => pickCustomer((c) => edit({ name: c.name, phone: phone(c.phone), customer_id: c.id, kind: 'event', party: 50 }));
-    return [page('Rezervasyonlar', can('customers') && can('menu') ? h('button', { onclick: newEvent }, 'Etkinlik / catering ekle') : null, h('button', { class: 'primary', onclick: () => edit() }, 'Rezervasyon ekle')),
+    return [page('Rezervasyonlar', can('customers') && can('menu') ? h('button', { onclick: newEvent }, 'Etkinlik / catering ekle') : null, h('button', { onclick: waitlist }, 'Bekleyen misafir'), h('button', { class: 'primary', onclick: () => edit() }, 'Rezervasyon ekle')),
+      asked.length ? panel('Web\'den gelen talepler', table([['Zaman'], ['Ad'], ['Kişi', 1], ['Not'], ['', 1]], asked.map((r) => [date(r.at), `${r.name} ${r.phone}`, r.party, r.note, h('span', { class: 'row end' }, h('button', { class: 'danger', 'aria-label': `${r.name} reddet`, onclick: quick(r, 'cancelled') }, 'Reddet'), h('button', { class: 'primary', 'aria-label': `${r.name} onayla`, onclick: () => edit({ ...r, status: 'booked' }) }, 'Onayla'))])), h('p', { class: 'muted' }, 'Onaylayınca müşteriye kendiliğinden mesaj gitmez, telefonla haber verin.')) : null,
+      waiting.length ? panel('Bekleme listesi', table([['Geldi'], ['Ad'], ['Kişi', 1], ['Bekleme', 1], ['', 1]], waiting.map((r) => [clock(r.at), `${r.name} ${r.phone}`, r.party, `${Math.max(0, Math.floor((Date.now() - new Date(r.at)) / 60000))} dk`, h('span', { class: 'row end' }, h('button', { 'aria-label': `${r.name} ayrıldı`, onclick: quick(r, 'cancelled') }, 'Ayrıldı'), h('button', { class: 'primary', 'aria-label': `${r.name} oturdu`, onclick: quick(r, 'seated') }, 'Masaya oturdu'))]))) : null,
       h('section', { class: 'panel scroll' }, table([['Zaman'], ['Ad'], ['Kişi', 1], ['Yer'], ['Not / tutar'], ['Durum'], ['', 1]], list.map((r) => [date(r.at), `${r.name} ${r.phone}`, r.party, r.kind === 'event' ? `Etkinlik: ${r.place || '–'}` : r.table_name ?? '–', r.kind === 'event' ? `${tl(r.price)}${r.credit > 0 ? `, kapora ${tl(r.credit)}` : ''}` : r.note, STATUS[r.status],
-        h('span', { class: 'row end' }, r.status === 'booked' && r.kind === 'event' && can('menu') ? h('button', { onclick: toOrder(r) }, 'Adisyon aç') : null, r.status === 'booked' && r.kind !== 'event' ? h('button', { 'aria-label': `${r.name} geldi`, onclick: quick(r, 'seated') }, 'Geldi') : null, r.kind === 'event' ? h('button', { onclick: quote(r) }, 'Teklif yazdır') : null, h('button', { 'aria-label': `${r.name} düzenle`, onclick: () => edit(r) }, 'Düzenle'))]), 'Yaklaşan rezervasyon yok.'))];
+        h('span', { class: 'row end' }, r.status === 'booked' && r.kind === 'event' && can('menu') ? h('button', { onclick: toOrder(r) }, 'Adisyon aç') : null, r.status === 'booked' && r.kind !== 'event' ? h('button', { 'aria-label': `${r.name} geldi`, onclick: quick(r, 'seated') }, 'Geldi') : null, r.kind === 'event' ? h('button', { onclick: quote(r) }, 'Teklif yazdır') : null, h('button', { 'aria-label': `${r.name} düzenle`, onclick: () => edit(r) }, 'Düzenle'))]), 'Yaklaşan rezervasyon yok.'))].filter(Boolean);
   },
 };
 
 // Stok -----------------------------------------------------------------------------------------
-const qty = (v, unit) => `${v.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${unit}`;
 // Gram/ml başına maliyet çok küçük olduğundan kg/litre üzerinden gösterilir.
 const unitCost = (i) => (i.unit === 'adet' ? `${tl(i.avg_cost)} / adet` : `${tl(i.avg_cost * 1000)} / ${i.unit === 'g' ? 'kg' : 'litre'}`);
-const KIND = { purchase: 'Alış', waste: 'Fire', count: 'Sayım farkı' };
+const KIND = { purchase: 'Alış', waste: 'Fire', count: 'Sayım farkı', production: 'Üretim', transfer: 'Sevkiyat' };
 export const stock = {
-  load: () => api('/stock'),
-  render({ ingredients, recipes, products, moves }, ui) {
+  load: async () => { const [s, t, p] = await Promise.all([api('/stock'), api('/transfers'), api('/production')]); return { ...s, ...t, parts: p }; },
+  render({ ingredients, recipes, products, moves, peers, transfers, parts }, ui) {
     const active = ingredients.filter((i) => i.active);
     const editIngredient = (i) => {
       const name = input(i?.name, { required: true, maxlength: 60 }); const unit = select([['g', 'Gram'], ['ml', 'Mililitre'], ['adet', 'Adet']], i?.unit ?? 'g');
-      const min = input(String(i?.min_stock ?? 0), { inputmode: 'decimal' }); const on = check('Kullanımda', i?.active ?? true);
+      const min = input(String(i?.min_stock ?? 0), { inputmode: 'decimal' }); const on = check('Kullanımda', i?.active ?? true); const target = input(String(i?.target_stock ?? 0), { inputmode: 'decimal' });
       if (i) unit.disabled = true;
-      formDialog(i ? 'Malzemeyi düzenle' : 'Yeni malzeme', [field('Ad', name), field('Birim', unit), field('Kritik seviye (altına inince uyarır)', min), on.el], async () => {
-        await api(i ? `/ingredients/${i.id}` : '/ingredients', { name: name.value, unit: unit.value, min_stock: number(min, 'Kritik seviye'), active: on.value }, i ? 'PUT' : 'POST'); ui.reload();
+      formDialog(i ? 'Malzemeyi düzenle' : 'Yeni malzeme', [field('Ad', name), field('Birim', unit), field('Kritik seviye (altına inince uyarır)', min), i ? field('Hedef stok (sipariş önerisi bunu tamamlar)', target) : null, on.el], async () => {
+        await api(i ? `/ingredients/${i.id}` : '/ingredients', { name: name.value, unit: unit.value, min_stock: number(min, 'Kritik seviye'), active: on.value }, i ? 'PUT' : 'POST');
+        if (i) await api(`/ingredients/${i.id}/ordering`, { target_stock: number(target, 'Hedef stok'), supplier_id: i.supplier_id }, 'PUT'); ui.reload();
       });
     };
+    const done = () => ui.reload();
+    // Üretim reçetesi olan yarı mamul: köfte harcı, sos, hamur.
+    const recipeOf = (i) => parts.filter((p) => p.ingredient_id === i.id);
+    const production = (i) => () => {
+      const others = active.filter((x) => x.id !== i.id); if (!others.length) return toast('Önce diğer malzemeleri ekleyin');
+      const batch = input(i.batch_qty ? String(i.batch_qty).replace('.', ',') : '', { required: true, placeholder: `Örn. 5 ${i.unit === 'g' ? 'kg' : i.unit === 'ml' ? 'lt' : 'adet'}` }); const list = lines(others, recipeOf(i).map((p) => [p.component_id, p.qty]));
+      formDialog(`${i.name}: üretim reçetesi`, [field('Bir seferde çıkan miktar', batch), h('p', { class: 'muted' }, 'Bunun için kullanılan malzemeler:'), list.el], async () => { await api(`/ingredients/${i.id}/recipe`, { batch_qty: readQty(batch, i.unit), items: list.read().map(({ extra, ...x }) => x) }, 'PUT'); done(); });
+    };
+    const produce = (i) => () => {
+      const n = input('1', { inputmode: 'decimal', required: true }); const got = input(String(i.batch_qty).replace('.', ','), { required: true });
+      n.addEventListener('input', () => { const v = Number(n.value.replace(',', '.')); if (v > 0) got.value = String(Math.round(v * i.batch_qty * 1000) / 1000).replace('.', ','); });
+      formDialog(`${i.name} üret`, [field('Kaç reçete yapıldı', n), field(`Gerçekten çıkan (${i.unit})`, got)], async () => { await api(`/ingredients/${i.id}/produce`, { batches: number(n, 'Reçete sayısı'), qty: readQty(got, i.unit) }); toast('Üretim stoğa işlendi'); done(); }, 'Üret');
+    };
+    const split = () => {
+      if (active.length < 2) return toast('Önce malzemeleri ekleyin');
+      const from = select(active.map((i) => [i.id, `${i.name} (${i.unit})`])); const q = input('', { required: true, placeholder: 'Örn. 20 kg' }); const list = lines(active, [], 'Değer payı');
+      formDialog('Parçala', [field('Parçalanan malzeme', from), field('Miktar', q), h('p', { class: 'muted' }, 'Çıkan parçaları yazın. Değer payı maliyetin nasıl dağılacağını belirler: pirzola 3, kuşbaşı 2, kemik 0 gibi. Yazmadığınız ağırlık fire sayılır.'), list.el], async () => {
+        await api(`/ingredients/${from.value}/split`, { qty: readQty(q, active.find((i) => i.id === from.value).unit), parts: list.read().map(({ extra, ...p }) => ({ ...p, value: number(extra, 'Değer payı') })) }); done();
+      }, 'Parçala');
+    };
+    const countAll = () => {
+      const rows = active.map((i) => ({ i, el: input('', { inputmode: 'decimal', 'aria-label': `${i.name} sayılan` }) }));
+      formDialog('Toplu sayım', [h('p', { class: 'muted' }, 'Saydıklarınızı yazın. Boş bıraktıklarınız değişmez.'), rows.map((r) => field(`${r.i.name} (${r.i.unit})`, r.el))], async () => {
+        const items = rows.filter((r) => r.el.value.trim()).map((r) => ({ ingredient_id: r.i.id, qty: readQty(r.el, r.i.unit, r.i.name) })); if (!items.length) throw new Error('En az bir miktar yazın');
+        const r = await api('/stock/count', { items }); toast(`Sayım kaydedildi. ${r.changed} malzemede fark var, tutarı ${tl(r.diff)}`); done();
+      });
+    };
+    const need = active.filter((i) => i.target_stock > 0 && i.stock < i.target_stock && (i.stock <= i.min_stock || i.stock < i.target_stock * 0.5));
+    const transfer = (kind, request = null) => () => {
+      const to = select(peers.map((p) => [p.id, p.name]), request?.peer_id); if (request) to.disabled = true; const note = input('', { maxlength: 300 });
+      const list = lines(active, request ? request.items.flatMap((x) => { const i = active.find((a) => a.name.toLocaleLowerCase('tr') === x.name.toLocaleLowerCase('tr')); return i ? [[i.id, x.qty]] : []; }) : kind === 'request' ? need.map((i) => [i.id, Math.round((i.target_stock - i.stock) * 1000) / 1000]) : []);
+      formDialog(kind === 'request' ? 'Şubeden malzeme iste' : 'Şubeye malzeme gönder', [field('Şube', to), list.el, field('Not', note), kind === 'shipment' ? h('p', { class: 'muted' }, 'Gönderdiğiniz miktar stoğunuzdan hemen düşer.') : null], async () => { await api('/transfers', { kind, peer_id: to.value, request_id: request?.id, note: note.value, items: list.read().map(({ extra, ...x }) => x) }); toast(kind === 'request' ? 'İstek iletildi' : 'Sevkiyat iletildi'); done(); }, kind === 'request' ? 'İste' : 'Gönder');
+    };
+    const receive = (t) => () => { const rows = t.items.map((i) => ({ i, el: input(String(i.qty).replace('.', ','), { required: true }) })); formDialog(`${t.peer_name} sevkiyatı`, [h('p', { class: 'muted' }, 'Gelen malı sayın, eksikse miktarı düzeltin.'), rows.map((r) => field(`${r.i.name} (${r.i.unit})`, r.el))], async () => { await api(`/transfers/${t.id}/receive`, { qtys: rows.map((r) => readQty(r.el, r.i.unit, r.i.name)) }); toast('Stoğa eklendi'); done(); }, 'Teslim al'); };
+    const itemsText = (l) => l.map((i) => `${i.name} ${qty(i.qty, i.unit)}`).join(', ');
     const move = (i, kind) => () => {
       const amount = input('', { inputmode: 'decimal', required: true }); const total = input('', { inputmode: 'decimal', required: true }); const note = input('', { maxlength: 200, required: kind === 'waste' });
-      formDialog(`${i.name}: ${{ purchase: 'alış', waste: 'fire', count: 'sayım' }[kind]}`, [field(`${kind === 'count' ? 'Sayılan miktar' : 'Miktar'} (${i.unit})`, amount), kind === 'purchase' ? field('Ödenen toplam (TL)', total) : null,
+      formDialog(`${i.name}: ${{ purchase: 'alış', waste: 'fire', count: 'sayım' }[kind]}`, [field(`${kind === 'count' ? 'Sayılan miktar' : 'Miktar'} (${i.unit}${i.unit === 'adet' ? '' : ` ya da 10 ${i.unit === 'g' ? 'kg' : 'lt'} gibi`})`, amount), kind === 'purchase' ? field('Ödenen toplam (TL)', total) : null,
         field(kind === 'purchase' ? 'Tedarikçi / fatura no' : kind === 'waste' ? 'Sebep' : 'Not', note)], async () => {
-        await api(`/ingredients/${i.id}/moves`, { kind, qty: number(amount, 'Miktar'), total: kind === 'purchase' ? needTl(total) : undefined, note: note.value }); ui.reload();
+        await api(`/ingredients/${i.id}/moves`, { kind, qty: readQty(amount, i.unit), total: kind === 'purchase' ? needTl(total) : undefined, note: note.value }); ui.reload();
       });
     };
     const recipe = (p) => {
@@ -173,13 +217,20 @@ export const stock = {
       };
       recipes.filter((r) => r.product_id === p.id).forEach((r) => addRow(r.ingredient_id, r.qty));
       if (!rows.children.length) addRow();
-      formDialog(`${p.name} reçetesi`, [h('p', { class: 'muted' }, 'Bir porsiyonda kullanılan miktarları yazın.'), rows, h('button', { type: 'button', onclick: () => addRow() }, 'Malzeme ekle')], async () => {
+      formDialog(`${p.name} reçetesi`, [h('p', { class: 'muted' }, 'Bir porsiyonda (tartılı üründe 1 kg için) kullanılan miktarları yazın.'), rows, h('button', { type: 'button', onclick: () => addRow() }, 'Malzeme ekle')], async () => {
         await api(`/products/${p.id}/recipe`, { items: [...rows.children].map((r) => ({ ingredient_id: r.children[0].value, qty: number(r.children[1], 'Miktar') })) }, 'PUT'); ui.reload();
       });
     };
-    return [page('Stok ve maliyet', h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
+    const transferPanel = peers.length || transfers.length ? h('section', { class: 'panel scroll' }, h('div', { class: 'spread head' }, h('h2', {}, 'Şubeler arası istek ve sevkiyat'), peers.length ? h('div', { class: 'row wrap' }, h('button', { onclick: transfer('request') }, 'Malzeme iste'), h('button', { onclick: transfer('shipment') }, 'Malzeme gönder')) : null),
+      table([['Tarih'], ['Şube'], ['İşlem'], ['Malzeme'], ['Durum'], ['', 1]], transfers.slice(0, 20).map((t) => [date(t.created_at), t.peer_name, `${t.direction === 'in' ? 'Gelen' : 'Giden'} ${t.kind === 'request' ? 'istek' : 'sevkiyat'}`, itemsText(t.items), t.status === 'rejected' ? 'Karşılanamadı' : t.status === 'pending' ? 'Bekliyor' : t.received?.some((r) => r.qty !== r.sent) ? h('span', { class: 'bad' }, `Farklı geldi: ${t.received.filter((r) => r.qty !== r.sent).map((r) => `${r.name} ${qty(r.qty, r.unit)}`).join(', ')}`) : 'Tamam',
+        t.direction === 'in' && t.status === 'pending' ? h('span', { class: 'row end' }, t.kind === 'shipment' ? h('button', { class: 'primary', onclick: receive(t) }, 'Teslim al') : [h('button', { onclick: guard(async () => { await api(`/transfers/${t.id}/reject`, {}); done(); }) }, 'Karşılanamaz'), h('button', { class: 'primary', onclick: transfer('shipment', t) }, 'Gönder')]) : null]), 'Henüz istek veya sevkiyat yok.')) : null;
+    const made = active.filter((i) => recipeOf(i).length);
+    return [page('Stok ve maliyet', h('button', { onclick: countAll, disabled: !active.length }, 'Toplu sayım'), h('button', { onclick: split }, 'Parçala'), h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
       panel('Malzemeler', table([['Malzeme'], ['Stok', 1], ['Ortalama maliyet', 1], ['', 1]], active.map((i) => [i.name, h('span', { class: i.min_stock > 0 && i.stock <= i.min_stock ? 'bad' : '' }, qty(i.stock, i.unit)), unitCost(i),
-        h('span', { class: 'row end' }, h('button', { 'aria-label': `${i.name} alış`, onclick: move(i, 'purchase') }, 'Alış'), h('button', { 'aria-label': `${i.name} fire`, onclick: move(i, 'waste') }, 'Fire'), h('button', { 'aria-label': `${i.name} sayım`, onclick: move(i, 'count') }, 'Sayım'), h('button', { 'aria-label': `${i.name} düzenle`, onclick: () => editIngredient(i) }, 'Düzenle'))]), 'Önce malzeme ekleyin, sonra ürünlere reçete yazın.')),
+        h('span', { class: 'row end' }, h('button', { 'aria-label': `${i.name} alış`, onclick: move(i, 'purchase') }, 'Alış'), h('button', { 'aria-label': `${i.name} fire`, onclick: move(i, 'waste') }, 'Fire'), h('button', { 'aria-label': `${i.name} sayım`, onclick: move(i, 'count') }, 'Sayım'), h('button', { 'aria-label': `${i.name} üretim reçetesi`, onclick: production(i) }, 'Üretim'), h('button', { 'aria-label': `${i.name} düzenle`, onclick: () => editIngredient(i) }, 'Düzenle'))]), 'Önce malzeme ekleyin, sonra ürünlere reçete yazın.')),
+      need.length ? panel('Sipariş önerisi', table([['Malzeme'], ['Stok', 1], ['Hedef', 1], ['Sipariş', 1]], need.map((i) => [i.name, qty(i.stock, i.unit), qty(i.target_stock, i.unit), qty(i.target_stock - i.stock, i.unit)]))) : null,
+      made.length ? panel('Üretilen yarı mamuller', table([['Ad'], ['Bir reçete', 1], ['Stok', 1], ['', 1]], made.map((i) => [i.name, qty(i.batch_qty, i.unit), qty(i.stock, i.unit), h('button', { class: 'primary', 'aria-label': `${i.name} üret`, onclick: produce(i) }, 'Üret')]))) : null,
+      transferPanel,
       active.length ? panel('Ürün maliyetleri', table([['Ürün'], ['Satış', 1], ['Maliyet', 1], ['Maliyet oranı', 1], ['', 1]], products.map((p) => {
         // Oran, KDV hariç satış üzerinden hesaplanır.
         const net = (p.price * 100) / (100 + p.vat_rate); const pct = net ? Math.round((p.cost / net) * 100) : 0;
@@ -260,6 +311,19 @@ export const showIncoming = guard(async (after) => {
 
 // Kampanyalar ve QR ------------------------------------------------------------------------------------
 const DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+const localDay = (d) => (d ? d.split('-').reverse().join('.') : 'Süresiz');
+export function voucherPanel(vouchers, ui) {
+  const add = () => {
+    const name = input('', { maxlength: 60, placeholder: 'Yaz kampanyası' }); const code = input('', { maxlength: 40, placeholder: 'Boşsa rastgele üretilir' }); const count = h('input', { type: 'number', min: 1, max: 500, value: 1 });
+    const kind = select([['percent', 'Yüzde (%)'], ['amount', 'Tutar (TL)']]); const value = input('', { inputmode: 'decimal', required: true }); const min = input('0', { inputmode: 'decimal' }); const uses = h('input', { type: 'number', min: 1, max: 100000, value: 1 }); const until = h('input', { type: 'date' });
+    formDialog('Kupon oluştur', [field('Ad', name), field('Kod', code), field('Kaç kupon (kod boşsa)', count), field('İndirim türü', kind), field('İndirim', value), field('En az adisyon tutarı (TL)', min), field('Her kupon kaç kez kullanılabilir', uses), field('Son gün (boş = süresiz)', until)], async () => {
+      const r = await api('/vouchers', { name: name.value, code: code.value || undefined, count: Number(count.value), kind: kind.value, value: kind.value === 'percent' ? Number(value.value) : needTl(value), min_total: needTl(min), max_uses: Number(uses.value), expires_on: until.value || null }); ui.reload();
+      dialog('Kuponlar', (close) => h('div', { class: 'stack' }, h('h2', {}, `${r.codes.length} kupon hazır`), h('textarea', { rows: 8, readonly: true, 'aria-label': 'Kupon kodları' }, r.codes.join('\n')), h('button', { class: 'primary', onclick: close }, 'Tamam')));
+    }, 'Oluştur');
+  };
+  return h('section', { class: 'panel scroll' }, h('div', { class: 'spread head' }, h('h2', {}, 'Kuponlar'), h('button', { onclick: add }, 'Kupon oluştur')), table([['Kod'], ['İndirim', 1], ['En az', 1], ['Son gün'], ['Kullanım', 1], ['', 1]], vouchers.slice(0, 50).map((v) => [`${v.code}${v.name ? ` (${v.name})` : ''}`, v.kind === 'percent' ? `%${v.value}` : tl(v.value), v.min_total ? tl(v.min_total) : '–', localDay(v.expires_on), `${v.used}/${v.max_uses}`,
+    h('button', { 'aria-label': `${v.code} ${v.active ? 'kapat' : 'aç'}`, onclick: guard(async () => { await api(`/vouchers/${v.id}/active`, { active: !v.active }); ui.reload(); }) }, v.active ? 'Kapat' : 'Aç')]), 'Müşterilerinize kodla kullanılan indirim verin.'));
+}
 export function campaignPanel(campaigns, categories, ui) {
   const edit = (c) => {
     const name = input(c?.name, { required: true, maxlength: 60, placeholder: 'Mutlu saatler' }); const pct = h('input', { type: 'number', min: 1, max: 100, required: true, value: c?.percent ?? 20 });

@@ -3,6 +3,8 @@ import * as orders from './orders.js';
 import * as cash from './cash.js';
 import * as admin from './admin.js';
 import * as modules from './modules.js';
+import { office } from './ofis.js';
+import { staff } from './personel.js';
 
 const main = $('#main');
 const VIEWS = {
@@ -13,6 +15,8 @@ const VIEWS = {
   customers: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
   reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') },
   stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') },
+  office: { label: 'Alış ve gider', ...office, ok: () => can('finance') },
+  staff: { label: 'Personel', ...staff, ok: () => true },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
   report: { label: 'Gün Sonu', ok: () => can('reports') },
   analysis: { label: 'Raporlar', ok: () => can('reports') },
@@ -22,10 +26,12 @@ let view = null;
 let lastData = '';
 let generation = 0;
 
+let counts = {};
+const drawNav = () => $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, v.label, counts[k] ? h('b', { class: 'count' }, String(counts[k])) : null)));
 function go(next, table = null) {
   view = next;
   orders.openOrder(table);
-  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, v.label)));
+  drawNav();
   main.replaceChildren();
   ui.reload();
 }
@@ -33,7 +39,7 @@ const ui = {
   // Veri değişmediyse ekran yeniden çizilmez; dokunma ve yazma bölünmez.
   show(data, force) {
     generation++;
-    const key = JSON.stringify(data) + (view === 'kitchen' ? Math.floor(Date.now() / 60000) : '');
+    const key = JSON.stringify(data) + (view === 'kitchen' || view === 'reservations' ? Math.floor(Date.now() / 60000) : '');
     if (key === lastData && !force) return;
     lastData = key;
     const scroll = ['.lines', '.products'].map((s) => $(s)?.scrollTop ?? 0);
@@ -100,7 +106,7 @@ setInterval(() => {
   if (state.user && min && view !== 'kitchen' && Date.now() - lastActive > min * 60000) logout();
 }, 5000);
 
-let lastIncoming = 0;
+let lastIncoming = 0; let lastReady = 0; let badges = '';
 let lastCall = null;
 function beep() {
   try {
@@ -109,6 +115,11 @@ function beep() {
   } catch { /* ses çalınamıyorsa düğme yine görünür */ }
 }
 $('#incoming').addEventListener('click', () => modules.showIncoming(() => { ui.reload(); refreshStatus(); }));
+$('#ready').addEventListener('click', () => orders.showReady(() => refreshStatus()));
+$('#messages').addEventListener('click', guard(async () => {
+  const list = await api('/messages');
+  dialog('Mesajlar', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Mesajlar'), list.slice(0, 20).map((m) => h('section', { class: 'panel flat' }, h('b', {}, m.title), h('span', { class: 'muted' }, new Date(m.created_at).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })), m.body ? h('p', { style: 'white-space:pre-line' }, m.body) : null)), h('button', { class: 'primary', onclick: guard(async () => { await api('/messages/seen', {}); close(); refreshStatus(); }) }, 'Okudum')));
+}));
 $('#fiscal').addEventListener('click', () => go('cash'));
 $('#clock').addEventListener('click', guard(async () => { const r = await api('/clock', {}); toast(r.working ? 'Mesai başladı' : 'Mesai bitti'); refreshStatus(); }));
 async function refreshStatus() {
@@ -129,6 +140,12 @@ async function refreshStatus() {
     $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : s.platform_notices ? `Platform uyarısı: ${s.platform_notices}` : `Yeni sipariş: ${s.incoming}`;
     if (waiting > lastIncoming && can('order')) beep();
     lastIncoming = waiting;
+    $('#ready').hidden = !s.ready; $('#ready').textContent = `Servise hazır: ${s.ready}`;
+    if (s.ready > lastReady && view !== 'kitchen') beep();
+    lastReady = s.ready;
+    $('#messages').hidden = !s.messages; $('#messages').textContent = `Mesaj: ${s.messages}`;
+    counts = { reservations: s.reservation_requests, stock: s.transfers };
+    if (JSON.stringify(counts) !== badges) { badges = JSON.stringify(counts); drawNav(); }
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
       lastCall = s.call.id;
       dialog('Gelen arama', (close) => h('div', { class: 'stack' }, h('h2', {}, `Arayan: ${s.call.customer?.name ?? 'Kayıtsız numara'}`), h('p', {}, `0${s.call.phone}`),

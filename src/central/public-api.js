@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
 import { parseImage, sendImage } from '../shared/image.js';
-import { parseIncoming, estimateTotal, rateLimit } from '../shared/incoming.js';
+import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 
 const page = fileURLToPath(new URL('../shared/menu-page', import.meta.url));
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -18,11 +18,14 @@ export function mountPublicApi(app, db) {
     if (!r) throw new HttpError(404, 'Menü bulunamadı');
     return r;
   };
-  const menuOf = async (id) => {
+  // takeaway: true paket ve gel-al menüsü, false masa menüsü.
+  const menuOf = async (id, takeaway = true) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [id]),
-      db.query(`select id, category_id, name, name_en, description, description_en, price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out,
-        (select hash from product_images m where m.restaurant_id = products.restaurant_id and m.product_id = products.id) image from products where restaurant_id = $1 and active order by name`, [id])]);
+      db.query(`select id, category_id, name, name_en, description, description_en, case when $2 then coalesce(takeaway_price, price) else price end price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out,
+        (select hash from product_images m where m.restaurant_id = products.restaurant_id and m.product_id = products.id) image from products where restaurant_id = $1 and active and coalesce(unit, 'adet') = 'adet' and coalesce(channel, 'all') in ('all', case when $2 then 'takeaway' else 'table' end) order by name`, [id, takeaway])]);
+    const out = new Set((await db.query('select id from products where restaurant_id = $1 and (sold_out or not active)', [id])).rows.map((p) => p.id));
+    for (const p of products.rows) p.options = p.options.map((g) => ({ ...g, choices: g.choices.map((x) => (out.has(x.product_id) ? { ...x, out: true } : x)) }));
     return { categories: categories.rows, products: products.rows };
   };
   const tableOf = async (id, tableId) => (UUID.test(tableId ?? '')
@@ -32,7 +35,7 @@ export function mountPublicApi(app, db) {
     const r = await branch(req.params.slug);
     const table = await tableOf(r.id, req.query.t);
     const modes = table ? (r.profile.qr_ordering ? ['table'] : []) : r.profile.web_ordering ? ['takeaway', 'delivery'] : [];
-    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id)), table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
+    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id, !table && modes.length > 0)), reservations: r.profile.online_reservations === true && r.online, table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
   });
   app.get('/api/public/:slug/images/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) throw new HttpError(400, 'Geçersiz ürün');
@@ -44,7 +47,7 @@ export function mountPublicApi(app, db) {
     if (!r.online) throw new HttpError(409, 'Restoran şu an çevrimiçi sipariş alamıyor');
     if (!(o.type === 'table' ? r.profile.qr_ordering : r.profile.web_ordering)) throw new HttpError(403, 'Bu restoran buradan sipariş almıyor');
     if (o.type === 'table' && !(await tableOf(r.id, o.table_id))) throw new HttpError(404, 'Masa bulunamadı');
-    o.total = estimateTotal((await menuOf(r.id)).products, o.items);
+    o.total = estimateTotal((await menuOf(r.id, o.type !== 'table')).products, o.items);
     // Sahte sipariş yığılmasın: masa veya telefon başına en fazla 3 bekleyen sipariş.
     const waiting = await db.query(`select count(*)::int n from web_orders where restaurant_id = $1 and status = 'pending' and created_at > now() - interval '30 minutes'
       and ($2::uuid is not null and table_id = $2 or $2::uuid is null and payload->>'phone' = $3)`, [r.id, o.table_id, o.phone]);
@@ -58,6 +61,29 @@ export function mountPublicApi(app, db) {
     const o = (await db.query('select w.status, w.reason, w.order_no::int from web_orders w join restaurants r on r.id = w.restaurant_id where r.slug = $1 and w.id = $2', [req.params.slug, req.params.id])).rows[0];
     if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
     res.json(o);
+  });
+
+  // Rezervasyon talebi şubeye komut olarak gider, personel onaylar. İletişim bilgisi teslimden sonra silinir.
+  app.post('/api/public/:slug/reservations', rateLimit(5, 10 * 60_000), express.json({ limit: '10kb' }), async (req, res) => {
+    const r = await branch(req.params.slug); const b = req.body ?? {};
+    if (!r.online || !r.profile.online_reservations) throw new HttpError(409, 'Restoran şu an çevrimiçi rezervasyon almıyor');
+    const at = new Date(b.at); const phone = normalizePhone(b.phone); const name = String(b.name ?? '').trim();
+    if (!name || name.length > 60) throw new HttpError(400, 'Adınızı yazın');
+    if (!/^\d{10}$/.test(phone)) throw new HttpError(400, 'Telefon 5xx xxx xx xx biçiminde olmalı');
+    if (Number.isNaN(at.getTime()) || at < Date.now() || at > Date.now() + 90 * 864e5) throw new HttpError(400, 'Önümüzdeki 90 gün içinden bir zaman seçin');
+    if (!Number.isInteger(b.party) || b.party < 1 || b.party > 50) throw new HttpError(400, 'Kişi sayısı 1 ile 50 arasında olmalı');
+    const waiting = await db.query(`select count(*)::int n from commands where restaurant_id = $1 and type = 'reservation' and payload->>'phone' = $2 and created_at > now() - interval '1 day'`, [r.id, phone]);
+    if (waiting.rows[0].n >= 3) throw new HttpError(429, 'Talebiniz alındı, restoranın aramasını bekleyin');
+    await db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'reservation', $2)`, [r.id, JSON.stringify({ name, phone, at: at.toISOString(), party: b.party, note: String(b.note ?? '').trim().slice(0, 300) })]);
+    res.status(201).json({ ok: true });
+  });
+  app.post('/api/public/:slug/feedback', rateLimit(5, 10 * 60_000), express.json({ limit: '10kb' }), async (req, res) => {
+    const r = await branch(req.params.slug); const { score, comment, contact } = req.body ?? {};
+    if (!Number.isInteger(score) || score < 1 || score > 5) throw new HttpError(400, 'Puan seçin');
+    // İletişim bilgisi 6 ay sonra silinir.
+    await db.query(`update feedback set contact = '' where contact <> '' and created_at < now() - interval '180 days'`);
+    await db.query('insert into feedback(restaurant_id, score, comment, contact) values ($1, $2, $3, $4)', [r.id, score, String(comment ?? '').trim().slice(0, 1000), String(contact ?? '').trim().slice(0, 100)]);
+    res.status(201).json({ ok: true });
   });
 
   // Yemek platformu köprüleri için ortak kapı. Her şubenin kendi entegrasyon anahtarı vardır.
@@ -114,14 +140,28 @@ export function mountPublicApi(app, db) {
     if (!o) throw new HttpError(404, 'Sipariş bulunamadı');
     res.json(o);
   });
+  // Muhasebe ve raporlama yazılımları için bir iş gününün satışları. Ayrı anahtar ister: sipariş köprüsü ciroyu göremez.
+  app.get('/api/data/sales', async (req, res) => {
+    const key = /^Bearer (rd_\S+)$/.exec(req.get('authorization') ?? '')?.[1];
+    const branch = key && (await db.query('select id, name from restaurants where data_key_hash = $1 and active', [hash(key)])).rows[0];
+    if (!branch) throw new HttpError(401, 'Geçersiz veri anahtarı');
+    const { day } = req.query;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day ?? '') || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'day=YYYY-AA-GG yazın');
+    const orders = await db.query(`select o.id, o.order_no::int, o.type, o.source, o.status, o.opened_at, o.closed_at,
+        (select coalesce(json_agg(json_build_object('product_id', i.product_id, 'name', i.product_name, 'qty', i.qty, 'unit_price', i.unit_price, 'vat_rate', i.vat_rate, 'status', i.status) order by i.created_at), '[]') from order_items i where i.restaurant_id = o.restaurant_id and i.order_id = o.id) items,
+        (select coalesce(json_agg(json_build_object('method', p.method, 'amount', p.amount, 'at', p.created_at) order by p.created_at), '[]') from payments p where p.restaurant_id = o.restaurant_id and p.order_id = o.id and p.business_day = $2) payments
+      from orders o where o.restaurant_id = $1 and exists (select 1 from payments p where p.restaurant_id = o.restaurant_id and p.order_id = o.id and p.business_day = $2) order by o.order_no`, [branch.id, day]);
+    res.json({ restaurant: branch.name, day, orders: orders.rows });
+  });
 }
 
+const PEERS = `select distinct r.id, r.name from owner_restaurants a join owners o on o.id = a.owner_id and o.active join owner_restaurants b on b.owner_id = a.owner_id join restaurants r on r.id = b.restaurant_id and r.active where a.restaurant_id = $1 and r.id <> $1 order by r.name`;
 // Şubenin çektiği kutu: yeni siparişler ve merkezden gelen menü değişiklikleri.
 export function mountInbox(sync, db) {
   sync.post('/profile', async (req, res) => {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
-      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
+      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, online_reservations: b.online_reservations === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
     // Eski sürüm şube fotoğraf listesi göndermez; o zaman hiçbir şeye dokunulmaz.
     let missing = [];
     if (Array.isArray(b.images)) {
@@ -132,7 +172,25 @@ export function mountInbox(sync, db) {
       if (gone.length) await db.query('delete from product_images where restaurant_id = $1 and product_id = any($2::uuid[])', [req.restaurant.id, gone]);
     }
     const sub = (await db.query('select paid_until::text from restaurants where id = $1', [req.restaurant.id])).rows[0];
-    res.json({ slug: req.restaurant.slug, paid_until: sub.paid_until, missing_images: missing });
+    // Aynı patrona bağlı şubeler birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
+    const peers = (await db.query(PEERS, [req.restaurant.id])).rows;
+    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, missing_images: missing });
+  });
+  sync.post('/tickets', async (req, res) => {
+    const { id, body, user_name: name } = req.body ?? {};
+    if (!UUID.test(id ?? '') || typeof body !== 'string' || !body.trim() || body.length > 2000) throw new HttpError(400, 'Geçersiz talep');
+    await db.query('insert into tickets(id, restaurant_id, user_name, body) values ($1, $2, $3, $4) on conflict (id) do nothing', [id, req.restaurant.id, String(name ?? '').slice(0, 60), body.trim()]);
+    res.json({ ok: true });
+  });
+  // Şubeden şubeye iletim. Komut numarası gövdeden türetilir: yeniden gönderim ikinci kayıt açmaz.
+  sync.post('/relay', async (req, res) => {
+    const { to, type, payload } = req.body ?? {};
+    if (!['transfer', 'transfer_result'].includes(type) || !UUID.test(payload?.id ?? '') || JSON.stringify(payload).length > 100_000) throw new HttpError(400, 'Geçersiz ileti');
+    if (type === 'transfer' ? !['request', 'shipment'].includes(payload.kind) || !Array.isArray(payload.items) : !['done', 'rejected'].includes(payload.status)) throw new HttpError(400, 'Geçersiz ileti');
+    if (!(await db.query(PEERS, [req.restaurant.id])).rows.some((p) => p.id === to)) throw new HttpError(403, 'Bu şubeye gönderilemez');
+    const h = hash(`${req.restaurant.id}|${type}|${payload.id}`); const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    await db.query('insert into commands(id, restaurant_id, type, payload) values ($1, $2, $3, $4) on conflict (id) do nothing', [id, to, type, JSON.stringify({ ...payload, from: { id: req.restaurant.id, name: req.restaurant.name } })]);
+    res.json({ ok: true });
   });
   sync.post('/images', async (req, res) => {
     if (!UUID.test(req.body?.id ?? '')) throw new HttpError(400, 'Geçersiz ürün');
@@ -158,7 +216,7 @@ export function mountInbox(sync, db) {
       const missing = list(s.missing).filter((m) => Number.isInteger(m?.line) && Number.isInteger(m.qty) && m.line >= 0 && m.qty > 0).map(({ line, qty }) => ({ line, qty }));
       await db.query('update web_orders set status = $3, reason = $4, order_no = $5, platform_missing = $6, payload = null where restaurant_id = $1 and id = $2', [id, s.id, s.status, s.reason ?? null, s.order_no ?? null, missing.length ? JSON.stringify(missing) : null]);
     }
-    for (const c of list(req.body?.commands)) await db.query('update commands set done_at = now(), error = $3 where restaurant_id = $1 and id = $2', [id, c.id, c.error ?? null]);
+    for (const c of list(req.body?.commands)) await db.query(`update commands set done_at = now(), error = $3, payload = case when type = 'reservation' then '{}' else payload end where restaurant_id = $1 and id = $2`, [id, c.id, c.error ?? null]);
     res.json({ ok: true });
   });
 }

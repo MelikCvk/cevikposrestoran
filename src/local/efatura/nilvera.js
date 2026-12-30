@@ -19,6 +19,13 @@ export function buildModel(inv, { series, alias }) {
   return alias ? { EInvoice: model, CustomerAlias: alias } : { ArchiveInvoice: model };
 }
 
+// e-Adisyon: masadaki siparişin belgesi. Mali belge (fiş veya fatura) ayrıca kesilir.
+export function buildBill(b, series) {
+  return { Bill: { BillInfo: { UUID: b.id, BillSerieOrNumber: series, IssueDate: localTime(b.created_at), CurrencyCode: 'TRY' }, CompanyInfo: null, CustomerInfo: { TaxNumber: '11111111111', Name: 'Nihai Tüketici', Country: 'Türkiye' },
+    SellerInfo: { User: b.waiter, TableNo: b.table_name },
+    BillLines: b.lines.map((l) => ({ Name: l.name, Quantity: l.qty, UnitType: 'C62', Price: Number((tl(l.net) / l.qty).toFixed(6)), KDVPercent: l.rate, KDVTotal: tl(l.vat) })), Notes: [`Adisyon ${b.order_no}`] } };
+}
+
 export function nilvera(c, { base = BASE } = {}) {
   const root = base[c.env]; const headers = { authorization: `Bearer ${c.api_key}` };
   const call = (path, method = 'GET', body) => http(root + path, { method, body, headers, name: 'Nilvera' });
@@ -43,6 +50,15 @@ export function nilvera(c, { base = BASE } = {}) {
       }
       if (!r.InvoiceNumber) throw new PlatformError('Nilvera fatura numarası vermedi');
       return { kind, number: r.InvoiceNumber };
+    },
+    async sendBill(b) {
+      let r;
+      try { r = await call('/ebill/Send/Model', 'POST', buildBill(b, c.series_eadisyon)); } catch (e) {
+        if (e.status !== 409) throw e;
+        r = await call(`/ebill/Bills/${b.id}/Details`).catch((x) => { if (x.status === 404) { e.permanent = true; throw e; } throw x; });
+      }
+      if (!r.BillNumber) throw new PlatformError('Nilvera adisyon numarası vermedi');
+      return r.BillNumber;
     },
     cancel: (inv) => call(`/earchive/Invoices/${inv.id}/Cancel`, 'PUT'),
     async pdf(inv) {

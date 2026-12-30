@@ -1,4 +1,4 @@
-import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, api, can, state } from './core.js';
+import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, select, api, can, state } from './core.js';
 import { paymentsDialog } from './orders.js';
 import { fiscalOn, fiscalPanel, sendReceipt } from './fiscal.js';
 import { invoicePanel, makeInvoice } from './invoices.js';
@@ -10,8 +10,12 @@ const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label)
 
 export function render({ cash, closed, fiscal: device, invoices }, ui) {
   const invoiced = new Set((invoices?.rows ?? []).filter((i) => i.status !== 'cancelled').map((i) => i.order_id));
-  const { shift, movements, summary: s } = cash;
+  const { shift, movements, foreign, summary: s } = cash;
   const openShift = () => { const a = money(); formDialog('Kasayı aç', [field('Kasadaki başlangıç parası (TL)', a)], async () => { await api('/cash/open', { amount: needTl(a) }); ui.reload(); }, 'Kasayı aç'); };
+  const card = () => {
+    const no = h('input', { required: true, maxlength: 40, autocomplete: 'off', autofocus: true }); const name = h('input', { maxlength: 60, autocomplete: 'off' }); const a = money(); const m = select([['cash', 'Nakit'], ['card', 'Kart']]);
+    formDialog('Hediye / ön ödemeli kart yükle', [field('Kart numarası (okutun veya yazın)', no), field('Ad (isteğe bağlı)', name), field('Yüklenen tutar (TL)', a), field('Ödeme', m), h('p', { class: 'muted' }, 'Harcarken adisyona müşteri olarak kart numarasını ekleyin, sonra “Karttan” ile ödeyin.')], async () => { await api('/cards', { card_no: no.value, name: name.value, amount: needTl(a), method: m.value }); toast('Kart yüklendi'); ui.reload(); }, 'Yükle');
+  };
   const movement = (kind) => () => {
     const a = money(); const r = h('input', { required: true, maxlength: 200, autocomplete: 'off' });
     formDialog(kind === 'in' ? 'Kasaya para ekle' : 'Kasadan para çıkar', [field('Tutar (TL)', a), field('Açıklama', r)],
@@ -19,7 +23,7 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
   };
   const closeShift = () => {
     const a = money(); const n = h('input', { maxlength: 300, autocomplete: 'off' });
-    formDialog('Kasayı kapat', [h('p', { class: 'muted' }, 'Çekmecedeki nakdi sayıp yazın.'), field('Sayılan nakit (TL)', a), field('Not', n)], async () => {
+    formDialog('Kasayı kapat', [h('p', { class: 'muted' }, 'Çekmecedeki nakdi sayıp yazın.'), foreign?.length ? h('p', {}, `Çekmecedeki döviz: ${foreign.map((f) => `${f.total.toLocaleString('tr-TR')} ${f.code}`).join(', ')}. TL karşılığını sayılan nakde ekleyin.`) : null, field('Sayılan nakit (TL)', a), field('Not', n)], async () => {
       const r = await api('/cash/close', { counted: needTl(a), note: n.value });
       ui.reload();
       dialog('Kasa kapandı', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Kasa kapandı'),
@@ -36,11 +40,13 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
   return [
     h('div', { class: 'spread head' }, h('div', {}, h('h1', {}, 'Kasa'), h('span', { class: 'muted' }, shift ? `${shift.opened_by} açtı, ${clock(shift.opened_at)}` : 'Kasa kapalı')),
       h('div', { class: 'row wrap' }, shift ? [
+        h('button', { onclick: card }, 'Kart yükle'),
         can('cash_movement') ? [h('button', { onclick: movement('in') }, 'Para ekle'), h('button', { onclick: movement('out') }, 'Para çıkar')] : null,
         can('shift') ? h('button', { class: 'primary', onclick: closeShift }, 'Kasayı kapat') : null,
       ] : can('shift') ? h('button', { class: 'primary', onclick: openShift }, 'Kasayı aç') : null)),
     s ? h('div', { class: 'panel stats' }, cell('Açılış', tl(s.opening_amount)), cell('Nakit satış', tl(s.cash)), cell('Kart satış', tl(s.card)),
       cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Veresiye tahsilatı', tl(s.collected)), cell('Çekmecede olmalı', tl(s.expected))) : null,
+    foreign?.length ? h('p', { class: 'panel' }, `Dövizle alınan: ${foreign.map((f) => `${f.total.toLocaleString('tr-TR')} ${f.code}`).join(', ')} (TL karşılığı nakit satışın içinde)`) : null,
     movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
       h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,
     fiscalPanel(device, ui),
@@ -59,11 +65,15 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
 const ACTIONS = {
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
+  item_price: 'Adisyonda fiyat değişikliği', waiter_change: 'Garson değişikliği', voucher: 'Kupon', voucher_create: 'Kupon oluşturma', card_load: 'Kart yükleme', card_import: 'Toplu kart yükleme', supplier_payment: 'Tedarikçi ödemesi', purchase_purchase: 'Alış faturası', purchase_return: 'Alış iadesi', expense: 'Gider', expense_delete: 'Gider silme', production: 'Üretim', split: 'Parçalama', transfer_request: 'Şubeden istek', transfer_shipment: 'Şubeye sevkiyat', transfer_receive: 'Sevkiyat kabulü', staff_terms: 'Ücret tanımı', staff_payment: 'Personel ödemesi',
   price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
   fiscal_no: 'Yazarkasa fişi', invoice: 'Fatura', invoice_cancel: 'Fatura iptali', courier_call: 'Kurye çağırma', courier_cancel: 'Kurye iptali', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi', incoming_missing: 'Siparişten çıkarılan ürün',
 };
 function describe({ action, detail: d }) {
   if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;
+  if (action === 'item_price') return `${d.table}, ${d.product}: ${tl(d.from)} → ${tl(d.to)}, ${d.reason}`;
+  if (action === 'waiter_change') return `${d.table} → ${d.to}`;
+  if (action === 'staff_payment') return '';
   if (action === 'price_change') return `${d.product}: ${tl(d.from)} → ${tl(d.to)}`;
   if (action.startsWith('table_')) return `${d.from} → ${d.to}`;
   if (action === 'shift_close') return `Fark ${tl(d.amount)}${d.reason ? `, ${d.reason}` : ''}`;

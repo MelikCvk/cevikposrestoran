@@ -6,7 +6,7 @@ import { HttpError, withTx } from '../../shared/util.js';
 import { MAX_KURUS, uuid, int, text, audit, getSettings } from '../lib.js';
 import { need, ownerOnly } from '../auth.js';
 import { DATA_DIR } from '../system.js';
-import { orderView, totals, lockOpenOrder, insertPayment, currentShift, settle, refreshFiscal } from '../orders.js';
+import { orderView, totals, lockOpenOrder, insertPayment, currentShift, settle, refreshFiscal, foreignDetail } from '../orders.js';
 import { buildBasket, paidWith } from './sepet.js';
 import { tokenDriver } from './token.js';
 import { trialDriver } from './deneme.js';
@@ -155,7 +155,7 @@ export function createFiscal(db, { drivers = DRIVERS } = {}) {
       app.post('/api/orders/:id/fiscal-payments', need('payment'), async (req, res) => {
         const { method } = req.body ?? {};
         if (!DEVICE_METHODS.includes(method)) throw new HttpError(400, 'Bu ödeme türü yazarkasaya gönderilmez');
-        const id = await createSale(uuid(req.params.id), { id: uuid(req.body.id), method, detail: text(req.body.detail, 40, 'kart türü', false) || null, amount: int(req.body.amount, 1, MAX_KURUS, 'tutar'), user: req.user });
+        const id = await createSale(uuid(req.params.id), { id: uuid(req.body.id), method, detail: (method === 'cash' ? await foreignDetail(db, req.body.foreign, req.body.amount) : text(req.body.detail, 40, 'kart türü', false)) || null, amount: int(req.body.amount, 1, MAX_KURUS, 'tutar'), user: req.user });
         pump();
         res.status(201).json(await jobView(id));
       });

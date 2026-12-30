@@ -15,6 +15,7 @@ export function h(tag, props = {}, ...children) {
 }
 
 export const tl = (kurus) => (kurus / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
+export const itemName = (i) => (i.weight ? `${i.product_name} ${(i.weight / 1000).toLocaleString('tr-TR', { minimumFractionDigits: 3 })} kg` : i.product_name);
 export const plain = (kurus) => (kurus / 100).toFixed(2).replace('.', ',');
 export const clock = (d) => new Date(d).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 // "12,50", "12.50", "1.250" ve "1.250,50" yazımlarını kuruşa çevirir; anlaşılmazsa null.

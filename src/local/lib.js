@@ -45,6 +45,17 @@ export const DEFAULT_SETTINGS = {
   kiosk_enabled: false,
   qr_ordering: false,
   web_ordering: false,
+  ask_guests: false, // masa açılırken kişi sayısı sorulur
+  serve_tracking: false, // mutfak "hazır" dedikten sonra garson "teslim edildi" der
+  display_enabled: false, // giriş istemeyen salon ekranları (/ekran/)
+  online_reservations: false,
+  receipt_survey: false, // hesap fişine değerlendirme karekodu basılır
+  cancel_printer_id: null, // iptal fişi buraya da basılır
+  auto_delivered_minutes: 0, // yoldaki paket bu süre sonunda teslim edildi sayılır
+  scale_prefix: '27', // terazi barkodu: ön ek + 5 hane ürün + 5 hane gram + kontrol
+  currencies: [], // [{ code: 'EUR', rate: 4500 }] 1 birimin kuruş karşılığı
+  loyalty_tiers: [], // [{ name: 'Altın', min: 1000000, percent: 5 }] son 12 ay harcaması
+  stamp_every: 0, stamp_category_id: null, // damga kartı: her N üründen sonra 1 ikram
 };
 export async function getSettings(c) {
   const { rows } = await c.query('select key, value from settings');

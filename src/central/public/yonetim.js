@@ -1,0 +1,58 @@
+// Şube yönetimi ekranları. Ortak yardımcılar panel.js'ten gelir.
+export const management = ({ h, tl, when, api, guard, table, form, field, check, show }) => {
+  const box = (t, ...c) => h('section', {}, h('h2', {}, t), c);
+  const kurus = (v) => { const n = Math.round(Number(v.trim().replace(/\.(?=\d{3})/g, '').replace(',', '.')) * 100); if (!Number.isInteger(n) || n < 0) throw new Error('Tutarı 120,50 gibi yazın'); return n; };
+  const pick = (options, value) => h('select', {}, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
+  const branchBoxes = (branches) => { const b = branches.filter((x) => x.active).map((x) => ({ id: x.id, c: check(x.name, true) })); return { el: [h('p', { class: 'muted' }, 'Gidecek şubeler'), ...b.map((x) => x.c.el)], get ids() { return b.filter((x) => x.c.value).map((x) => x.id); } }; };
+  const area = (rows, props = {}) => h('textarea', { rows, ...props });
+  const KIND = { message: 'Duyuru', campaign: 'Kampanya', voucher: 'Kupon', menu_copy: 'Menü kopyası' };
+  const DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+  const views = {
+    send: ['Şubelere gönder', async (el) => {
+      const [sent, branches] = await Promise.all([api('/sent'), api('/branches')]);
+      const message = () => { const t = h('input', { required: true, maxlength: 200 }); const b = area(5, { maxlength: 4000 }); const to = branchBoxes(branches); form('Duyuru', [field('Başlık', t), field('Mesaj', b), to.el].flat(), async () => { await api('/messages', { title: t.value, body: b.value, restaurant_ids: to.ids }); show('send'); }, 'Gönder'); };
+      const campaign = () => {
+        const name = h('input', { required: true, maxlength: 60 }); const pct = h('input', { type: 'number', min: 1, max: 100, value: 20 }); const cat = h('input', { maxlength: 60, placeholder: 'Boş = tüm menü' }); const days = DAYS.map((d) => check(d, true)); const a = h('input', { type: 'time', value: '14:00' }); const b = h('input', { type: 'time', value: '17:00' }); const on = check('Etkin', true); const to = branchBoxes(branches);
+        form('Kampanya', [field('Ad', name), field('İndirim (%)', pct), field('Kategori adı', cat), h('div', { class: 'row' }, days.map((d) => d.el)), field('Başlangıç', a), field('Bitiş', b), on.el, h('p', { class: 'muted' }, 'Aynı adla gönderirseniz şubedeki kampanya güncellenir. Kapatmak için Etkin işaretini kaldırıp yeniden gönderin.'), to.el].flat(), async () => { await api('/campaigns', { name: name.value, percent: Number(pct.value), category: cat.value, days: days.flatMap((d, i) => (d.value ? [i + 1] : [])), start_time: a.value, end_time: b.value, active: on.value, restaurant_ids: to.ids }); show('send'); }, 'Gönder');
+      };
+      const voucher = () => {
+        const name = h('input', { maxlength: 60 }); const code = h('input', { maxlength: 40, placeholder: 'Boşsa rastgele' }); const kind = pick([['percent', 'Yüzde (%)'], ['amount', 'Tutar (TL)']]); const value = h('input', { required: true, inputmode: 'decimal' }); const min = h('input', { value: '0', inputmode: 'decimal' }); const uses = h('input', { type: 'number', min: 1, max: 100000, value: 100 }); const until = h('input', { type: 'date' }); const to = branchBoxes(branches);
+        form('Kupon', [field('Ad', name), field('Kod', code), field('İndirim türü', kind), field('İndirim', value), field('En az adisyon tutarı (TL)', min), field('Şube başına kullanım hakkı', uses), field('Son gün', until), to.el].flat(), async () => { const r = await api('/vouchers', { name: name.value, code: code.value, kind: kind.value, value: kind.value === 'percent' ? Number(value.value) : kurus(value.value), min_total: kurus(min.value), max_uses: Number(uses.value), expires_on: until.value || null, restaurant_ids: to.ids }); await show('send'); setTimeout(() => form('Kupon gönderildi', [h('code', {}, r.code)], async () => {}, 'Tamam')); }, 'Gönder');
+      };
+      const copy = () => { const from = pick(branches.filter((x) => x.active).map((x) => [x.id, x.name])); const prices = check('Fiyatları da kopyala', true); const to = branchBoxes(branches);
+        form('Menüyü kopyala', [field('Kaynak şube', from), prices.el, h('p', { class: 'muted' }, 'Aynı adlı ürün güncellenir, olmayan eklenir. Hedef şubede fazladan olan ürüne dokunulmaz. Fotoğraf ve reçete kopyalanmaz.'), to.el].flat(), async () => { await api('/menu/copy', { from: from.value, prices: prices.value, restaurant_ids: to.ids }); show('send'); }, 'Kopyala'); };
+      el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Şubelere gönder'), h('div', { class: 'row' }, h('button', { onclick: message }, 'Duyuru'), h('button', { onclick: campaign }, 'Kampanya'), h('button', { onclick: voucher }, 'Kupon'), h('button', { onclick: copy }, 'Menüyü kopyala'))),
+        h('section', {}, table([['Tarih'], ['Tür'], ['Başlık'], ['Şube'], ['Durum']], sent.map((s) => [when(s.created_at), KIND[s.type], s.title, s.restaurant, h('span', { class: s.error ? 'stale' : '' }, s.error ?? (s.done_at ? `Ulaştı, ${when(s.done_at)}` : 'Şubenin bağlanması bekleniyor'))]), 'Henüz gönderim yok.')));
+    }],
+    audits: ['Denetim', async (el) => {
+      const [{ forms, audits }, branches] = await Promise.all([api('/audits'), api('/branches')]);
+      const edit = (f) => { const name = h('input', { value: f?.name ?? '', required: true, maxlength: 80 }); const items = area(8, { placeholder: 'Mutfak zemini temiz | 3\nPersonel bone takıyor | 2' }); items.value = (f?.items ?? []).map((i) => `${i.label} | ${i.weight}`).join('\n'); const on = check('Kullanımda', f?.active ?? true);
+        form(f ? 'Formu düzenle' : 'Yeni denetim formu', [field('Ad', name), field('Sorular (her satıra: soru | puan)', items), on.el], async () => { await api(f ? `/audit-forms/${f.id}` : '/audit-forms', { name: name.value, active: on.value, items: items.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const [label, w] = x.split('|').map((y) => y.trim()); return { label, weight: w ? Number(w) : 1 }; }) }, f ? 'PUT' : 'POST'); show('audits'); }); };
+      const run = (f) => { const b = pick(branches.filter((x) => x.active).map((x) => [x.id, x.name])); const who = h('input', { required: true, maxlength: 60 }); const note = area(3, { maxlength: 1000 });
+        const rows = f.items.map((q) => ({ v: pick([['', 'Seçin'], ['1', 'Evet'], ['0.5', 'Kısmen'], ['0', 'Hayır'], ['x', 'Kapsam dışı']]), n: h('input', { maxlength: 300, placeholder: 'Not', style: 'width:100%;margin-top:4px', 'aria-label': `${q.label} notu` }), q }));
+        form(f.name, [field('Şube', b), field('Denetleyen', who), rows.map((r) => h('div', { class: 'f' }, field(`${r.q.label} (${r.q.weight} puan)`, r.v), r.n)), field('Genel not', note)].flat(), async () => {
+          const answers = rows.map((r) => { if (!r.v.value) throw new Error(`Yanıt eksik: ${r.q.label}`); return { value: r.v.value === 'x' ? null : Number(r.v.value), note: r.n.value }; });
+          const r = await api('/audits', { form_id: f.id, restaurant_id: b.value, auditor: who.value, note: note.value, answers }); await show('audits'); setTimeout(() => form('Denetim kaydedildi', [h('div', { class: 'sum' }, `${r.score} puan (${r.grade})`), h('p', {}, 'Sonuç şubeye mesaj olarak gitti.')], async () => {}, 'Tamam')); }, 'Denetimi bitir'); };
+      const open = (a) => form(`${a.restaurant}: ${a.score} (${a.grade})`, [h('p', { class: 'muted' }, `${a.form}, ${a.auditor}, ${when(a.created_at)}`), ...a.answers.map((q) => h('p', {}, h('b', { class: q.value !== null && q.value < 1 ? 'stale' : '' }, { 1: 'Evet', 0.5: 'Kısmen', 0: 'Hayır' }[q.value] ?? 'Kapsam dışı'), ` ${q.label}`, q.note ? h('span', { class: 'muted' }, ` ${q.note}`) : null)), a.note ? h('p', {}, a.note) : null].filter(Boolean), async () => {}, 'Tamam');
+      el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Denetim'), h('button', { class: 'primary', onclick: () => edit() }, 'Form ekle')),
+        box('Formlar', table([['Ad'], ['Soru', 1], ['']], forms.map((f) => [f.name + (f.active ? '' : ' (kapalı)'), f.items.length, h('span', { class: 'row' }, f.active ? h('button', { class: 'primary', 'aria-label': `${f.name} ile denetle`, onclick: () => run(f) }, 'Denetle') : null, h('button', { 'aria-label': `${f.name} düzenle`, onclick: () => edit(f) }, 'Düzenle'))]), 'Şube ziyaretlerinde doldurulacak formu ekleyin.')),
+        box('Yapılan denetimler', table([['Tarih'], ['Şube'], ['Form'], ['Denetleyen'], ['Puan', 1], ['']], audits.map((a) => [when(a.created_at), a.restaurant, a.form, a.auditor, h('span', { class: a.score < 60 ? 'stale' : '' }, `${a.score} (${a.grade})`), h('button', { 'aria-label': `${a.restaurant} denetimini aç`, onclick: () => open(a) }, 'Aç')]), 'Henüz denetim yok.')), h('p', { class: 'muted' }, 'A: 90 ve üstü, B: 75, C: 60, D: 60 altı'));
+    }],
+    feedback: ['Değerlendirme ve destek', async (el) => {
+      const [f, tickets] = await Promise.all([api('/feedback'), api('/tickets')]);
+      const reply = (t) => { const r = area(5, { required: true, maxlength: 4000 }); form(`${t.restaurant}, ${t.user_name}`, [h('p', { style: 'white-space:pre-line' }, t.body), field('Yanıt', r)], async () => { await api(`/tickets/${t.id}/reply`, { reply: r.value }); show('feedback'); }, 'Yanıtla ve kapat'); };
+      const wrap = (t) => h('span', { style: 'white-space:pre-line;display:block;min-width:240px' }, t);
+      el.replaceChildren(h('h1', {}, 'Değerlendirme ve destek'),
+        box('Destek talepleri', table([['Tarih'], ['Şube'], ['Yazan'], ['Talep'], ['']], tickets.map((t) => [when(t.created_at), t.restaurant, t.user_name, wrap(t.body), t.closed_at ? h('span', { class: 'muted' }, 'Yanıtlandı') : h('button', { class: 'primary', 'aria-label': `${t.restaurant} talebini yanıtla`, onclick: () => reply(t) }, 'Yanıtla')]), 'Talep yok.')),
+        box('Müşteri puanları (30 gün)', table([['Şube'], ['Ortalama', 1], ['Değerlendirme', 1]], f.summary.map((s) => [s.restaurant, `${s.score.toLocaleString('tr-TR')}/5`, s.n]), 'Henüz değerlendirme yok.')),
+        box('Yorumlar', table([['Tarih'], ['Şube'], ['Puan', 1], ['Yorum'], ['İletişim']], f.list.map((x) => [when(x.created_at), x.restaurant, h('span', { class: x.score < 3 ? 'stale' : '' }, x.score), wrap(x.comment || '–'), x.contact || '–']), 'Yorum yok.')));
+    }],
+    royalty: ['Franchise bedeli', async (el, month = '') => {
+      const d = await api(`/royalty${month && `?month=${month}`}`); const pct = (v) => Number(String(v).replace(',', '.'));
+      const edit = (r) => { const a = h('input', { value: String(r.royalty_percent).replace('.', ','), required: true, inputmode: 'decimal' }); const b = h('input', { value: String(r.ad_percent).replace('.', ','), required: true, inputmode: 'decimal' }); form(r.name, [field('Franchise bedeli (%)', a), field('Reklam payı (%)', b)], async () => { await api(`/royalty/${r.id}`, { royalty_percent: pct(a.value), ad_percent: pct(b.value) }, 'PUT'); show('royalty'); }); };
+      el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Franchise bedeli'), h('input', { type: 'month', 'aria-label': 'Ay', value: d.month, onchange: guard((e) => e.target.value && views.royalty[1](el, e.target.value)) })),
+        h('section', {}, table([['Şube'], ['KDV hariç satış', 1], ['Bedel oranı', 1], ['Bedel', 1], ['Reklam oranı', 1], ['Reklam payı', 1], ['']], d.list.map((r) => [r.name, tl(r.net), `%${r.royalty_percent.toLocaleString('tr-TR')}`, tl(r.royalty), `%${r.ad_percent.toLocaleString('tr-TR')}`, tl(r.ad), h('button', { 'aria-label': `${r.name} oranları`, onclick: () => edit(r) }, 'Oranlar')]), 'Şube yok.')), h('p', { class: 'muted' }, 'Tutarlara KDV eklenmemiştir.'));
+    }],
+  };
+  return views;
+};

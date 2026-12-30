@@ -1,3 +1,5 @@
+import { management } from './yonetim.js';
+
 const $ = (id) => document.getElementById(id);
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
 const when = (d) => (d ? new Date(d).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : 'Hiç bağlanmadı');
@@ -33,6 +35,7 @@ const views = {
     const d = await api(`/summary${day && `?day=${day}`}`);
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Özet'), h('input', { type: 'date', 'aria-label': 'Gün', value: d.day, onchange: guard((e) => e.target.value && views.summary[1](el, e.target.value)) })),
       h('section', {}, h('p', { class: 'muted' }, 'Toplam tahsilat'), h('div', { class: 'sum' }, tl(d.restaurants.reduce((a, r) => a + r.total, 0)))),
+      d.restaurants.some((r) => r.alerts.length) ? h('section', {}, h('h2', {}, 'Dikkat edilecekler'), d.restaurants.flatMap((r) => r.alerts.map((a) => h('p', {}, h('b', {}, `${r.name}: `), a)))) : '',
       h('section', {}, h('h2', {}, 'Şubeler'), table([['Şube'], ['Tahsilat', 1], ['Nakit', 1], ['Kart', 1], ['Adisyon', 1], ['İptal', 1], ['İkram', 1], ['İndirim', 1], ['Kasa farkı', 1], ['Kritik stok', 1], ['Son bağlantı']],
         d.restaurants.map((r) => [r.name, tl(r.total), tl(r.cash), tl(r.card), r.orders, tl(r.voids), tl(r.comps), tl(r.discounts), h('span', { class: r.cash_diff ? 'stale' : '' }, r.cash_diff == null ? '–' : tl(r.cash_diff)), r.low_stock || '–',
           h('span', { class: r.stale ? 'stale' : '' }, when(r.last_seen_at) + (r.stale && r.last_seen_at ? ' (bağlantı yok)' : ''))]), 'Henüz şube yok.')),
@@ -58,10 +61,10 @@ const views = {
     const edit = (b) => { const name = h('input', { value: b.name, required: true, maxlength: 80 }); const pilot = check('Pilot şube (yeni sürümü önce alır)', b.pilot); const active = check('Etkin', b.active);
       form('Şubeyi düzenle', [field('Ad', name), pilot.el, active.el], async () => { await api(`/branches/${b.id}`, { name: name.value, pilot: pilot.value, active: active.value }, 'PUT'); show('branches'); }); };
     const add = () => { const name = h('input', { required: true, maxlength: 80 }); form('Yeni şube', [field('Restoran adı', name)], async () => { const r = await api('/branches', { name: name.value }); await show('branches'); setTimeout(() => showKey(`${name.value}: şube anahtarı`, r.apiKey)); }, 'Ekle'); };
-    const key = (b, kind, text) => form(text, [h('p', {}, b.has_integration || kind === 'sync' ? 'Eski anahtar hemen geçersiz olur.' : 'Yemek platformu köprüsü bu anahtarla sipariş gönderir.')], async () => { const r = await api(`/branches/${b.id}/keys/${kind}`, {}); await show('branches'); setTimeout(() => showKey(`${b.name}: ${text}`, r.key)); }, 'Anahtar oluştur');
+    const key = (b, kind, text) => form(text, [h('p', {}, kind === 'sync' || b[{ integration: 'has_integration', data: 'has_data' }[kind]] ? 'Eski anahtar hemen geçersiz olur.' : kind === 'data' ? 'Muhasebe veya rapor yazılımı bu anahtarla yalnızca günlük satışı okur.' : 'Yemek platformu köprüsü bu anahtarla sipariş gönderir.')], async () => { const r = await api(`/branches/${b.id}/keys/${kind}`, {}); await show('branches'); setTimeout(() => showKey(`${b.name}: ${text}`, r.key)); }, 'Anahtar oluştur');
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Şubeler'), h('button', { class: 'primary', onclick: add }, 'Şube ekle')), h('section', {}, table([['Şube'], ['Sürüm'], ['Durum'], ['QR menü'], ['']], list.map((b) => [b.name + (b.pilot ? ' (pilot)' : '') + (b.active ? '' : ' (kapalı)'), b.app_version ?? '–',
       h('span', { class: b.update_error ? 'stale' : '' }, b.update_error ?? when(b.last_seen_at)), h('a', { href: `/m/${b.slug}`, target: '_blank' }, 'Menüyü aç'),
-      h('span', { class: 'row' }, h('button', { onclick: () => edit(b) }, 'Düzenle'), h('button', { onclick: () => key(b, 'sync', 'Şube anahtarını yenile') }, 'Şube anahtarı'), h('button', { onclick: () => key(b, 'integration', 'Entegrasyon anahtarı') }, 'Entegrasyon'))]), 'İlk şubeyi ekleyin.')));
+      h('span', { class: 'row' }, h('button', { onclick: () => edit(b) }, 'Düzenle'), h('button', { onclick: () => key(b, 'sync', 'Şube anahtarını yenile') }, 'Şube anahtarı'), h('button', { onclick: () => key(b, 'integration', 'Entegrasyon anahtarı') }, 'Entegrasyon'), h('button', { onclick: () => key(b, 'data', 'Satış verisi anahtarı') }, 'Satış verisi'))]), 'İlk şubeyi ekleyin.')));
   }],
   platforms: ['Yemek platformları', async (el) => {
     const [d, branches] = await Promise.all([api('/platforms'), api('/branches')]);
@@ -135,5 +138,7 @@ const show = guard(async (name) => {
   $('nav').replaceChildren(...Object.entries(views).map(([k, [label]]) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, label)));
   await views[name][1]($('view'));
 });
+const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show }), { releases });
 show('summary');
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

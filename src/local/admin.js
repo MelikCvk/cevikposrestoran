@@ -12,13 +12,16 @@ function parseOptions(groups) {
   if (!Array.isArray(groups) || groups.length > 10) throw new HttpError(400, 'Geçersiz seçenekler');
   return groups.map((g) => {
     if (!Array.isArray(g?.choices) || !g.choices.length || g.choices.length > 30) throw new HttpError(400, 'Her seçenek grubunda en az bir seçenek olmalı');
+    // count: zorunlu grupta tam bu kadar, isteğe bağlı grupta en çok bu kadar seçilir. product_id: kombo parçası, kendi reçetesiyle stoktan düşer.
+    const count = g.multi === true && g.count ? int(g.count, 1, g.choices.length, 'seçim adedi') : null;
     return {
-      name: text(g.name, 40, 'seçenek grubu adı'), required: g.required === true, multi: g.multi === true,
-      choices: g.choices.map((c) => ({ name: text(c?.name, 40, 'seçenek adı'), price: int(c.price, 0, 10_000_000, 'seçenek fiyatı'),
-        ...(c.factor != null && c.factor !== 1 && { factor: factor(c.factor) }) })),
+      name: text(g.name, 40, 'seçenek grubu adı'), required: g.required === true, multi: g.multi === true, ...(count && { count }),
+      choices: g.choices.map((c) => ({ name: text(c?.name, 80, 'seçenek adı'), price: int(c.price, 0, 10_000_000, 'seçenek fiyatı'),
+        ...(c.product_id && { product_id: uuid(c.product_id) }), ...(c.factor != null && c.factor !== 1 && { factor: factor(c.factor) }) })),
     };
   });
 }
+const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 const uniqueName = (message) => (err) => { throw err.code === '23505' ? new HttpError(409, message) : err; };
 const mustExist = (r, what) => { if (!r.rows[0]) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
 
@@ -26,32 +29,38 @@ export function mountAdmin(app, db) {
   // Menü --------------------------------------------------------------------
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
-      db.query('select id, name, name_en, printer_id from categories order by sort, name'),
-      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, (select hash from product_images where product_id = products.id) image from products order by name'),
+      db.query('select id, name, name_en, printer_id, course from categories order by sort, name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, barcode, unit, channel, takeaway_price, remaining, (select hash from product_images where product_id = products.id) image from products order by name'),
     ]);
     res.json({ categories: categories.rows, products: products.rows });
   });
   const printerExists = async (id) => { if (id && !(await db.query('select 1 from printers where id = $1', [id])).rowCount) throw new HttpError(400, 'Yazıcı bulunamadı'); return id; };
   app.post('/api/categories', need('menu'), async (req, res) => {
     res.status(201).json((await db.query(
-      'insert into categories(name, printer_id, name_en, sort) values ($1, $2, $3, (select coalesce(max(sort), 0) + 1 from categories)) returning id',
-      [text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false)])).rows[0]);
+      'insert into categories(name, printer_id, name_en, course, sort) values ($1, $2, $3, $4, (select coalesce(max(sort), 0) + 1 from categories)) returning id',
+      [text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false), int(req.body.course ?? 1, 1, 5, 'servis sırası')])).rows[0]);
   });
   app.put('/api/categories/:id', need('menu'), async (req, res) => {
-    res.json(mustExist(await db.query('update categories set name = $2, printer_id = $3, name_en = $4 where id = $1 returning id',
-      [uuid(req.params.id), text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false)]), 'Kategori'));
+    res.json(mustExist(await db.query('update categories set name = $2, printer_id = $3, name_en = $4, course = $5 where id = $1 returning id',
+      [uuid(req.params.id), text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id)), text(req.body.name_en, 60, 'İngilizce ad', false), int(req.body.course ?? 1, 1, 5, 'servis sırası')]), 'Kategori'));
   });
   const saveProduct = async (req, id) => {
     const b = req.body ?? {};
     const f = [uuid(b.category_id), text(b.name, 80, 'ürün adı'), int(b.price, 0, 10_000_000, 'fiyat'), int(b.vat_rate, 0, 100, 'KDV oranı'),
-      b.active !== false, JSON.stringify(parseOptions(b.options ?? [])), text(b.name_en, 80, 'İngilizce ad', false), text(b.description, 300, 'açıklama', false), text(b.description_en, 300, 'İngilizce açıklama', false)];
+      b.active !== false, JSON.stringify(parseOptions(b.options ?? [])), text(b.name_en, 80, 'İngilizce ad', false), text(b.description, 300, 'açıklama', false), text(b.description_en, 300, 'İngilizce açıklama', false),
+      text(b.barcode, 30, 'barkod', false) || null, b.unit === 'kg' ? 'kg' : 'adet', ['table', 'takeaway'].includes(b.channel) ? b.channel : 'all', b.takeaway_price == null ? null : int(b.takeaway_price, 0, 10_000_000, 'paket fiyatı')];
+    for (const x of JSON.parse(f[5]).flatMap((g) => g.choices)) {
+      if (!x.product_id) continue;
+      if (x.product_id === id) throw new HttpError(400, 'Ürün kendi menüsünün parçası olamaz');
+      if (!(await db.query('select 1 from products where id = $1', [x.product_id])).rowCount) throw new HttpError(400, `Menü parçası bulunamadı: ${x.name}`);
+    }
     if (!(await db.query('select 1 from categories where id = $1', [f[0]])).rowCount) throw new HttpError(400, 'Kategori bulunamadı');
     return withTx(db, async (c) => {
-      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *', f)).rows[0];
+      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options, name_en, description, description_en, barcode, unit, channel, takeaway_price) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *', f)).rows[0];
       const old = mustExist(await c.query('select price from products where id = $1 for update', [id]), 'Ürün');
       if (old.price !== f[2]) await audit(c, req, 'price_change', null, { product: f[1], from: old.price, to: f[2] });
-      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6, name_en = $7, description = $8, description_en = $9 where id = $10 returning *', [...f, id])).rows[0];
-    });
+      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6, name_en = $7, description = $8, description_en = $9, barcode = $10, unit = $11, channel = $12, takeaway_price = $13 where id = $14 returning *', [...f, id])).rows[0];
+    }).catch(uniqueName('Bu barkod başka bir üründe kayıtlı'));
   };
   app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));
   app.put('/api/products/:id', need('menu'), async (req, res) => res.json(await saveProduct(req, uuid(req.params.id))));
@@ -64,7 +73,13 @@ export function mountAdmin(app, db) {
     res.json({ ok: true });
   });
   app.post('/api/products/:id/sold-out', need('order'), async (req, res) => res.json(mustExist(
-    await db.query('update products set sold_out = $2 where id = $1 returning id', [uuid(req.params.id), req.body?.sold_out === true]), 'Ürün')));
+    await db.query('update products set sold_out = $2, remaining = null where id = $1 returning id', [uuid(req.params.id), req.body?.sold_out === true]), 'Ürün')));
+
+  // Geri sayım: kalan porsiyon satıldıkça azalır, bitince ürün tükendi olur. null kapatır.
+  app.post('/api/products/:id/remaining', need('order'), async (req, res) => {
+    const n = req.body?.remaining == null ? null : int(req.body.remaining, 0, 100_000, 'kalan porsiyon');
+    res.json(mustExist(await db.query('update products set remaining = $2::int, sold_out = coalesce($2::int = 0, false) where id = $1 returning id', [uuid(req.params.id), n]), 'Ürün'));
+  });
 
   // Masalar -------------------------------------------------------------------
   app.post('/api/dining-tables', need('tables'), async (req, res) => {
@@ -96,7 +111,7 @@ export function mountAdmin(app, db) {
     const [users, roles, printers, settings] = await Promise.all([
       db.query('select id, name, role_id, active, is_courier from users order by active desc, name'),
       db.query('select id, name, is_owner, permissions, discount_limit from roles order by is_owner desc, name'),
-      db.query('select id, name, host, port, width, active from printers order by name'), getSettings(db),
+      db.query('select id, name, host, port, width, active, per_item from printers order by name'), getSettings(db),
     ]);
     res.json({ users: users.rows, roles: roles.rows, printers: printers.rows, settings, permissions: PERMISSIONS });
   });
@@ -173,6 +188,14 @@ export function mountAdmin(app, db) {
       fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
+      ask_guests: b.ask_guests === true, serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
+      online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,
+      cancel_printer_id: await printerExists(optUuid(b.cancel_printer_id)),
+      auto_delivered_minutes: int(b.auto_delivered_minutes, 0, 600, 'otomatik teslim süresi'),
+      scale_prefix: /^2\d$/.test(b.scale_prefix) ? b.scale_prefix : DEFAULT_SETTINGS.scale_prefix,
+      currencies: list(b.currencies, 6).map((x) => { if (!/^[A-Z]{3}$/.test(x?.code ?? '') || x.code === 'TRY') throw new HttpError(400, 'Döviz kodu EUR gibi üç harf olmalı'); return { code: x.code, rate: int(x.rate, 1, 10_000_000, 'kur') }; }),
+      loyalty_tiers: list(b.loyalty_tiers, 6).map((x) => ({ name: text(x?.name, 30, 'seviye adı'), min: int(x.min, 0, 2_000_000_000, 'seviye sınırı'), percent: int(x.percent, 0, 50, 'puan oranı') })).sort((x, y) => x.min - y.min),
+      stamp_every: int(b.stamp_every, 0, 100, 'damga sayısı'), stamp_category_id: optUuid(b.stamp_category_id),
     };
     await withTx(db, async (c) => {
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -188,12 +211,12 @@ export function mountAdmin(app, db) {
     const host = text(b.host, 100, 'yazıcı adresi');
     if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new HttpError(400, 'Yazıcı adresi 192.168.1.50 gibi olmalı');
     if (![32, 42, 48].includes(b.width)) throw new HttpError(400, 'Geçersiz kağıt genişliği');
-    return [text(b.name, 40, 'yazıcı adı'), host, int(b.port, 1, 65535, 'port'), b.width, b.active !== false];
+    return [text(b.name, 40, 'yazıcı adı'), host, int(b.port, 1, 65535, 'port'), b.width, b.active !== false, b.per_item === true];
   };
   app.post('/api/printers', ownerOnly, async (req, res) => res.status(201).json((await db.query(
-    'insert into printers(name, host, port, width, active) values ($1, $2, $3, $4, $5) returning id', printerFields(req.body))).rows[0]));
+    'insert into printers(name, host, port, width, active, per_item) values ($1, $2, $3, $4, $5, $6) returning id', printerFields(req.body))).rows[0]));
   app.put('/api/printers/:id', ownerOnly, async (req, res) => res.json(mustExist(await db.query(
-    'update printers set name = $1, host = $2, port = $3, width = $4, active = $5 where id = $6 returning id', [...printerFields(req.body), uuid(req.params.id)]), 'Yazıcı')));
+    'update printers set name = $1, host = $2, port = $3, width = $4, active = $5, per_item = $6 where id = $7 returning id', [...printerFields(req.body), uuid(req.params.id)]), 'Yazıcı')));
   app.post('/api/printers/:id/test', ownerOnly, async (req, res) => {
     const p = mustExist(await db.query('select * from printers where id = $1', [uuid(req.params.id)]), 'Yazıcı');
     await queuePrint(db, p.id, 'Deneme fişi', [{ t: 'DENEME', big: true, center: true }, { t: p.name, center: true }, { hr: true }, { t: 'ığüşöç İĞÜŞÖÇ', r: '12,50 TL' }]);

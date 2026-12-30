@@ -142,3 +142,8 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; }
 #help { color: inherit; padding: 10px 6px; }
 #toast { white-space: pre-line; }
 #fiscal { background: var(--danger); }
+#ready { background: var(--main); }
+.count { margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #b4501b; color: #fff; font-size: 13px; }
+.menu > input { flex: none; }
+.week button { width: 100%; padding: 6px 4px; font-size: 14px; white-space: nowrap; } .week td { padding: 3px; }
+summary::before { content: "▸"; margin-right: 8px; color: var(--main); } details[open] > summary::before { content: "▾"; }

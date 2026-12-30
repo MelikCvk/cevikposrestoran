@@ -53,17 +53,22 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 
 | Alan | Neler var |
 |---|---|
-| Satış | Masa, gel-al, paket; porsiyon/ekstra, not, tutarla veya ürün seçerek bölme, taşıma, birleştirme, indirim, ikram, iptal, tükendi |
-| Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan; iade ve düzeltme |
-| Yasal belge | Beko X30TR/300TR yazarkasa, Nilvera üzerinden e-Fatura ve e-Arşiv |
-| Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi |
+| Satış | Masa, gel-al, paket; porsiyon/ekstra, not, tutarla veya ürün seçerek bölme, taşıma, birleştirme, indirim, ikram, iptal, tükendi, kalan porsiyon, arama, barkod, terazi etiketi, kiloyla satış, menü (kombo), servis sırası ve marş, kanala göre fiyat |
+| Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan, kupon, döviz, önceden yüklenen kart; iade ve düzeltme |
+| Yasal belge | Beko X30TR/300TR yazarkasa, Nilvera üzerinden e-Fatura, e-Arşiv ve e-Adisyon |
+| Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi, garsona hazır bildirimi |
+| Salon ekranları | `http://KASA-IP:3000/ekran/`: gel-al numaraları, menü, müşteri ekranı. **Ayarlar > Servis** bölümünden açılır |
 | Paket | Müşteri ve adres kaydı, kurye ve kurye hesabı, teslimat durumu, haritada adres, arayan ekranı, Vigo kuryesi çağırma |
-| Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, geçmiş, rezervasyon, etkinlik/catering teklifi ve kapora |
+| Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, seviye, damga kartı, doğum günü listesi, geçmiş, rezervasyon (web talebi ve bekleme listesi dahil), etkinlik/catering teklifi ve kapora |
 | Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, Yemeksepeti, GetirYemek, Trendyol Go, diğerleri için sipariş API'si |
-| Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı |
+| Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı, yarı mamul üretimi, parçalama, sipariş önerisi, şubeler arası sevkiyat |
+| Alış ve gider | Tedarikçi hesabı, alış ve iade faturası, gider, kâr zarar özeti |
+| Personel | Vardiya planı, puantaj, avans, demirbaş ve zimmet, kontrol listesi. Bordro değildir |
 | Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
 | Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, borç/alacak denk yevmiye fişi, yazarkasa fişi işlenmeyen adisyonlar |
-| Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
+| Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı, duyuru, kampanya ve kupon gönderme, menü kopyalama, denetim, müşteri puanı, destek talebi, franchise bedeli |
+
+RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastirma.md`
 
 ### Satış ve destek için
 
@@ -92,6 +97,7 @@ Hepsi kasada **Ayarlar** ekranındadır. Anahtarlar yalnız o bilgisayarda (ve y
 
 - **Yazarkasa:** [Token başvurusu](https://developer.tokeninc.com/token-developer-portal-1/partner-and-isyeri-basvuru-sureci/surec-bilgilendirmesi) ve [test onayı](https://developer.tokeninc.com/token-developer-portal-1/x-platform/token-x-connect-wire/test-and-onay/test-surecimiz) gerekir. Token'ın verdiği 64 bit dosyaları `C:\ProgramData\CevikPOS\yazarkasa` klasörüne kopyalayın, cihazda **TokenX Connect (Kablolu)** ekranını açın. "Deneme cihazı" gerçek fiş basmaz.
 - **e-Fatura:** [Nilvera](https://developer.nilvera.com/) üyeliği ve API anahtarı gerekir. Hesap kapanınca **Kasa > Fatura kes**. Alıcı mükellefse e-Fatura, değilse e-Arşiv kesilir. İnternet yoksa sırada bekler. Aynı satışa hem fiş hem fatura kesilmez; yazarkasa bağlıysa ödeme alırken **Fatura kesilecek** işaretlenir.
+- **e-Adisyon:** Nilvera ayarında adisyon serisi yazılınca masa hesabı kapandıkça gönderilir. Zorunluluk GİB bildirimiyle başlar; açmadan önce mali müşavire sorun.
 - **Vigo:** [Vigo iş ortaklığı](https://developers.vigo.ist/docs) ve onaylı alım noktası gerekir. Paket ekranında **Vigo çağır**.
 - **Yevmiye fişi:** Raporlar ekranından CSV iner; hesap kodlarını muhasebeciniz söyler (**Hesap kodları**). Muhasebe programına Excel aktarımıyla alınır. Veresiye tahsilatı ve kapora da dosyadadır; ikisi de Veresiye hesabına alacak yazılır, muhasebeci kaporayı isterse avans hesabına aktarır.
 
@@ -109,6 +115,14 @@ GET  /api/integration/menu                → fiyat ve tükenen ürünler (sold_
 ```
 
 Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir; porsiyonu zorunlu üründe ilk seçenek alınır, seçim ayrıntısını `note` alanına yazın.
+
+### Satış verisi API'si
+
+Panelde şubeye **Satış verisi** anahtarı oluşturun. Muhasebe veya rapor yazılımı bir iş gününü okur; anahtar başka bir şeye izin vermez.
+
+```
+GET /api/data/sales?day=2026-01-31      Authorization: Bearer rd_...
+```
 
 ## Geliştirme
 
@@ -134,7 +148,7 @@ npm test
 - Tutarlar kuruş cinsinden tam sayıdır. İş günü saat 05:00'te döner.
 - Satış kaydı silinmez. İade, eksi tutarlı ayrı bir satırdır.
 - Her değişiklik satışla aynı işlemde `outbox` kuyruğuna yazılır. Merkez tekrar gelen kaydı çoğaltmaz, eskiyle yeniyi ezmez. Günde bir kez son 7 günün tahsilatı karşılaştırılır.
-- Müşteri adı, telefonu, adresi ve PIN bilgisi satış aktarımıyla merkeze gitmez. Web ve platform siparişindeki müşteri bilgisi, kasa siparişi işleyince merkezden silinir.
+- Müşteri adı, telefonu, adresi ve PIN bilgisi satış aktarımıyla merkeze gitmez. Web ve platform siparişi ile web rezervasyonundaki müşteri bilgisi, kasa kaydı alınca merkezden silinir. Değerlendirmede yazılan iletişim bilgisi, 6 ay geçtikten sonra gelen ilk değerlendirmede silinir.
 - `migrations/` altındaki yayınlanmış dosya **değiştirilmez**, yenisi eklenir.
 
 ## Canlı kullanımdan önce

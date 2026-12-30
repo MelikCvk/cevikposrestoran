@@ -8,7 +8,7 @@ const dailyTotals = (db, from, to) => Promise.all([
       select o.business_day as day, i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
       from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
     group by 1, 2 order by 1, 2`, [from, to]),
-  db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
+  db.query(`select business_day::text as day, method, case when method = 'cash' then '' else coalesce(detail, '') end detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
 // Veresiye tahsilatı ve kapora: satış değildir, müşteri hesabına alacak yazılır.
 const dailyLedger = (db, from, to) => db.query(`select day::text, method, note, -sum(amount)::float8 total from (
     select ((created_at at time zone 'Europe/Istanbul') - interval '5 hours')::date as day, method, case when note in ('Kapora', 'Kapora iadesi') then note else 'Veresiye tahsilatı' end note, amount

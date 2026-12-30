@@ -1,23 +1,25 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
 import { editFiscal } from './fiscal.js';
 import { editInvoicing, editCourier, editCaller } from './invoices.js';
-import { campaignPanel, printQrCodes, backupPanel } from './modules.js';
+import { campaignPanel, voucherPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
 const edit = (label, onclick) => h('button', { 'aria-label': `${label} düzenle`, onclick }, 'Düzenle');
 const head = (title, ...buttons) => h('div', { class: 'spread head' }, h('h2', {}, title), h('div', { class: 'row wrap' }, buttons));
 
-// Seçenekler satır satır yazılır: "Porsiyon*: Tam, Bir buçuk +150" (* zorunlu, + birden çok seçim)
-const optionsToText = (groups) => groups.map((g) => `${g.name}${g.required ? '*' : ''}${g.multi ? '+' : ''}: ${g.choices.map((c) => c.name + (c.price ? ` +${plain(c.price).replace(',00', '').replace(',', '.')}` : '') + (c.factor ? ` x${c.factor}` : '')).join(', ')}`).join('\n');
-function textToOptions(t) {
+// Seçenekler satır satır yazılır: "Porsiyon*: Tam, Bir buçuk +150" (* zorunlu, + birden çok seçim, +2 iki seçim). @Ayran: menü parçası, kendi stoğundan düşer.
+const optionsToText = (groups) => groups.map((g) => `${g.name}${g.required ? '*' : ''}${g.multi ? '+' : ''}${g.count ?? ''}: ${g.choices.map((c) => (c.product_id ? '@' : '') + c.name + (c.price ? ` +${plain(c.price).replace(',00', '').replace(',', '.')}` : '') + (c.factor ? ` x${c.factor}` : '')).join(', ')}`).join('\n');
+function textToOptions(t, products) {
   return t.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
-    const m = /^([^:*+]+?)\s*([*+]*)\s*:\s*(.+)$/.exec(line);
+    const m = /^([^:*+]+?)\s*([*+]*)(\d*)\s*:\s*(.+)$/.exec(line);
     if (!m) throw new Error(`Seçenek satırı anlaşılamadı: ${line}`);
-    return { name: m[1], required: m[2].includes('*'), multi: m[2].includes('+'), choices: m[3].split(',').map((c) => {
-      const [, name, price, factor] = /^(.*?)(?:\s*\+\s*([\d.]+))?(?:\s+x([\d.]+))?$/.exec(c.trim());
+    return { name: m[1], required: m[2].includes('*'), multi: m[2].includes('+'), ...(m[3] && { count: Number(m[3]) }), choices: m[4].split(',').map((c) => {
+      let [, name, price, factor] = /^(.*?)(?:\s*\+\s*([\d.]+))?(?:\s+x([\d.]+))?$/.exec(c.trim());
       const kurus = price ? parseTl(price) : 0;
       if (!name || kurus === null) throw new Error(`Seçenek anlaşılamadı: ${c}`);
-      return { name, price: kurus, ...(factor && { factor: Number(factor) }) };
+      let part;
+      if (name.startsWith('@')) { name = name.slice(1).trim(); part = products.find((p) => p.active && p.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr')); if (!part) throw new Error(`Menü parçası bulunamadı: ${name}. Ürün adını aynen yazın.`); name = part.name; }
+      return { name, price: kurus, ...(part && { product_id: part.id }), ...(factor && { factor: Number(factor) }) };
     }) };
   });
 }
@@ -49,10 +51,10 @@ function importMenu(ui) {
 }
 
 export async function loadMenu() {
-  const [menu, admin, campaigns] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns')]);
-  return { ...menu, campaigns, printers: admin?.printers ?? null };
+  const [menu, admin, campaigns, vouchers] = await Promise.all([api('/menu'), state.user.is_owner ? api('/admin') : null, api('/campaigns'), api('/vouchers')]);
+  return { ...menu, campaigns, vouchers, printers: admin?.printers ?? null };
 }
-export function renderMenu({ categories, products, printers, campaigns }, ui) {
+export function renderMenu({ categories, products, printers, campaigns, vouchers }, ui) {
   const editProduct = (p) => {
     const name = text(p?.name, { maxlength: 80 });
     const price = text(p ? plain(p.price) : '', { inputmode: 'decimal' });
@@ -60,14 +62,16 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     const vat = select([...new Set([1, 10, 20, p?.vat_rate ?? 10])].map((v) => [String(v), `%${v}`]), String(p?.vat_rate ?? 10));
     const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150 x1.5\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
     const nameEn = text(p?.name_en, { maxlength: 80, required: false }); const desc = text(p?.description, { maxlength: 300, required: false }); const descEn = text(p?.description_en, { maxlength: 300, required: false });
-    const active = check('Satışta', p?.active ?? true);
+    const active = check('Satışta', p?.active ?? true); const barcode = text(p?.barcode ?? '', { maxlength: 30, required: false }); const unit = select([['adet', 'Adet / porsiyon'], ['kg', 'Tartılı (fiyat 1 kg için)']], p?.unit ?? 'adet');
+    const channel = select([['all', 'Her yerde'], ['table', 'Yalnızca masada'], ['takeaway', 'Yalnızca paket ve gel-al']], p?.channel ?? 'all'); const outside = text(p?.takeaway_price == null ? '' : plain(p.takeaway_price), { inputmode: 'decimal', required: false, placeholder: 'Boş = aynı fiyat' });
     const photo = h('input', { type: 'file', accept: 'image/*' }); const noPhoto = check('Fotoğrafı kaldır', false);
     formDialog(p ? 'Ürünü düzenle' : 'Yeni ürün', [field('Ad', name), field('Fiyat (KDV dahil, TL)', price), field('Kategori', cat), field('KDV', vat),
-      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın.'),
+      h('details', {}, h('summary', {}, 'Barkod, tartı, satış kanalı'), h('div', { class: 'stack' }, field('Satış birimi', unit), field('Barkod (tartılı üründe terazideki ürün kodu)', barcode), field('Nerede satılır', channel), field('Paket ve gel-al fiyatı (TL)', outside))),
+      field('Porsiyon ve ekstralar', options), h('p', { class: 'muted' }, 'Her satır bir grup. Addan sonra * zorunlu, + birden çok seçim demek. Fiyat farkını +150, stoktan düşme katsayısını x1.5 gibi yazın. Menü yaparken adet belirtin ve ürünü @ ile seçin: “İçecek*: @Ayran, @Kola” ya da iki seçim için “Meze*+2: @Haydari, @Acılı ezme”.'),
       field('Açıklama ve alerjenler (QR menüde görünür)', desc), field('İngilizce ad', nameEn), field('İngilizce açıklama', descEn),
       p?.image ? h('img', { src: `/api/public/images/${p.id}?v=${p.image}`, alt: '', style: 'width:120px;border-radius:8px' }) : null, field(p?.image ? 'Fotoğrafı değiştir' : 'Fotoğraf (QR menü ve kioskta görünür)', photo), p?.image ? noPhoto.el : null, active.el], async () => {
       const data = photo.files[0] ? await shrink(photo.files[0]) : p?.image && noPhoto.value ? null : undefined;
-      const saved = await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value), name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
+      const saved = await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value, products), barcode: barcode.value, unit: unit.value, channel: channel.value, takeaway_price: outside.value.trim() ? needTl(outside, 'Paket fiyatı') : null, name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
       if (data !== undefined) await api(`/products/${saved.id}/image`, { data }, 'PUT');
       ui.reload();
     });
@@ -76,8 +80,9 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     const name = text(c?.name, { maxlength: 60 });
     const nameEn = text(c?.name_en, { maxlength: 60, required: false });
     const printer = printers && select([['', 'Genel mutfak yazıcısı'], ...printers.map((p) => [p.id, p.name])], c?.printer_id ?? '');
-    formDialog(c ? 'Kategoriyi düzenle' : 'Yeni kategori', [field('Ad', name), field('İngilizce ad (QR menü)', nameEn), printer ? field('Sipariş fişi', printer) : null], async () => {
-      await api(c ? `/categories/${c.id}` : '/categories', { name: name.value, name_en: nameEn.value, printer_id: printer ? printer.value : c?.printer_id }, c ? 'PUT' : 'POST');
+    const course = select([1, 2, 3, 4, 5].map((n) => [String(n), n === 1 ? '1 (hemen)' : String(n)]), String(c?.course ?? 1));
+    formDialog(c ? 'Kategoriyi düzenle' : 'Yeni kategori', [field('Ad', name), field('İngilizce ad (QR menü)', nameEn), printer ? field('Sipariş fişi', printer) : null, field('Servis sırası (sonraki servisler “Marş ver” ile hazırlanır)', course)], async () => {
+      await api(c ? `/categories/${c.id}` : '/categories', { name: name.value, name_en: nameEn.value, printer_id: printer ? printer.value : c?.printer_id, course: Number(course.value) }, c ? 'PUT' : 'POST');
       ui.reload();
     });
   };
@@ -87,8 +92,8 @@ export function renderMenu({ categories, products, printers, campaigns }, ui) {
     ...categories.map((c) => h('section', { class: 'panel scroll' }, head(c.name, edit(c.name, () => editCategory(c))), h('table', {},
       products.filter((p) => p.category_id === c.id).map((p) => h('tr', {},
         h('td', {}, p.name, p.active ? null : h('span', { class: 'muted' }, ' (satışta değil)'), p.sold_out ? h('span', { class: 'bad' }, ' tükendi') : null, p.options.length ? h('div', { class: 'muted' }, p.options.map((g) => g.name).join(', ')) : null),
-        h('td', { class: 'num' }, tl(p.price)), h('td', { class: 'num' }, edit(p.name, () => editProduct(p)))))))),
-    campaignPanel(campaigns, categories, ui),
+        h('td', { class: 'num' }, `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`, p.takeaway_price == null ? null : h('div', { class: 'muted' }, `paket ${tl(p.takeaway_price)}`)), h('td', { class: 'num' }, edit(p.name, () => editProduct(p)))))))),
+    campaignPanel(campaigns, categories, ui), voucherPanel(vouchers, ui),
   ];
 }
 
@@ -125,9 +130,9 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
       const host = text(p?.host, { placeholder: '192.168.1.50' });
       const port = text(String(p?.port ?? 9100), { type: 'number', min: 1, max: 65535 });
       const width = select([['42', '80 mm (42 karakter)'], ['48', '80 mm (48 karakter)'], ['32', '58 mm (32 karakter)']], String(p?.width ?? 42));
-      const active = check('Kullanımda', p?.active ?? true);
-      formDialog(p ? 'Yazıcıyı düzenle' : 'Yeni yazıcı', [field('Ad', name), field('IP adresi', host), field('Port', port), field('Kağıt', width), active.el],
-        () => save(p ? `/printers/${p.id}` : '/printers', { name: name.value, host: host.value, port: Number(port.value), width: Number(width.value), active: active.value }, p ? 'PUT' : 'POST'));
+      const active = check('Kullanımda', p?.active ?? true); const each = check('Her ürünü ayrı bas (etiket yazıcısı)', p?.per_item ?? false);
+      formDialog(p ? 'Yazıcıyı düzenle' : 'Yeni yazıcı', [field('Ad', name), field('IP adresi', host), field('Port', port), field('Kağıt', width), each.el, active.el],
+        () => save(p ? `/printers/${p.id}` : '/printers', { name: name.value, host: host.value, port: Number(port.value), width: Number(width.value), active: active.value, per_item: each.value }, p ? 'PUT' : 'POST'));
     };
     const editGeneral = () => {
       const name = text(s.restaurant_name, { maxlength: 80 });
@@ -137,25 +142,48 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
       const none = ['', 'Yok'];
       const kitchen = select([none, ...printers.map((p) => [p.id, p.name])], s.kitchen_printer_id ?? '');
       const receipt = select([['', 'Bilgisayarın kendi yazıcısı'], ...printers.map((p) => [p.id, p.name])], s.receipt_printer_id ?? '');
-      const loyalty = text(String(s.loyalty_percent), { type: 'number', min: 0, max: 50 });
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
       const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
       const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
       const dir2 = text(s.backup_dir2, { maxlength: 200, required: false, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Müşteriye kazandırılan puan (% , 0 = kapalı)', loyalty), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
-          loyalty_percent: Number(loyalty.value), backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
+          backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
         ui.reload();
       });
     };
+    const put = async (body) => { state.settings = await api('/settings', body, 'PUT'); ui.reload(); };
+    const editService = () => {
+      const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const rez = check('Web menüden rezervasyon talebi alınsın', s.online_reservations); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
+      const cancel = select([['', 'Basılmasın'], ...printers.map((p) => [p.id, p.name])], s.cancel_printer_id ?? ''); const auto = text(String(s.auto_delivered_minutes), { type: 'number', min: 0, max: 600 }); const scale = text(s.scale_prefix, { maxlength: 2, pattern: '2[0-9]' });
+      const money = h('textarea', { rows: 3, placeholder: 'EUR 50\nUSD 43,20' }, s.currencies.map((c) => `${c.code} ${plain(c.rate)}`).join('\n'));
+      formDialog('Servis ayarları', [guests.el, serve.el, display.el, rez.el, survey.el, field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
+        await put({ ask_guests: guests.value, serve_tracking: serve.value, display_enabled: display.value, online_reservations: rez.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
+          currencies: money.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const [code, rate] = x.split(/\s+/); const k = parseTl(rate ?? ''); if (!k) throw new Error(`Kur anlaşılamadı: ${x}`); return { code: code.toUpperCase(), rate: k }; }) });
+      });
+    };
+    const editLoyalty = guard(async () => {
+      const { categories } = await api('/menu'); const pct = text(String(s.loyalty_percent), { type: 'number', min: 0, max: 50 });
+      const tiers = h('textarea', { rows: 3, placeholder: 'Gümüş 10000 3\nAltın 50000 5' }, s.loyalty_tiers.map((t) => `${t.name} ${plain(t.min).replace(',00', '')} ${t.percent}`).join('\n'));
+      const every = text(String(s.stamp_every), { type: 'number', min: 0, max: 100 }); const cat = select([['', 'Seçin'], ...categories.map((c) => [c.id, c.name])], s.stamp_category_id ?? '');
+      formDialog('Sadakat', [field('Kazandırılan puan (%, 0 = kapalı)', pct), field('Seviyeler (her satıra: ad, yıllık harcama TL, puan %)', tiers), field('Damga kartı: kaç üründe bir ikram (0 = kapalı)', every), field('Damga hangi kategoride', cat)], async () => {
+        if (Number(every.value) && !cat.value) throw new Error('Damga için kategori seçin');
+        await put({ loyalty_percent: Number(pct.value), stamp_every: Number(every.value), stamp_category_id: cat.value || null, loyalty_tiers: tiers.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(.+?)\s+([\d.,]+)\s+(\d+)$/.exec(x); const min = m && parseTl(m[2]); if (!m || min === null) throw new Error(`Seviye anlaşılamadı: ${x}`); return { name: m[1], min, percent: Number(m[3]) }; }) });
+      });
+    });
+    const support = guard(async () => { const list = await api('/support'); const body = h('textarea', { rows: 5, required: true, maxlength: 2000 });
+      formDialog('Destek', [field('Sorununuzu yazın', body), list.length ? h('div', { class: 'stack' }, h('b', {}, 'Önceki talepler'), list.slice(0, 5).map((x) => h('p', { class: 'muted' }, `${x.body.slice(0, 120)}${x.sent ? '' : ' (internet gelince gönderilecek)'}`))) : null], async () => { await api('/support', { body: body.value }); toast('Talebiniz kaydedildi. Yanıt Mesajlar düğmesine gelir.'); }, 'Gönder'); });
     const printerName = (id, empty) => printers.find((p) => p.id === id)?.name ?? empty;
     const count = (r, level) => Object.values(r.permissions).filter((v) => v === level).length;
     out.push(
       h('section', { class: 'panel' }, head('Genel', edit('Genel ayarlar', editGeneral)), h('p', {}, s.restaurant_name),
         h('p', { class: 'muted' }, `Otomatik kilit: ${s.auto_lock_minutes ? `${s.auto_lock_minutes} dakika` : 'kapalı'}. Mutfak yazıcısı: ${printerName(s.kitchen_printer_id, 'yok')}. Hesap fişi: ${printerName(s.receipt_printer_id, 'bilgisayarın kendi yazıcısı')}.`)),
+      h('section', { class: 'panel' }, head('Servis', h('a', { class: 'button', href: '/ekran/', target: '_blank' }, 'Salon ekranları'), edit('Servis ayarları', editService)), h('p', { class: 'muted' }, 'Kişi sayısı, garson bildirimi, salon ekranları, döviz, terazi barkodu, iptal fişi.')),
+      h('section', { class: 'panel' }, head('Sadakat', edit('Sadakat ayarları', editLoyalty)), h('p', { class: 'muted' }, 'Puan, müşteri seviyeleri ve damga kartı.')),
+      h('section', { class: 'panel' }, head('Destek', h('button', { onclick: support }, 'Destek iste')), h('p', { class: 'muted' }, 'Mesajınız satıcınıza gider.')),
       h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel' }, head('e-Fatura ve e-Arşiv', edit('e-Fatura ayarları', guard(() => editInvoicing(ui)))), h('p', { class: 'muted' }, 'Nilvera üzerinden, Kasa ekranındaki “Fatura kes” düğmesiyle kesilir.')),
       h('section', { class: 'panel' }, head('Kurye firması', edit('Kurye firması ayarları', guard(() => editCourier(ui)))), h('p', { class: 'muted' }, 'Kendi kuryeniz yoksa Paket ekranından Vigo kuryesi çağırılır.')),

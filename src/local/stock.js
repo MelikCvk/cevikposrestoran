@@ -2,7 +2,7 @@ import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { uuid, text, audit } from './lib.js';
 import { need } from './auth.js';
 
-const num = (v, min, label) => {
+export const num = (v, min, label) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > 1e9) throw new HttpError(400, `Geçersiz ${label}`);
   return Math.round(v * 1000) / 1000;
 };
@@ -11,11 +11,13 @@ const num = (v, min, label) => {
 // kilitlenir; iki masa aynı anda gönderilince kilitlenme olmaz.
 export async function consumeStock(c, items, userId) {
   if (!items.length) return;
+  // Kombo menünün seçilen parçaları kendi reçeteleriyle düşer. Tartılı ürünün reçetesi 1 kg içindir.
+  items = items.flatMap((i) => [i.weight ? { ...i, factor: i.weight / 1000 } : i, ...i.options.filter((o) => o.product_id).map((o) => ({ product_id: o.product_id, qty: i.qty, options: [] }))]);
   const { rows } = await c.query('select * from recipe_items where product_id = any($1::uuid[])', [items.map((i) => i.product_id)]);
   if (!rows.length) return;
   const use = new Map();
   for (const i of items) {
-    const factor = i.options.reduce((a, o) => a * (o.factor ?? 1), 1);
+    const factor = i.options.reduce((a, o) => a * (o.factor ?? 1), i.factor ?? 1);
     for (const r of rows.filter((x) => x.product_id === i.product_id)) {
       const key = `${r.ingredient_id}|${r.product_id}`;
       use.set(key, (use.get(key) ?? 0) + Number(r.qty) * i.qty * factor);
@@ -30,10 +32,21 @@ export async function consumeStock(c, items, userId) {
   }
 }
 
+// Tek malzemenin stok hareketi. total verilirse (giriş) ağırlıklı ortalama maliyet güncellenir.
+export async function moveStock(c, id, { kind, qty, total = null, note = '', user }) {
+  const i = (await c.query('select name, unit, stock::float s, avg_cost::float a from ingredients where id = $1 for update', [id])).rows[0];
+  if (!i) throw new HttpError(404, 'Malzeme bulunamadı');
+  const avg = total === null || qty <= 0 ? i.a : i.s > 0 ? (i.s * i.a + total) / (i.s + qty) : total / qty;
+  const cost = total === null || qty <= 0 ? i.a : total / qty;
+  await c.query('update ingredients set stock = stock + $2::numeric, avg_cost = $3 where id = $1', [id, qty.toFixed(3), avg.toFixed(4)]);
+  await c.query(`insert into stock_moves(ingredient_id, kind, qty, unit_cost, note, user_id, business_day) values ($1, $2, $3, $4, $5, $6, ${BUSINESS_DAY_SQL})`, [id, kind, qty.toFixed(3), cost.toFixed(4), note.slice(0, 200), user]);
+  return { name: i.name, unit: i.unit, cost };
+}
+
 export function mountStock(app, db) {
   app.get('/api/stock', need('stock'), async (req, res) => {
     const [ingredients, recipes, products, moves] = await Promise.all([
-      db.query('select id, name, unit, stock::float, min_stock::float, avg_cost::float, active from ingredients order by active desc, name'),
+      db.query('select id, name, unit, stock::float, min_stock::float, avg_cost::float, active, target_stock::float, batch_qty::float, supplier_id from ingredients order by active desc, name'),
       db.query('select product_id, ingredient_id, qty::float from recipe_items'),
       db.query(`select p.id, p.name, p.price, p.vat_rate, coalesce((select sum(r.qty * i.avg_cost) from recipe_items r join ingredients i on i.id = r.ingredient_id where r.product_id = p.id), 0)::float cost
         from products p where p.active order by p.name`),
@@ -77,11 +90,7 @@ export function mountStock(app, db) {
       const i = (await c.query('select *, stock::float s, avg_cost::float a from ingredients where id = $1 for update', [id])).rows[0];
       if (!i) throw new HttpError(404, 'Malzeme bulunamadı');
       const delta = kind === 'purchase' ? qty : kind === 'waste' ? -qty : qty - i.s;
-      // Ağırlıklı ortalama maliyet; stok eksideyse son alış fiyatı geçerli olur.
-      const cost = kind !== 'purchase' ? i.a : i.s > 0 ? (i.s * i.a + total) / (i.s + qty) : total / qty;
-      await c.query('update ingredients set stock = stock + $2::numeric, avg_cost = $3 where id = $1', [id, delta.toFixed(3), cost.toFixed(4)]);
-      await c.query(`insert into stock_moves(ingredient_id, kind, qty, unit_cost, note, user_id, business_day) values ($1, $2, $3, $4, $5, $6, ${BUSINESS_DAY_SQL})`,
-        [id, kind, delta.toFixed(3), (kind === 'purchase' ? total / qty : cost).toFixed(4), note, req.user.id]);
+      const { cost } = await moveStock(c, id, { kind, qty: delta, total: kind === 'purchase' ? total : null, note, user: req.user.id });
       if (kind !== 'purchase') await audit(c, req, `stock_${kind}`, null, { name: i.name, qty: delta, unit: i.unit, amount: Math.round(delta * cost), reason: note });
     });
     res.status(201).json({ ok: true });

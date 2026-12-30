@@ -48,6 +48,28 @@ export function createInvoices(db, { base } = {}) {
   const claim = async () => (await db.query(`update invoices i set tries = tries + 1, next_try_at = now() + interval '1 minute' from orders o where o.id = i.order_id and i.id =
       (select id from invoices where status = 'queued' and next_try_at <= now() order by created_at limit 1 for update skip locked)
     returning i.*, i.created_at issued_at, o.order_no::int`)).rows[0];
+  // e-Adisyon açıldıktan sonra kapanan masa adisyonları sıraya girer.
+  const billsOnce = async (c) => {
+    if (!c.series_eadisyon) return;
+    const { rows } = await db.query(`select o.id, o.total, u.name waiter from orders o left join users u on u.id = o.opened_by where o.type = 'table' and o.status = 'paid' and o.total > 0 and o.closed_at >= $1
+      and not exists (select 1 from ebills where order_id = o.id) order by o.closed_at limit 50`, [c.eadisyon_since]);
+    for (const o of rows) {
+      const items = (await db.query('select product_name, options, qty, unit_price, vat_rate, status from order_items where order_id = $1 order by created_at, id', [o.id])).rows;
+      let lines = []; let error = null; try { lines = invoiceLines(items, o.total); } catch (e) { error = e.message; }
+      await db.query(`insert into ebills(id, order_id, lines, total, test, waiter, status, error) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing`, [randomUUID(), o.id, JSON.stringify(lines), o.total, c.env === 'test', o.waiter ?? '', error ? 'failed' : 'queued', error]);
+    }
+    for (;;) {
+      const b = (await db.query(`update ebills e set tries = tries + 1, next_try_at = now() + interval '1 minute' from orders o where o.id = e.order_id and e.id = (select id from ebills where status = 'queued' and next_try_at <= now() order by created_at limit 1 for update skip locked)
+        returning e.*, o.order_no::int, o.table_name`)).rows[0];
+      if (!b) return;
+      if (b.test !== (c.env === 'test')) { await db.query(`update ebills set status = 'failed', error = 'Ortam değiştirildi, yeniden deneyin' where id = $1`, [b.id]); continue; }
+      try { await db.query(`update ebills set status = 'sent', number = $2, error = null where id = $1`, [b.id, await client(c).sendBill(b)]); } catch (e) {
+        if (!('permanent' in e)) console.error('e-Adisyon:', e);
+        await db.query(`update ebills set error = $2, status = case when $3 then 'failed' else status end, next_try_at = now() + make_interval(secs => least(900, 15 * power(2, least(tries, 6))::int)) where id = $1`, [b.id, e.message.slice(0, 300), e.permanent === true]);
+        if (!e.permanent) return;
+      }
+    }
+  };
   const tick = () => (running ??= (async () => {
     const c = await config(); if (!c) return;
     for (let inv; (inv = await claim());) {
@@ -61,9 +83,10 @@ export function createInvoices(db, { base } = {}) {
       } catch (e) {
         if (!('permanent' in e)) console.error('e-Fatura:', e);
         await db.query(`update invoices set error = $2, status = case when $3 then 'failed' else status end, next_try_at = now() + make_interval(secs => least(900, 15 * power(2, least(tries, 6))::int)) where id = $1`, [inv.id, e.message.slice(0, 300), e.permanent === true]);
-        if (!e.permanent) return;
+        if (!e.permanent) return billsOnce(c);
       }
     }
+    await billsOnce(c);
   })().finally(() => { running = null; }));
   const kick = () => tick().catch((e) => console.error('e-Fatura:', e.message));
   const VIEW = `select i.id, i.order_id, i.status, i.kind, i.number, i.error, i.test, i.total, i.customer, i.tries, i.created_at, o.order_no::int, o.table_name from invoices i join orders o on o.id = i.order_id`;
@@ -74,7 +97,7 @@ export function createInvoices(db, { base } = {}) {
     tick,
     start(ms = 15_000) { const t = setInterval(kick, ms); t.unref(); kick(); },
     mount(app) {
-      app.get('/api/efatura', ownerOnly, async (req, res) => { const c = await config(); res.json(c ? { enabled: true, env: c.env, series_efatura: c.series_efatura, series_earsiv: c.series_earsiv, company: c.company } : { enabled: false }); });
+      app.get('/api/efatura', ownerOnly, async (req, res) => { const c = await config(); res.json(c ? { enabled: true, env: c.env, series_efatura: c.series_efatura, series_earsiv: c.series_earsiv, series_eadisyon: c.series_eadisyon ?? '', company: c.company } : { enabled: false }); });
       app.put('/api/efatura', ownerOnly, async (req, res) => {
         if (req.body?.enabled === false) { await saveConfig(db, req, 'efatura', null); return res.json({ enabled: false }); }
         const old = await config(); const b = req.body ?? {};
@@ -82,6 +105,9 @@ export function createInvoices(db, { base } = {}) {
         // Test ve canlı anahtarı ayrıdır; ortam değişince yenisi istenir.
         c.api_key = secretField(b.api_key, old?.env === c.env ? old.api_key : '', 'API anahtarı');
         if (!SERIES.test(c.series_efatura) || !SERIES.test(c.series_earsiv)) throw new HttpError(400, 'Seri üç karakter olmalı (örneğin EFT)');
+        c.series_eadisyon = String(b.series_eadisyon ?? '').trim().toUpperCase();
+        if (c.series_eadisyon && !SERIES.test(c.series_eadisyon)) throw new HttpError(400, 'e-Adisyon serisi üç karakter olmalı, kullanmıyorsanız boş bırakın');
+        c.eadisyon_since = c.series_eadisyon ? (old?.series_eadisyon && old.eadisyon_since) || new Date().toISOString() : null;
         c.company = await outside(() => client(c).company());
         await saveConfig(db, req, 'efatura', c); kick();
         res.json({ enabled: true, company: c.company });
@@ -98,7 +124,14 @@ export function createInvoices(db, { base } = {}) {
       app.get('/api/invoices', need('payment'), async (req, res) => {
         const c = await config(); const day = await dayParam(db, req.query.day);
         const { rows } = await db.query(`${VIEW} where o.business_day = $1 or i.status in ('queued', 'failed') order by i.created_at desc limit 200`, [day]);
-        res.json({ enabled: !!c, test: c?.env === 'test', rows });
+        const bills = (await db.query(`select e.id, e.error, o.order_no::int, o.table_name from ebills e join orders o on o.id = e.order_id where e.status = 'failed' order by e.created_at desc limit 50`)).rows;
+        const waiting = (await db.query(`select count(*)::int n from ebills where status = 'queued'`)).rows[0].n;
+        res.json({ enabled: !!c, test: c?.env === 'test', rows, bills, bills_waiting: waiting });
+      });
+      app.post('/api/ebills/retry', need('payment'), async (req, res) => {
+        const c = await ready();
+        await db.query(`update ebills set status = 'queued', next_try_at = now(), test = $1 where status = 'failed' and jsonb_array_length(lines) > 0`, [c.env === 'test']);
+        kick(); res.json({ ok: true });
       });
       app.post('/api/orders/:id/invoice', need('payment'), async (req, res) => {
         const id = uuid(req.params.id); const c = await ready(); const customer = customerFields(req.body);

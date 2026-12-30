@@ -32,6 +32,18 @@ const EN = {
   "Kişisel verilerin korunması": "Privacy notice (Turkish)",
   "Sepet": "Order",
   "Sipariş alınamadı": "Order declined",
+  "Rezervasyon": "Book a table",
+  "Bizi değerlendirin": "Rate us",
+  "Tarih ve saat": "Date and time",
+  "Kişi sayısı": "Guests",
+  "Talep gönder": "Send request",
+  "Talebiniz iletildi. Restoran onaylamak için sizi arayacak.": "Request sent. The restaurant will call you to confirm.",
+  "Puanınız": "Your rating",
+  "Yorumunuz": "Your comment",
+  "İletişim (isteğe bağlı)": "Contact (optional)",
+  "Gönder": "Send",
+  "Teşekkür ederiz.": "Thank you.",
+  "Çok iyi": "Excellent", "İyi": "Good", "Orta": "Average", "Kötü": "Poor", "Çok kötü": "Very poor",
   "azalt": "less",
   "artır": "more"
 };
@@ -78,13 +90,14 @@ function render() {
     const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price))];
     return menu.modes.length && !p.sold_out ? h('button', { class: 'item', onclick: () => choose(p) }, inner) : h('div', { class: 'item' }, inner.filter(Boolean));
   }))));
+  $('extra').replaceChildren(...(slug ? [menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
   const n = cart.reduce((a, i) => a + i.qty, 0);
   $('cart').hidden = !n;
   $('cart').replaceChildren(h('button', { class: 'primary', onclick: checkout }, h('span', {}, `${t('Sepet')} (${n})`), h('span', { class: 'num' }, tl(total()))));
 }
 function choose(p) {
   dialog((close) => {
-    const inputs = p.options.flatMap((g, gi) => g.choices.map((c, ci) => ({ g: gi, at: [gi, ci], c, el: h('input', { type: g.multi ? 'checkbox' : 'radio', name: `g${gi}`, checked: g.required && !g.multi && ci === 0 }) })));
+    const inputs = p.options.flatMap((g, gi) => g.choices.map((c, ci) => ({ g: gi, at: [gi, ci], c, el: h('input', { type: g.multi ? 'checkbox' : 'radio', name: `g${gi}`, checked: g.required && !g.multi && !c.out && ci === g.choices.findIndex((x) => !x.out), disabled: c.out }) })));
     const note = h('input', { maxlength: 200, placeholder: t('Örn. soğansız') });
     const error = h('p', { class: 'error', role: 'alert' });
     return h('form', { onsubmit: (e) => {
@@ -92,13 +105,15 @@ function choose(p) {
       const picked = inputs.filter((x) => x.el.checked);
       const missing = p.options.find((g, gi) => g.required && !picked.some((x) => x.g === gi));
       if (missing) { error.textContent = en ? `Choose: ${missing.name}` : `${missing.name} seçin`; return; }
+      const wrong = p.options.find((g, gi) => { const k = picked.filter((x) => x.g === gi).length; return g.count && (g.required ? k !== g.count : k > g.count); });
+      if (wrong) { error.textContent = en ? `${wrong.name}: choose ${wrong.count}` : `${wrong.name}: ${wrong.count} seçim yapın`; return; }
       const options = picked.map((x) => x.at);
       const key = JSON.stringify([p.id, options, note.value.trim()]);
       const same = cart.find((i) => i.key === key);
       if (same) same.qty++; else cart.push({ key, product_id: p.id, name: nameOf(p), detail: picked.map((x) => x.c.name).join(', '), options, note: note.value.trim(), qty: 1, price: p.price + picked.reduce((a, x) => a + x.c.price, 0) });
       close(); render();
     } }, h('h2', { style: 'margin:0' }, nameOf(p)),
-    p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name), inputs.filter((x) => x.g === gi).map((x) => h('label', { class: 'check' }, x.el, x.c.name, x.c.price ? h('span', { class: 'muted' }, `+${tl(x.c.price)}`) : null)))),
+    p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name, g.count ? ` (${g.count})` : ''), inputs.filter((x) => x.g === gi).map((x) => h('label', { class: 'check' }, x.el, x.c.name, x.c.out ? t(' · Tükendi') : '', x.c.price ? h('span', { class: 'muted' }, `+${tl(x.c.price)}`) : null)))),
     h('label', {}, t('Not'), note), error, h('button', { class: 'primary' }, t('Sepete ekle')), h('button', { type: 'button', onclick: close }, t('Vazgeç')));
   });
 }
@@ -152,8 +167,29 @@ function track(id) {
     return h('div', { class: 'stack' }, h('h2', { style: 'margin:0' }, t('Sipariş durumu')), text, no, h('button', { class: 'primary', onclick: close }, t('Tamam')));
   });
 }
+// Gönderilen formdan sonra teşekkür yazısı gösterir.
+function sendForm(title, fields, button, path, body, done) {
+  dialog((close) => {
+    const error = h('p', { class: 'error', role: 'alert' }); const send = h('button', { class: 'primary' }, t(button));
+    const form = h('form', { onsubmit: async (e) => {
+      e.preventDefault(); send.disabled = true; error.textContent = '';
+      try { await api(path, body()); form.replaceChildren(h('p', { role: 'status' }, t(done)), h('button', { type: 'button', class: 'primary', onclick: close }, t('Tamam'))); } catch (x) { error.textContent = x.message; send.disabled = false; }
+    } }, h('h2', { style: 'margin:0' }, t(title)), fields.map(([l, el]) => h('label', {}, t(l), el)), error, send, h('button', { type: 'button', onclick: close }, t('Vazgeç')));
+    return form;
+  });
+}
+function reserve() {
+  const name = h('input', { maxlength: 60, autocomplete: 'name', required: true }); const phone = h('input', { type: 'tel', maxlength: 20, autocomplete: 'tel', required: true, placeholder: '5xx xxx xx xx' });
+  const at = h('input', { type: 'datetime-local', required: true }); const party = h('input', { type: 'number', min: 1, max: 50, value: 2, required: true }); const note = h('input', { maxlength: 300 });
+  sendForm('Rezervasyon', [['Adınız', name], ['Telefon', phone], ['Tarih ve saat', at], ['Kişi sayısı', party], ['Not', note]], 'Talep gönder', '/reservations',
+    () => ({ name: name.value, phone: phone.value, at: new Date(at.value).toISOString(), party: Number(party.value), note: note.value }), 'Talebiniz iletildi. Restoran onaylamak için sizi arayacak.');
+}
+function rate() {
+  const score = h('select', { style: 'min-height:46px' }, ['Çok iyi', 'İyi', 'Orta', 'Kötü', 'Çok kötü'].map((x, i) => h('option', { value: 5 - i }, t(x)))); const comment = h('textarea', { rows: 4, maxlength: 1000 }); const contact = h('input', { maxlength: 100 });
+  sendForm('Bizi değerlendirin', [['Puanınız', score], ['Yorumunuz', comment], ['İletişim (isteğe bağlı)', contact]], 'Gönder', '/feedback', () => ({ score: Number(score.value), comment: comment.value, contact: contact.value }), 'Teşekkür ederiz.');
+}
 async function load() {
-  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); } catch (e) { $('info').textContent = e.message; }
+  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); if (slug && new URLSearchParams(location.search).get('anket')) { history.replaceState(null, '', location.pathname); rate(); } } catch (e) { $('info').textContent = e.message; }
 }
 $('lang').addEventListener('click', () => { en = !en; localStorage.setItem('dil', en ? 'en' : 'tr'); render(); });
 load();

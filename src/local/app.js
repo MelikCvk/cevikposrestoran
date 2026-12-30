@@ -15,6 +15,11 @@ import { createFiscal } from './okc/index.js';
 import { createInvoices } from './efatura/index.js';
 import { createCourier } from './kurye/index.js';
 import { createCaller } from './arayan/index.js';
+import { mountLoyalty } from './sadakat.js';
+import { mountSupply } from './tedarik.js';
+import { mountStaff } from './personel.js';
+import { mountCentralLink } from './merkez.js';
+import { mountDisplay } from './ekran.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
 export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db) } = {}) {
@@ -25,6 +30,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   app.use('/kiosk', express.static(fileURLToPath(new URL('../shared/menu-page', import.meta.url))));
   app.get('/healthz', async (req, res) => { await db.query('select 1'); res.json({ ok: true, version: APP_VERSION }); });
   mountPublic(app, db);
+  mountDisplay(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
   mountOrders(app, db);
   mountCash(app, db);
@@ -34,8 +40,12 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   caller.mount(app);
   mountAdmin(app, db);
   mountMenuImport(app, db);
+  mountLoyalty(app, db);
   mountCustomers(app, db);
   mountStock(app, db);
+  mountSupply(app, db);
+  mountStaff(app, db);
+  mountCentralLink(app, db);
   mountReports(app, db);
   mountExtras(app, db);
   mountSystem(app, db);
@@ -48,11 +58,17 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
       db.query('select 1 from time_entries where user_id = $1 and out_at is null', [req.user.id]),
       db.query(`select count(*)::int n from fiscal_jobs where status = 'conflict'`),
     ]);
+    const settings = await getSettings(db);
+    // Yola çıkan paket, ayarlanan süre sonunda teslim edilmiş sayılır.
+    if (settings.auto_delivered_minutes) await db.query(`update orders set delivery_status = 'delivered', delivered_at = now() where delivery_status = 'on_way' and on_way_at < now() - make_interval(mins => $1)`, [settings.auto_delivered_minutes]);
+    const waiting = (await db.query(`select (select count(*)::int from messages where seen_at is null) messages, (select count(*)::int from transfers where direction = 'in' and status = 'pending') transfers,
+      (select count(*)::int from reservations where status = 'requested') reservation_requests,
+      (select count(*)::int from order_items i join orders o on o.id = i.order_id where $1 and i.kitchen_status = 'ready' and i.served_at is null and i.status in ('active', 'comp') and i.ready_at > now() - interval '3 hours' and o.type = 'table' and o.status in ('open', 'paid')) ready`, [settings.serve_tracking])).rows[0];
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
-    const until = req.user.is_owner ? (await getSettings(db)).paid_until : null;
+    const until = req.user.is_owner ? settings.paid_until : null;
     const days = until ? Math.ceil((Date.parse(`${until}T23:59:59+03:00`) - Date.now()) / 864e5) - 1 : null;
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

@@ -16,6 +16,7 @@ export const PERMISSIONS = {
   table_move: { label: 'Masa taşıma ve birleştirme', approvable: true },
   discount: { label: 'İndirim', approvable: true },
   comp: { label: 'İkram', approvable: true },
+  price: { label: 'Adisyonda fiyat değiştirme', approvable: true },
   payment: { label: 'Ödeme alma', approvable: false },
   refund: { label: 'Ödeme iadesi ve düzeltme', approvable: true },
   shift: { label: 'Kasa açma ve kapama', approvable: true },
@@ -25,6 +26,8 @@ export const PERMISSIONS = {
   customers: { label: 'Müşteri kayıtları', approvable: false },
   account: { label: 'Veresiye yazma', approvable: true },
   stock: { label: 'Stok ve reçete', approvable: false },
+  finance: { label: 'Tedarikçi, alış ve gider', approvable: false },
+  staff: { label: 'Personel, vardiya ve hakediş', approvable: false },
   reports: { label: 'Raporları görme', approvable: false },
 };
 export const levelOf = (user, key) => (user.is_owner ? 'allow' : user.permissions[key] ?? 'deny');

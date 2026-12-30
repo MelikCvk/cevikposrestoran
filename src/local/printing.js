@@ -1,9 +1,11 @@
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
+import QRCode from 'qrcode';
 
 export const tl = (k) => `${(k / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
 const time = (d) => new Date(d).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
 const optionText = (i) => i.options.map((o) => o.name).join(', ');
+const nameOf = (i) => (i.weight ? `${i.product_name} ${(i.weight / 1000).toFixed(3).replace('.', ',')} kg` : i.product_name);
 
 // Satır: { t: metin, r: sağa yaslı metin, big, bold, center } veya { hr: true }
 export function kitchenTicket({ title, order, items, user }) {
@@ -11,21 +13,22 @@ export function kitchenTicket({ title, order, items, user }) {
     { t: title, bold: true, center: true },
     { t: order.table_name, big: true, center: true }, ...(order.customer_label ? [{ t: order.customer_label, center: true }] : []),
     { t: `Adisyon ${order.order_no}`, r: time(new Date()) }, { t: user }, { hr: true },
-    ...items.flatMap((i) => [
-      { t: `${i.qty} x ${i.product_name}`, big: true },
+    ...[...items].sort((a, b) => (a.course ?? 1) - (b.course ?? 1)).flatMap((i, n, list) => [
+      ...((i.course ?? 1) > 1 && i.course !== list[n - 1]?.course ? [{ t: `${i.course}. SERVİS${i.fired === false ? ' - MARŞ BEKLE' : ''}`, bold: true }] : []),
+      { t: `${i.qty} x ${nameOf(i)}`, big: true },
       ...(i.options.length ? [{ t: `  ${optionText(i)}` }] : []),
       ...(i.note ? [{ t: `  NOT: ${i.note}`, bold: true }] : []),
     ]),
   ];
 }
-export function receipt({ settings, order }) {
+export async function receipt({ settings, order }) {
   return [
     { t: settings.restaurant_name, big: true, center: true },
     { t: order.table_name, center: true },
     { t: `Adisyon ${order.order_no}`, r: time(new Date()) },
     ...[order.customer_label, order.phone, order.address, order.delivery_note].filter(Boolean).map((t) => ({ t })), { hr: true },
     ...order.items.filter((i) => i.status !== 'void').flatMap((i) => [
-      { t: `${i.qty} x ${i.product_name}`, r: i.status === 'comp' ? 'İKRAM' : tl(i.unit_price * i.qty) },
+      { t: `${i.qty} x ${nameOf(i)}`, r: i.status === 'comp' ? 'İKRAM' : tl(i.unit_price * i.qty) },
       ...(i.options.length ? [{ t: `  ${optionText(i)}` }] : []),
     ]),
     { hr: true },
@@ -34,6 +37,7 @@ export function receipt({ settings, order }) {
     ...(order.paid ? [{ t: 'Ödenen', r: tl(order.paid) }, { t: 'Kalan', r: tl(order.total - order.paid) }] : []),
     { t: '' }, { t: settings.receipt_footer, center: true },
     { t: 'Bilgi fişidir, mali değeri yoktur', center: true },
+    ...(settings.receipt_survey && settings.public_url ? [{ t: '' }, { t: 'Bizi değerlendirin', center: true }, { qr: `${settings.public_url}?anket=1`, svg: await QRCode.toString(`${settings.public_url}?anket=1`, { type: 'svg', margin: 1 }) }] : []),
   ];
 }
 
@@ -44,6 +48,11 @@ const encode = (s) => Buffer.from([...s].map((ch) => CP857[ch] ?? (ch >= ' ' && 
 export function toEscPos(lines, width) {
   const out = [Buffer.from([0x1b, 0x40, 0x1b, 0x74, 13])]; // sıfırla, CP857
   for (const l of lines) {
+    if (l.qr) {
+      const data = Buffer.from(l.qr); const n = data.length + 3; const gs = (...b) => Buffer.from([0x1d, 0x28, 0x6b, ...b]);
+      out.push(Buffer.from([0x1b, 0x61, 1]), gs(4, 0, 0x31, 0x41, 0x32, 0), gs(3, 0, 0x31, 0x43, 6), gs(3, 0, 0x31, 0x45, 0x31), gs(n & 255, n >> 8, 0x31, 0x50, 0x30), data, gs(3, 0, 0x31, 0x51, 0x30));
+      continue;
+    }
     const t = l.hr ? '-'.repeat(width) : String(l.t ?? '');
     const cols = l.big ? Math.floor(width / 2) : width;
     const right = l.r ?? '';
@@ -65,18 +74,28 @@ export const queuePrint = (c, printerId, title, lines) =>
 // Ürünleri kategorilerinin yazıcısına (yoksa genel mutfak yazıcısına) ayırıp fişe döker.
 export async function queueKitchen(c, { title, order, items, user, settings }) {
   if (!items.length) return;
+  const parts = items.flatMap((i) => (i.options ?? []).map((o) => o.product_id).filter(Boolean));
   const { rows } = await c.query(
-    `select p.id product_id, pr.id printer_id from products p join categories k on k.id = p.category_id
+    `select p.id product_id, pr.id printer_id, pr.per_item from products p join categories k on k.id = p.category_id
      join printers pr on pr.active and pr.id = coalesce(
        (select id from printers where id = k.printer_id and active), $2::uuid)
-     where p.id = any($1::uuid[])`, [items.map((i) => i.product_id), settings.kitchen_printer_id]);
-  const printerOf = new Map(rows.map((r) => [r.product_id, r.printer_id]));
+     where p.id = any($1::uuid[])`, [[...items.map((i) => i.product_id), ...parts], settings.kitchen_printer_id]);
+  const printerOf = new Map(rows.map((r) => [r.product_id, r]));
   const groups = new Map();
+  const put = (p, i) => { if (p) groups.set(p.printer_id, { p, list: [...(groups.get(p.printer_id)?.list ?? []), i] }); };
   for (const i of items) {
-    const p = printerOf.get(i.product_id);
-    if (p) groups.set(p, [...(groups.get(p) ?? []), i]);
+    const main = printerOf.get(i.product_id);
+    put(main, i);
+    // Kombonun başka yazıcıda hazırlanan parçası (içecek gibi) o yazıcıdan da çıkar.
+    for (const o of i.options ?? []) {
+      const p = o.product_id && printerOf.get(o.product_id);
+      if (p && p.printer_id !== main?.printer_id) put(p, { ...i, product_name: o.name, weight: null, options: [], note: `${i.product_name}${i.note ? `, ${i.note}` : ''}` });
+    }
   }
-  for (const [printer, list] of groups) await queuePrint(c, printer, `${title} ${order.table_name}`, kitchenTicket({ title, order, items: list, user }));
+  for (const [printer, { p, list }] of groups) {
+    const jobs = p.per_item ? list.flatMap((i) => Array.from({ length: Math.min(i.qty, 100) }, () => [{ ...i, qty: 1 }])) : [list];
+    for (const job of jobs) await queuePrint(c, printer, `${title} ${order.table_name}`, kitchenTicket({ title, order, items: job, user }));
+  }
 }
 
 function send({ host, port }, data) {

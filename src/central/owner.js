@@ -66,15 +66,16 @@ export function mountOwner(app, db) {
          where o.restaurant_id = any($1::uuid[]) and o.business_day = $2 and o.status = 'paid' and ${ACTIVE} group by 1 order by total desc limit 10`),
       q(`select method, sum(amount)::float8 total from payments where restaurant_id = any($1::uuid[]) and business_day = $2 group by 1 having sum(amount) <> 0 order by total desc`),
       q(`select a.at, a.action, a.user_name, a.approver_name, a.detail, r.name branch from audit_log a join restaurants r on r.id = a.restaurant_id
-         where a.restaurant_id = any($1::uuid[]) and a.business_day = $2 and a.action in ('item_void', 'item_comp', 'discount', 'refund', 'price_change') order by a.at desc limit 30`),
+         where a.restaurant_id = any($1::uuid[]) and a.business_day = $2 and a.action in ('item_void', 'item_comp', 'discount', 'refund', 'price_change', 'item_price') order by a.at desc limit 30`),
       q(`select u.name, sum(i.qty * i.unit_price)::float8 total from order_items i join orders o on o.restaurant_id = i.restaurant_id and o.id = i.order_id join users u on u.restaurant_id = i.restaurant_id and u.id = i.created_by
          where o.restaurant_id = any($1::uuid[]) and o.business_day = $2 and o.status = 'paid' and ${ACTIVE} group by u.id, u.name order by total desc limit 10`),
       q(`select count(distinct o.id)::int n, coalesce(sum(i.qty * i.unit_price), 0)::float8 total from orders o join order_items i on i.restaurant_id = o.restaurant_id and i.order_id = o.id and ${ACTIVE}
          where o.restaurant_id = any($1::uuid[]) and o.status = 'open'`, [scope]),
     ]);
+    const feedback = await q(`select f.score, f.comment, f.created_at, r.name branch from feedback f join restaurants r on r.id = f.restaurant_id where f.restaurant_id = any($1::uuid[]) and f.created_at > now() - interval '30 days' order by f.created_at desc limit 20`, [scope]);
     const total = days.at(-1).total; const lastWeek = days.at(-8).total;
     const count = (await q(`select count(*)::int n from orders where restaurant_id = any($1::uuid[]) and business_day = $2 and status = 'paid'`))[0].n;
-    res.json({ name: req.owner.name, day, today, total, last_week: lastWeek, orders: count, open: open[0], days, products, methods, events, staff,
+    res.json({ name: req.owner.name, day, today, total, last_week: lastWeek, orders: count, open: open[0], days, products, methods, events, staff, feedback,
       branches: mine.map((r) => ({ ...r, total: branches.find((b) => b.id === r.id)?.total ?? 0 })) });
   });
   app.use('/api/patron', api);

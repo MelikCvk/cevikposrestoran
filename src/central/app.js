@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { mountManagement, branchAlerts } from './yonetim.js';
 import { createPlatforms } from './platform/index.js';
 import { rateLimit } from '../shared/incoming.js';
 import { HttpError, withTx, errorHandler, BUSINESS_DAY_SQL } from '../shared/util.js';
@@ -13,10 +14,10 @@ const sha256 = (s) => createHash('sha256').update(s).digest();
 // Kabul edilen tablolar ve kolonlar. Bu listenin dışındaki hiçbir şey SQL'e giremez.
 const ENTITIES = {
   categories: 'id uuid, name text, sort int, name_en text',
-  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean, name_en text, description text, description_en text',
+  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean, name_en text, description text, description_en text, channel text, takeaway_price int, unit text',
   dining_tables: 'id uuid, area text, name text, sort int, active boolean',
-  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz',
-  order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid, list_price int, campaign text, ready_at timestamptz',
+  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz, guests int',
+  order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid, list_price int, campaign text, ready_at timestamptz, weight int',
   payments: 'id uuid, order_id uuid, method text, amount int, created_at timestamptz, business_day date, shift_id uuid, created_by uuid, refund_of uuid, reason text, detail text',
   roles: 'id uuid, name text, is_owner boolean, permissions jsonb, discount_limit int',
   users: 'id uuid, name text, role_id uuid, active boolean, is_courier boolean',
@@ -141,7 +142,8 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
            (select coalesce(sum(discount_amount), 0)::float8 from orders o where o.restaurant_id = r.id and o.business_day = $1 and o.status = 'paid') discounts,
            (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_void') voids,
            (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_comp') comps,
-           (select sum(counted_cash - expected_cash)::float8 from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff
+           (select sum(counted_cash - expected_cash)::float8 from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff,
+           (select coalesce(sum(p2.amount), 0)::float8 / 4 from payments p2 where p2.restaurant_id = r.id and p2.business_day in ($1::date - 7, $1::date - 14, $1::date - 21, $1::date - 28)) avg_total, $1::date < ${BUSINESS_DAY_SQL} day_over
          from restaurants r left join payments p on p.restaurant_id = r.id and p.business_day = $1
          where r.active group by r.id order by total desc, r.name`, [day]),
       db.query(
@@ -150,7 +152,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
          where o.business_day = $1 and o.status = 'paid' and i.status = 'active'
          group by 1 order by total desc limit 10`, [day]),
     ]);
-    res.json({ day, restaurants: restaurants.rows, products: products.rows });
+    res.json({ day, restaurants: restaurants.rows.map((r) => ({ ...r, alerts: branchAlerts(r) })), products: products.rows });
   });
 
   const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };
@@ -158,7 +160,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   const branchId = (v) => { if (!UUID.test(v ?? '')) throw new HttpError(400, 'Geçersiz şube'); return v; };
   const json = express.json({ limit: '200kb' });
   app.get('/api/panel/branches', async (req, res) => res.json((await db.query(
-    `select id, name, slug, active, pilot, app_version, update_error, last_seen_at, integration_key_hash is not null has_integration, profile from restaurants order by active desc, name`)).rows));
+    `select id, name, slug, active, pilot, app_version, update_error, last_seen_at, integration_key_hash is not null has_integration, data_key_hash is not null has_data, profile from restaurants order by active desc, name`)).rows));
   app.post('/api/panel/branches', json, async (req, res) => res.status(201).json(await addRestaurant(db, text(req.body?.name, 80))));
   app.put('/api/panel/branches/:id', json, async (req, res) => {
     const r = await db.query('update restaurants set name = $2, active = $3, pilot = $4 where id = $1', [branchId(req.params.id), text(req.body?.name, 80), req.body.active !== false, req.body.pilot === true]);
@@ -167,9 +169,9 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   // Eski anahtar anında geçersiz olur; yeni anahtar yalnızca bu yanıtta görünür.
   app.post('/api/panel/branches/:id/keys/:kind', async (req, res) => {
-    const column = { sync: 'api_key_hash', integration: 'integration_key_hash' }[req.params.kind];
+    const column = { sync: 'api_key_hash', integration: 'integration_key_hash', data: 'data_key_hash' }[req.params.kind];
     if (!column) throw new HttpError(404, 'Bulunamadı');
-    const key = `${req.params.kind === 'sync' ? 'rp' : 'ri'}_${randomBytes(32).toString('base64url')}`;
+    const key = `${{ sync: 'rp', integration: 'ri', data: 'rd' }[req.params.kind]}_${randomBytes(32).toString('base64url')}`;
     const r = await db.query(`update restaurants set ${column} = $2 where id = $1`, [branchId(req.params.id), sha256(key).toString('hex')]);
     if (!r.rowCount) throw new HttpError(404, 'Şube bulunamadı');
     res.json({ key });
@@ -193,6 +195,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   platforms.mountPanel(app);
   mountOwnerAdmin(app, db);
+  mountManagement(app, db);
   mountReleaseAdmin(app, db);
 
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });

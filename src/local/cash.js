@@ -25,7 +25,8 @@ export function mountCash(app, db) {
     const movements = (await db.query('select kind, amount, reason, created_at from cash_movements where shift_id = $1 order by created_at', [shift.id])).rows;
     // Beklenen tutarı yalnızca rapor yetkilisi görür: kasiyer parayı sayıp yazar, rakama uydurmaz.
     const visible = levelOf(req.user, 'reports') === 'allow';
-    res.json({ shift, movements, summary: visible ? await summary(db, shift.id) : null });
+    const foreign = (await db.query(`select split_part(detail, ' ', 1) code, sum(replace(split_part(detail, ' ', 2), ',', '.')::numeric * sign(amount))::float total from payments where shift_id = $1 and method = 'cash' and detail ~ '^[A-Z]{3} [0-9]+,[0-9]{2}$' group by 1 order by 1`, [shift.id])).rows;
+    res.json({ shift, foreign, movements, summary: visible ? await summary(db, shift.id) : null });
   });
   app.post('/api/cash/open', async (req, res) => {
     const amount = int(req.body?.amount, 0, MAX_KURUS, 'açılış tutarı');

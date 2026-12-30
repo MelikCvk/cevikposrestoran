@@ -3,7 +3,7 @@ const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currenc
 const dayName = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', o);
 const time = (d) => new Date(d).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
-const ACTION = { item_void: 'İptal', item_comp: 'İkram', discount: 'İndirim', refund: 'İade', price_change: 'Fiyat değişti' };
+const ACTION = { item_void: 'İptal', item_comp: 'İkram', discount: 'İndirim', refund: 'İade', price_change: 'Fiyat değişti', item_price: 'Adisyonda fiyat değişti' };
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -41,7 +41,7 @@ function chart(days) {
 const eventText = (e) => {
   const d = e.detail ?? {};
   const what = d.product ?? d.name ?? d.table ?? '';
-  const amount = e.action === 'price_change' ? `${tl(d.from)} → ${tl(d.to)}` : Number.isFinite(d.amount) ? tl(Math.abs(d.amount)) : '';
+  const amount = ['price_change', 'item_price'].includes(e.action) ? `${tl(d.from)} → ${tl(d.to)}` : Number.isFinite(d.amount) ? tl(Math.abs(d.amount)) : '';
   return [[h('span', {}, `${ACTION[e.action]}${what ? `: ${what}` : ''}`, h('br'), h('span', { class: 'muted' }, [time(e.at), e.user_name, e.approver_name && `onay: ${e.approver_name}`, d.reason, e.branch].filter(Boolean).join(' · ')))], amount];
 };
 async function load() {
@@ -68,6 +68,7 @@ async function load() {
     d.branches.length > 1 ? rows('Şubeler', d.branches.map((b) => [b.name, tl(b.total)]), '') : null,
     h('div', { class: 'two' }, rows('Ödeme türü', d.methods.map((m) => [METHOD[m.method] ?? m.method, tl(m.total)]), 'Ödeme yok.'), rows('Personel satışı', d.staff.map((s) => [s.name, tl(s.total)]), 'Satış yok.')),
     rows('En çok satanlar', d.products.map((p) => [`${p.name} (${p.qty})`, tl(p.total)]), 'Satış yok.'),
+    rows('Müşteri değerlendirmeleri (30 gün)', d.feedback.map((f) => [[f.comment || 'Yorum yok', h('br'), h('span', { class: 'muted' }, `${dayName(f.created_at.slice(0, 10))} · ${f.branch}`)], `${f.score}/5`]), 'Henüz değerlendirme yok.'),
     rows('İptal, ikram, indirim ve iadeler', d.events.map(eventText), 'Bu gün kayıt yok.')].filter(Boolean));
   if (open) main.querySelector('details').open = true;
 }

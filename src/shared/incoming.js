@@ -36,8 +36,13 @@ export function estimateTotal(products, items) {
   return items.reduce((sum, i) => {
     const p = byId.get(i.product_id);
     if (!p || p.sold_out) throw new HttpError(409, `${p?.name ?? 'Bir ürün'} şu an satışta değil`);
+    p.options.forEach((g, n) => {
+      const k = i.options.filter(([x]) => x === n).length;
+      if ((g.required && !k) || (!g.multi && k > 1) || (g.count && (g.required ? k !== g.count : k > g.count))) throw new HttpError(409, `${p.name}: ${g.name} seçimini kontrol edin`);
+    });
     const extra = i.options.reduce((a, [g, c]) => {
       const choice = p.options?.[g]?.choices[c];
+      if (choice?.out) throw new HttpError(409, `${choice.name} tükendi`);
       if (!choice) throw new HttpError(409, 'Menü değişmiş, sayfayı yenileyin');
       return a + choice.price;
     }, 0);

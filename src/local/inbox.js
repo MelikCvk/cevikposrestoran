@@ -2,10 +2,36 @@ import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { centralClient, checkCentralUrl } from './sync.js';
 import { getSettings } from './lib.js';
 import { saveIncoming } from './extras.js';
+import { pushOutgoing } from './merkez.js';
+import { saveVouchers } from './sadakat.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
-async function runCommand(db, { type, payload }) {
+// Merkezden gelen menü: adla eşleşen ürün güncellenir, olmayan eklenir. Şubede fazladan olan ürüne dokunulmaz.
+const copyMenu = (db, { categories, prices }) => withTx(db, async (c) => {
+  await c.query('lock table categories, products in share row exclusive mode');
+  const later = [];
+  for (const k of categories) {
+    const cat = (await c.query('select id from categories where lower(name) = lower($1) limit 1', [k.name])).rows[0]
+      ?? (await c.query('insert into categories(name, name_en, sort) values ($1, $2, (select coalesce(max(sort), 0) + 1 from categories)) returning id', [k.name, k.name_en ?? ''])).rows[0];
+    for (const p of k.products) {
+      const old = (await c.query('select id, price from products where lower(name) = lower($1) order by active desc limit 1', [p.name])).rows[0];
+      const f = [cat.id, p.name, old && !prices ? old.price : p.price, p.vat_rate, p.name_en ?? '', p.description ?? '', p.description_en ?? ''];
+      const id = old ? (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, name_en = $5, description = $6, description_en = $7, active = true where id = $8 returning id', [...f, old.id])).rows[0].id
+        : (await c.query('insert into products(category_id, name, price, vat_rate, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7) returning id', f)).rows[0].id;
+      later.push([id, p.options ?? []]);
+      if (old && prices && old.price !== p.price) await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`, [CENTRAL_USER, JSON.stringify({ product: p.name, from: old.price, to: p.price })]);
+    }
+  }
+  // Kombo parçaları şubedeki ürün numarasına adla bağlanır.
+  const ids = new Map((await c.query('select id, name from products order by active')).rows.map((p) => [p.name.toLocaleLowerCase('tr'), p.id]));
+  for (const [id, options] of later) {
+    const own = options.map((g) => ({ ...g, choices: g.choices.map(({ part, product_id: _, ...x }) => { const pid = part && ids.get(part.toLocaleLowerCase('tr')); return pid ? { ...x, product_id: pid } : x; }) }));
+    await c.query('update products set options = $2 where id = $1', [id, JSON.stringify(own)]);
+  }
+});
+
+async function runCommand(db, { id, type, payload }) {
   if (type === 'incoming_cancel') {
     const r = await db.query(`update incoming_orders set status = 'rejected', reason = 'Platform iptal etti' where id = $1 and status = 'pending'`, [payload.id]);
     // Mutfağa gitmiş sipariş kendiliğinden silinmez; kasada uyarı çıkar, kararı kasiyer verir.
@@ -16,6 +42,31 @@ async function runCommand(db, { type, payload }) {
     await db.query('update incoming_orders set notice = $2, cancel_seen = false where id = $1 and cancelled_at is null', [payload.id, String(payload.text).slice(0, 300)]);
     return;
   }
+  if (type === 'reservation') {
+    await db.query(`insert into reservations(id, name, phone, at, party, note, status, source) values ($1, $2, $3, $4, $5, $6, 'requested', 'web') on conflict (id) do nothing`,
+      [id, payload.name, `0${payload.phone}`, payload.at, payload.party, payload.note ?? '']);
+    return;
+  }
+  if (type === 'message') { await db.query('insert into messages(id, title, body) values ($1, $2, $3) on conflict (id) do nothing', [id, String(payload.title).slice(0, 200), String(payload.body ?? '').slice(0, 4000)]); return; }
+  if (type === 'transfer') {
+    await db.query(`insert into transfers(id, direction, kind, peer_id, peer_name, items, note, user_name) values ($1, 'in', $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
+      [payload.id, payload.kind, payload.from.id, payload.from.name, JSON.stringify(payload.items), payload.note ?? '', payload.user_name ?? '']);
+    return;
+  }
+  if (type === 'transfer_result') { await db.query(`update transfers set status = $2, received = $3, done_at = now() where id = $1 and direction = 'out' and peer_id = $4`, [payload.id, payload.status, payload.received && JSON.stringify(payload.received), payload.from.id]); return; }
+  // Aynı komut yeniden gelirse kuponlar ikinci kez açılmaz: kodu merkez belirler.
+  if (type === 'voucher') { await withTx(db, (c) => saveVouchers(c, payload)).catch((e) => { if (e.code !== '23505') throw e; }); return; }
+  if (type === 'campaign') {
+    const f = [payload.name, payload.percent, payload.days, payload.start_time, payload.end_time, payload.active !== false];
+    await withTx(db, async (c) => {
+      const cat = payload.category ? (await c.query('select id from categories where lower(name) = lower($1) limit 1', [payload.category])).rows[0]?.id : null;
+      if (payload.category && !cat) throw new Error(`Kategori yok: ${payload.category}`);
+      const r = await c.query('update campaigns set percent = $2, days = $3, start_time = $4, end_time = $5, active = $6, category_id = $7 where name = $1', [...f, cat]);
+      if (!r.rowCount) await c.query('insert into campaigns(name, percent, days, start_time, end_time, active, category_id) values ($1, $2, $3, $4, $5, $6, $7)', [...f, cat]);
+    });
+    return;
+  }
+  if (type === 'menu_copy') { await copyMenu(db, payload); return; }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
   await withTx(db, async (c) => {
     const p = (await c.query('select name, price from products where id = $1 for update', [payload.product_id])).rows[0];
@@ -33,10 +84,13 @@ export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
   const images = (await db.query('select product_id id, hash from product_images')).rows;
-  const { slug, paid_until: paidUntil = null, missing_images: missing = [] } = await call('/api/sync/profile', { images, name: s.restaurant_name, qr_ordering: s.qr_ordering, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
+  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers } = await call('/api/sync/profile', { images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
   await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
+  if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
+  // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
+  if (peers) await pushOutgoing(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));
   for (const id of missing) {
     const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];
     // Tek bir fotoğraf yüzünden sipariş alımı durmasın.
