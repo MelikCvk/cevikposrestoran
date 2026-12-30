@@ -231,6 +231,7 @@ export async function foreignDetail(c, foreign, amount) {
   if (Math.round((taken * cur.rate) / 100) < amount) throw new HttpError(409, `${cur.code} tutarı yetersiz`);
   return `${cur.code} ${(taken / 100).toFixed(2).replace('.', ',')}`;
 }
+const UNSENT = `exists(select 1 from order_items where order_id = o.id and status in ('active', 'comp') and kitchen_status = 'new') unsent`;
 const METHODS = ['cash', 'card', 'meal', 'online', 'account', 'points'];
 
 async function createOrder(c, { type, customer, label, phone, address = '', note = '', source = 'pos', user }) {
@@ -317,12 +318,12 @@ export const eventToOrder = (db, id, productId, req) => withTx(db, async (c) => 
 export function mountOrders(app, db) {
   app.get('/api/tables', async (req, res) => {
     const [tables, takeaway] = await Promise.all([
-      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due,
+      db.query(`select t.id, t.area, t.name, o.id order_id, o.opened_at, coalesce(x.total - x.paid, 0) due, ${UNSENT},
           (select json_build_object('name', r.name, 'at', r.at, 'party', r.party) from reservations r where r.table_id = t.id and r.status = 'booked'
              and r.at between now() - interval '30 minutes' and now() + interval '2 hours' order by r.at limit 1) reservation
         from dining_tables t left join orders o on o.table_id = t.id and o.status = 'open'
         left join lateral order_totals(o.id) x on true where t.active or o.id is not null order by t.sort, t.name`),
-      db.query(`select o.id order_id, coalesce(nullif(o.customer_label, ''), o.table_name) name, o.type, o.order_no::int, x.total - x.paid due
+      db.query(`select o.id order_id, coalesce(nullif(o.customer_label, ''), o.table_name) name, o.type, o.order_no::int, x.total - x.paid due, ${UNSENT}
         from orders o, lateral order_totals(o.id) x where o.status = 'open' and o.type <> 'table' order by o.opened_at`),
     ]);
     res.json({ tables: tables.rows, takeaway: takeaway.rows });
@@ -740,6 +741,12 @@ export function mountOrders(app, db) {
   });
   app.post('/api/kitchen/:id/ready', async (req, res) => {
     await db.query(`update order_items set kitchen_status = 'ready', ready_at = now(), fired = true where id = $1 and kitchen_status = 'sent'`, [uuid(req.params.id)]);
+    res.json({ ok: true });
+  });
+  // Yanlış dokunuş: az önce hazır denen ürün mutfak ekranına döner.
+  app.post('/api/kitchen/:id/undo', async (req, res) => {
+    const r = await db.query(`update order_items set kitchen_status = 'sent', ready_at = null where id = $1 and kitchen_status = 'ready' and served_at is null and ready_at > now() - interval '2 minutes'`, [uuid(req.params.id)]);
+    if (!r.rowCount) throw new HttpError(409, 'Ürün servis edilmiş veya süre geçmiş');
     res.json({ ok: true });
   });
   app.post('/api/kitchen/:id/served', async (req, res) => {

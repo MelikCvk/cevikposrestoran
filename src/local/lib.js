@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   kiosk_enabled: false,
   qr_ordering: false,
   web_ordering: false,
+  quick_pay: false, // adisyonda Nakit/Kart tek dokunuşla kapatır
   ask_guests: false, // masa açılırken kişi sayısı sorulur
   serve_tracking: false, // mutfak "hazır" dedikten sonra garson "teslim edildi" der
   display_enabled: false, // giriş istemeyen salon ekranları (/ekran/)

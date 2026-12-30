@@ -36,14 +36,27 @@ export function newId() {
   return [...b].map((x) => x.toString(16).padStart(2, '0')).join('').replace(/(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
 }
 
+// Liste kayınca hızlı ikinci dokunuş alttaki başka düğmeye gelmesin (ör. mutfakta yanlış ürün "hazır" olmasın).
+// Aynı düğmeye art arda dokunmak (ürün eklemek, PIN yazmak) serbesttir.
+const nameOf = (b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent;
+let tap = { at: 0 };
+addEventListener('click', (e) => {
+  const b = e.target.closest?.('button');
+  if (!b || !e.clientX) return; // klavyeyle basma
+  const now = performance.now(); const key = nameOf(b);
+  if (now - tap.at < 400 && key !== tap.key && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 24) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  tap = { at: now, key, x: e.clientX, y: e.clientY };
+}, true);
+
 let toastTimer;
-export function toast(msg) {
+// action: [yazı, işlem] verilirse mesajda tek dokunuşluk düğme çıkar (Geri al gibi).
+export function toast(msg, action) {
   // Açık pencere varsa mesaj onun üstünde görünsün.
   ([...document.querySelectorAll('dialog[open]')].pop() ?? document.body).append($('#toast'));
-  $('#toast').textContent = msg;
+  $('#toast').replaceChildren(msg, ...(action ? [h('button', { type: 'button', onclick: () => { $('#toast').hidden = true; action[1](); } }, action[0])] : []));
   $('#toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4000);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, action ? 7000 : 4000);
 }
 const CANCELLED = Symbol('vazgeçildi');
 export const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { if (e !== CANCELLED) toast(e.message); } };
@@ -75,19 +88,25 @@ export function formDialog(title, fields, onSave, saveLabel = 'Kaydet') {
 }
 
 // Dokunmatik PIN tuşları; fiziksel klavye de çalışır.
-export function pinPad(label, onSubmit) {
+// remember: PIN uzunluğu yalnız bu cihazda hatırlanır; son rakamda Tamam beklenmez.
+export function pinPad(label, onSubmit, remember) {
+  const len = Number(remember && localStorage.getItem(remember)) || 0;
   const input = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 8, 'aria-label': 'PIN', autofocus: true, class: 'pin' });
   const submit = guard(async () => {
     const pin = input.value;
     input.value = '';
-    await onSubmit(pin);
+    if (!pin) return;
+    try { await onSubmit(pin); if (remember) localStorage.setItem(remember, pin.length); } catch (e) { if (remember) localStorage.removeItem(remember); throw e; }
   });
+  const typed = () => { if (len && input.value.length === len) submit(); };
+  input.addEventListener('input', typed);
+  const press = (n) => () => { if (input.value.length < 8) { input.value += n; typed(); } };
   const key = (k, act, cls) => h('button', { type: 'button', class: cls, onclick: act }, k);
   return h('form', { onsubmit: (e) => { e.preventDefault(); submit(); } }, h('h2', {}, label), input,
     h('div', { class: 'keys' },
-      [...'123456789'].map((n) => key(n, () => { if (input.value.length < 8) input.value += n; })),
+      [...'123456789'].map((n) => key(n, press(n))),
       key('Sil', () => { input.value = input.value.slice(0, -1); }),
-      key('0', () => { if (input.value.length < 8) input.value += '0'; }),
+      key('0', press('0')),
       h('button', { class: 'primary' }, 'Tamam')));
 }
 

@@ -72,11 +72,12 @@ async function showLogin() {
   const pick = (u) => dialog(u.name, (close) => h('div', { class: 'stack' }, pinPad(u.name, async (pin) => {
     const r = await api('/login', { user_id: u.id, pin });
     close(); await enter(r.user);
-  }), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
+  }, `pin-${u.id}`), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
   main.replaceChildren(h('div', { class: 'karsila' }, h('aside', { class: 'tanitim' }, logo(), h('p', { class: 'soz' }, 'Hoş geldiniz, ', h('em', {}, 'hızlıca devam edin.')),
     h('ul', { class: 'maddeler' }, [['shield', 'Yetkili', 'Herkes kendi PIN\'iyle girer, işlemler kaydedilir.'], ['wifi', 'Kesintisiz', 'İnternet gitse de satış sürer.'], ['analysis', 'Tek ekranda', 'Masa, mutfak, kasa ve rapor bir arada.']].map(([i, t, x]) => h('li', {}, icon(i), h('div', {}, h('b', {}, t), h('span', {}, x)))))),
   h('section', { class: 'islem' }, h('div', { class: 'baslik' }, icon('users'), h('div', {}, h('h1', {}, s.restaurant_name ?? 'Kullanıcı Seçimi'), h('p', {}, 'Adınızı seçip PIN girin.'))),
     h('div', { class: 'kisiler' }, s.users.map((u) => h('button', { 'aria-label': u.name, onclick: () => pick(u) }, h('span', { class: 'harf' }, u.name.split(/\s+/).slice(0, 2).map((x) => [...x][0]).join('').toLocaleUpperCase('tr')), h('span', {}, h('b', {}, u.name), h('span', {}, u.role)), icon('next')))))));
+  if (s.users.length === 1) pick(s.users[0]);
 }
 // İlk açılış: işletme, sahibin hesabı, çalışma ayarları.
 function setupForm() {

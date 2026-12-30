@@ -27,12 +27,18 @@ const mustExist = (r, what) => { if (!r.rows[0]) throw new HttpError(404, `${wha
 
 export function mountAdmin(app, db) {
   // Menü --------------------------------------------------------------------
+  let top = { at: 0, ids: [] }; // yeterli satış olunca 10 dakikada bir hesaplanır
+  const popular = async () => {
+    if (top.ids.length < 4 || Date.now() - top.at > 600_000) top = { at: Date.now(), ids: (await db.query(`select i.product_id id from order_items i join orders o on o.id = i.order_id
+      where o.opened_at > now() - interval '30 days' and i.status = 'active' group by 1 order by sum(i.qty) desc, 1 limit 24`)).rows.map((r) => r.id) };
+    return top.ids;
+  };
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en, printer_id, course from categories order by sort, name'),
       db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, barcode, unit, channel, takeaway_price, remaining, (select hash from product_images where product_id = products.id) image from products order by name'),
     ]);
-    res.json({ categories: categories.rows, products: products.rows });
+    res.json({ categories: categories.rows, products: products.rows, top: await popular() });
   });
   const printerExists = async (id) => { if (id && !(await db.query('select 1 from printers where id = $1', [id])).rowCount) throw new HttpError(400, 'Yazıcı bulunamadı'); return id; };
   app.post('/api/categories', need('menu'), async (req, res) => {
@@ -189,7 +195,7 @@ export function mountAdmin(app, db) {
       backup_dir2: backupDir(b.backup_dir2),
       central_manage: b.central_manage === true,
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
-      ask_guests: b.ask_guests === true, serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
+      ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
       online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,
       cancel_printer_id: await printerExists(optUuid(b.cancel_printer_id)),
       auto_delivered_minutes: int(b.auto_delivered_minutes, 0, 600, 'otomatik teslim süresi'),

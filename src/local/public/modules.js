@@ -27,7 +27,7 @@ export function editCustomer(c, done) {
     done(await api(c?.id ? `/customers/${c.id}` : '/customers', { name: name.value, phone: tel.value, note: note.value, card_no: card.value, birthday: born.value || null, credit_limit: needTl(limit, 'Sınır'), addresses: list }, c?.id ? 'PUT' : 'POST'));
   });
 }
-export function pickCustomer(done, initial = '') {
+export function pickCustomer(done, initial = '', skip = null) {
   dialog('Müşteri seç', (close) => {
     const q = input(initial, { type: 'search', placeholder: 'Ad, telefon veya kart no', 'aria-label': 'Müşteri ara', autofocus: true });
     const list = h('div', { class: 'stack' });
@@ -43,6 +43,7 @@ export function pickCustomer(done, initial = '') {
     search();
     return h('div', { class: 'stack' }, h('h2', {}, 'Müşteri seç'), q, list,
       h('button', { class: 'primary', onclick: () => { const digits = q.value.replace(/\D/g, ''); close(); editCustomer(digits.length >= 7 ? { name: '', phone: digits.replace(/^0/, ''), credit_limit: 0 } : { name: q.value, credit_limit: 0 }, done); } }, 'Yeni müşteri'),
+      skip ? h('button', { onclick: () => { close(); skip(); } }, 'Müşterisiz devam et') : null,
       h('button', { class: 'quiet', onclick: close }, 'Vazgeç'));
   });
 }

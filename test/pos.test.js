@@ -93,6 +93,20 @@ test('sipariş, parçalı ödeme ve masanın kapanması', async () => {
   assert.equal((await api(`/tables/${tables[0].id}/order`)).data, null);
 });
 
+test('hızlı kullanım: gönderilmeyen uyarısı, hazırı geri alma, sık satılanlar', async () => {
+  const o = (await add(tables.length - 1, 'Su')).data; const row = async () => (await api('/tables')).data.tables.find((t) => t.id === tables.at(-1).id);
+  assert.equal((await row()).unsent, true); await send(o); assert.equal((await row()).unsent, false);
+  const id = o.items[0].id; const inKitchen = async () => (await api('/kitchen')).data.some((i) => i.id === id);
+  assert.equal((await api(`/kitchen/${id}/undo`, {})).status, 409, 'hazır olmayan ürün geri alınmaz');
+  await api(`/kitchen/${id}/ready`, {}); assert.equal(await inKitchen(), false);
+  assert.equal((await api(`/kitchen/${id}/undo`, {})).status, 200); assert.equal(await inKitchen(), true);
+  await api(`/kitchen/${id}/ready`, {}); await api(`/kitchen/${id}/served`, {});
+  assert.equal((await api(`/kitchen/${id}/undo`, {})).status, 409, 'servis edilen ürün geri alınmaz');
+  assert.ok(Array.isArray((await api('/menu')).data.top));
+  assert.equal((await api('/settings', { quick_pay: true }, 'PUT')).data.quick_pay, true); await api('/settings', { quick_pay: false }, 'PUT');
+  assert.equal((await pay(o, o.total)).data.status, 'paid');
+});
+
 test('aynı ödeme isteği iki kez gelirse tek kayıt oluşur', async () => {
   const { data: o } = await add(1, 'Çay', { qty: 4 });
   const id = randomUUID();

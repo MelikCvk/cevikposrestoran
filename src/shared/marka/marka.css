@@ -22,7 +22,7 @@ button.primary:hover:not(:disabled) { background: #9c4009; }
 .yan .logo { padding: 0 6px; }
 .yan nav { display: flex; flex-direction: column; gap: 2px; }
 .yan nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; color: var(--dark-text); text-align: left; cursor: pointer; }
-.yan nav button:hover { background: var(--dark-2); color: #fff; }
+@media (hover: hover) { .yan nav button:hover { background: var(--dark-2); color: #fff; } }
 .yan nav button[aria-current] { background: var(--main); color: #fff; font-weight: 600; }
 /* Giriş ve kurulum: solda tanıtım, sağda işlem */
 .karsila { display: grid; grid-template-columns: minmax(320px, 400px) 1fr; min-height: 100dvh; background: #fff; }
@@ -40,7 +40,7 @@ button.primary:hover:not(:disabled) { background: #9c4009; }
 .baslik > .simge { width: 76px; height: 76px; padding: 19px; border-radius: 18px; background: var(--main-soft); color: var(--main); }
 .kisiler { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
 .kisiler button { display: flex; align-items: center; gap: 16px; min-height: 84px; padding: 12px 18px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
-.kisiler button:hover { border-color: var(--main); background: var(--main-soft); } .kisiler b { display: block; font-size: 18px; font-weight: 600; } .kisiler span span { color: var(--muted); font-size: 15px; } .kisiler .simge { margin-left: auto; color: var(--muted); }
+@media (hover: hover) { .kisiler button:hover { border-color: var(--main); background: var(--main-soft); } } .kisiler b { display: block; font-size: 18px; font-weight: 600; } .kisiler span span { color: var(--muted); font-size: 15px; } .kisiler .simge { margin-left: auto; color: var(--muted); }
 .harf { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--dark); color: var(--copper); font-weight: 700; font-size: 18px; }
 @media (max-width: 860px) { .karsila { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .karsila .tanitim { padding: 16px 18px; gap: 14px; } .karsila .tanitim::after, .tanitim .soz, .maddeler { display: none; }
   .adimlar { display: flex; gap: 14px; } .adimlar span, .adimlar li:not(.simdi) div { display: none; } .adimlar i { width: 32px; height: 32px; } .adimlar li { align-items: center; } .karsila .islem { padding: 24px 16px; } .baslik { gap: 14px; } .baslik h1 { font-size: 25px; } .baslik > .simge { width: 56px; height: 56px; padding: 14px; } }
