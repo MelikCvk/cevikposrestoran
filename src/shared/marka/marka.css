@@ -24,6 +24,7 @@ button.primary:hover:not(:disabled) { background: #9c4009; }
 .yan nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; color: var(--dark-text); text-align: left; cursor: pointer; }
 @media (hover: hover) { .yan nav button:hover { background: var(--dark-2); color: #fff; } }
 .yan nav button[aria-current] { background: var(--main); color: #fff; font-weight: 600; }
+.yan .alan { padding: 12px 12px 4px; font-size: 13px; font-weight: 600; color: var(--copper); white-space: nowrap; }
 /* Giriş ve kurulum: solda tanıtım, sağda işlem */
 .karsila { display: grid; grid-template-columns: minmax(320px, 400px) 1fr; min-height: 100dvh; background: #fff; }
 .karsila .tanitim { position: relative; background: var(--dark); color: #fff; padding: 32px; display: flex; flex-direction: column; gap: 34px; overflow: hidden; }

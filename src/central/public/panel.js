@@ -133,10 +133,11 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
+const GROUPS = [['Günlük', ['summary', 'feedback']], ['Şubeler', ['branches', 'menu', 'send', 'audits', 'platforms']], ['Gelir', ['subscriptions', 'royalty']], ['Yönetim', ['owners', 'users', 'releases']]];
 let current;
 const show = guard(async (name) => {
   current = name;
-  $('nav').replaceChildren(...Object.entries(views).map(([k, [label]]) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k), label)));
+  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k), views[k][0]))] : []; }));
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];

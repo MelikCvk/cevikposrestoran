@@ -1,5 +1,6 @@
 // İnce çizgi simgeler ve logo. Her ekran aynı seti kullanır.
 const P = {
+  home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-6h4v6', printer: 'M7 9V4h10v5M5 9h14v8h-3v3H8v-3H5zM8 14h8M16 12v.01', link: 'M9 8V4M15 8V4M7 8h10v4a5 5 0 0 1-10 0zM12 17v4', backup: 'M12 10c4.5 0 8-1.3 8-3s-3.5-3-8-3-8 1.3-8 3 3.5 3 8 3zM4 7v10c0 1.7 3.5 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.5 3 8 3s8-1.3 8-3',
   tables: 'M4 9h16M6 9v10M18 9v10M3 5h18v4H3z', delivery: 'M3 6h11v10H3zM14 10h4l3 3v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', kitchen: 'M7 14h10v6H7zM7 14a4 4 0 1 1 1-7.8 4.5 4.5 0 0 1 8 0A4 4 0 1 1 17 14M7 17h10',
   cash: 'M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v.01M18 15v.01', customers: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 20c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7M18 14c2.5.7 4 2.5 4 6', reservations: 'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
   stock: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', office: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', staff: 'M3 6h18v13H3zM8.5 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5.5 16.5c.5-2 5.5-2 6 0M15 10h3M15 14h3', menu: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6',

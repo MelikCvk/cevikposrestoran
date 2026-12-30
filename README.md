@@ -19,7 +19,7 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 - Program bilgisayar açılınca arka planda kendiliğinden başlar.
 - Veri `C:\ProgramData\CevikPOS` altındadır; programı kaldırmak veriyi silmez.
 - Tabletler `http://KASA-IP:3000`, kiosk `http://KASA-IP:3000/kiosk/` adresini açar. Trafik şifresizdir: misafir wifi'ından ayrı, parolalı ağ kullanın ve portu internete açmayın.
-- Arayan numara: CIDShow cihazında 64 bit `cid.dll` dosyasını `C:\ProgramData\CevikPOS\arayan` klasörüne kopyalayıp **Ayarlar > Arayan numara** bölümünden açın. Başka bir Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
+- Arayan numara: CIDShow cihazında 64 bit `cid.dll` dosyasını `C:\ProgramData\CevikPOS\arayan` klasörüne kopyalayıp **Ayarlar > Bağlantılar > Arayan numara** bölümünden açın. Başka bir Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
 
 ## Merkez sunucu
 
@@ -47,7 +47,7 @@ Güncelleme: `git pull && docker compose up -d --build`. **Önce merkez, sonra �
 
 ## Yedek
 
-Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği saklar. **Ayarlar > İkinci yedek klasörü** ile USB diske de kopyalanır; disk arızasına karşı bunu mutlaka ayarlayın. Yedekler müşteri bilgisi içerir. Geri dönüş aynı ekrandadır ve önceki veritabanını silmez.
+Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği saklar. **Ayarlar > Genel > İkinci yedek klasörü** ile USB diske de kopyalanır; disk arızasına karşı bunu mutlaka ayarlayın. Yedekler müşteri bilgisi içerir. Geri dönüş aynı ekrandadır ve önceki veritabanını silmez.
 
 ## Özellikler
 
@@ -57,7 +57,7 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 | Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan, kupon, döviz, önceden yüklenen kart; iade ve düzeltme |
 | Yasal belge | Beko X30TR/300TR yazarkasa, Nilvera üzerinden e-Fatura, e-Arşiv ve e-Adisyon |
 | Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi, garsona hazır bildirimi |
-| Salon ekranları | `http://KASA-IP:3000/ekran/`: gel-al numaraları, menü, müşteri ekranı. **Ayarlar > Servis** bölümünden açılır |
+| Salon ekranları | `http://KASA-IP:3000/ekran/`: gel-al numaraları, menü, müşteri ekranı. **Ayarlar > Genel > Servis** bölümünden açılır |
 | Paket | Müşteri ve adres kaydı, kurye ve kurye hesabı, teslimat durumu, haritada adres, arayan ekranı, Vigo kuryesi çağırma |
 | Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, seviye, damga kartı, doğum günü listesi, geçmiş, rezervasyon (web talebi ve bekleme listesi dahil), etkinlik/catering teklifi ve kapora |
 | Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, Yemeksepeti, GetirYemek, Trendyol Go, diğerleri için sipariş API'si |
@@ -74,7 +74,7 @@ RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastir
 
 - **Patron sayfası (`/patron/`):** Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
 - **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
-- **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Garson tableti** bağlantı kodu kasadadır.
+- **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Masalar ve tablet** bağlantı kodu kasadadır.
 - **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`, satış için `belgeler/fiyat-onerisi.md`, destek için `belgeler/destek-duzeni.md`, tanıtım sayfası için `tanitim/` (iletişim bilgisi eklenmeli).
 
 ### Yemek platformları

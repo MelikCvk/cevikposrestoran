@@ -123,15 +123,26 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0; }
   #print .b { font-size: 18px; font-weight: 700; } #print .w { font-weight: 700; }
 }
 
+/* Ana Sayfa: satış büyük kartlar, diğer alanlar küçük kartlar. */
+#brand { cursor: pointer; }
+.yan .alan { padding: 16px 12px 6px; font-size: 13px; font-weight: 600; color: var(--copper); } .yan nav button { min-height: 52px; }
+.ana { max-width: 1240px; margin: auto; display: grid; gap: 16px; } .ana .panel { margin: 0; padding: 16px 20px 10px; } .ana .panel h2 { margin-bottom: 6px; }
+.durum { display: flex; flex-wrap: wrap; gap: 10px 32px; } .durum b { display: block; font-size: 22px; }
+.kartlar { display: grid; gap: 2px; } .kart { display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 10px; text-align: left; font-weight: 500; } .alanlar .kart { border-color: transparent; margin: 0 -10px; } .alanlar .kart:hover { background: var(--main-soft); border-color: transparent; } .kart .simge { color: var(--main); }
+.kartlar.buyuk { grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 10px; } .buyuk .kart { min-height: 104px; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 14px 18px; font-size: 20px; font-weight: 600; position: relative; border-radius: 14px; }
+.buyuk .simge { width: 36px; height: 36px; stroke-width: 1.5; } .buyuk .count { position: absolute; top: 18px; right: 18px; font-size: 16px; }
+.alanlar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+
 /* Dar kasa ekranı: menü simgeye küçülür, sipariş alanı daralmaz. */
 @media (min-width: 861px) and (max-width: 1199px) {
   body { grid-template-columns: 92px minmax(0, 1fr); } .yan { padding: 12px 6px; gap: 10px; } .yan .logo div { display: none; } .yan .logo img { width: 58px; }
-  .yan nav button { flex-direction: column; gap: 3px; padding: 7px 2px; font-size: 12.5px; text-align: center; min-height: 46px; padding-block: 4px; line-height: 1.1; } .yan .count { margin: 0; }
+  .yan nav button { flex-direction: column; gap: 3px; padding: 7px 2px; font-size: 12.5px; text-align: center; min-height: 46px; padding-block: 4px; line-height: 1.1; } .yan .count { margin: 0; } .yan .alan { padding: 8px 0 2px; text-align: center; font-size: 12px; } .yan nav button { min-height: 60px; }
 }
 @media (max-width: 860px) {
   .columns, .columns.two { grid-template-columns: 1fr; }
   body { grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); } .yan, header, .notice, main { grid-column: 1; } .yan { grid-row: 1; flex-direction: row; align-items: center; gap: 8px; padding: 8px; overflow: visible; min-width: 0; } header { grid-row: 2; } .notice { grid-row: 3; } main { grid-row: 4; }
-  .yan .logo div { display: none; } .yan .logo img { width: 46px; } .yan nav { flex-direction: row; overflow-x: auto; min-width: 0; } .yan nav button { width: auto; white-space: nowrap; } .yan nav .simge, #isletme { display: none; }
+  .yan .logo div { display: none; } .yan .logo img { width: 46px; } .yan nav { flex-direction: row; overflow-x: auto; min-width: 0; } .yan nav button { width: auto; white-space: nowrap; } .yan nav .simge, .yan .alan, #isletme { display: none; }
+  .kartlar.buyuk { grid-template-columns: repeat(2, 1fr); gap: 10px; } .buyuk .kart { min-height: 96px; font-size: 18px; } .alanlar { grid-template-columns: 1fr; }
   header { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
   header button { white-space: nowrap; padding: 6px 12px; }
   .order { grid-template-columns: 1fr; height: auto; }

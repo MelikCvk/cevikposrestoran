@@ -90,9 +90,11 @@ export async function loadSettings() {
   // Masadaki tutarlar bu ekranı ilgilendirmez; her satışta yeniden çizilmesin.
   return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system, devices };
 }
-export function renderSettings({ tables, admin, system, devices }, ui) {
+// Ayarlar sekmeleri; her panel başlığına göre bir sekmeye düşer.
+const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'links', 'e-Fatura ve e-Arşiv': 'links', 'Kurye firması': 'links', 'Arayan numara': 'links' };
+export function renderSettings({ tables, admin, system, devices }, ui, tab, title) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
-  const out = [h('h1', { class: 'head' }, 'Ayarlar')];
+  const out = [];
 
   if (admin) {
     const { users, roles, printers, settings: s, permissions } = admin;
@@ -206,6 +208,6 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
     out.push(h('section', { class: 'panel' }, head('Garson tableti ve telefonu'), devices.lan ? [h('p', { class: 'muted' }, 'Aynı wifi ağındaki cihazda bu adresi açın. Birden çok adres varsa çalışanı kullanın.'),
       h('div', { class: 'row wrap' }, devices.addresses.map((d) => h('button', { onclick: () => showQr(d) }, d.url)))] : h('p', { class: 'muted' }, 'Bu kurulum yalnızca kasa bilgisayarında açılıyor. Tablet kullanmak için kurulumu yeniden çalıştırıp ağ seçeneğini işaretleyin.')));
   }
-  if (system) out.push(backupPanel(system, ui));
-  return out;
+  const list = tab === 'backup' ? [system ? backupPanel(system, ui) : null] : out.filter((el) => (TAB_OF[el.querySelector('h2').textContent] ?? 'general') === tab);
+  return [h('h1', { class: 'head' }, title), ...list.flat().filter(Boolean)];
 }

@@ -18,6 +18,8 @@ addEventListener('keydown', (e) => {
   const now = Date.now(); if (now - lastKey > 80) keys = ''; lastKey = now;
   if (e.key === 'Enter' && keys.length >= 4) { e.preventDefault(); const code = keys; keys = ''; scan(code); } else if (e.key.length === 1) keys += e.key;
 });
+// Tezgâhta gel-al: hesap kapanınca sıradaki müşteri için aynı ekran boş açılır.
+const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Gel-al', counter: true });
 export const isOpen = () => !!table;
 
 export async function load() {
@@ -42,7 +44,7 @@ export function newOrder(type, ui, initial = '') {
     }, 'Ürün seç');
   };
   // Gel-al doğrudan ürün ekranına açılır; isim ve müşteri orada istenirse eklenir.
-  if (type === 'takeaway' && !initial) return ui.openOrder({ takeaway: true, type, label: '', name: 'Gel-al' });
+  if (type === 'takeaway' && !initial) return ui.openOrder(counter());
   if (!can('customers')) return start(null);
   pickCustomer(start, initial, () => start(null));
 }
@@ -84,9 +86,9 @@ function renderOrder({ order, menu }, ui) {
       const p = o.payments.filter((x) => !x.refund_of && !x.refunded).pop(); const other = p?.method === 'cash' ? 'card' : 'cash';
       const fix = o.status === 'paid' && ['cash', 'card'].includes(p?.method) && !fiscalOn() && can('refund');
       toast(o.status === 'cancelled' ? 'Adisyon boşaldı' : `Hesap kapandı${p ? `: ${METHOD[p.method]} ${tl(p.amount)}` : ''}`, fix ? [`${METHOD[other]} olarak düzelt`, guard(async () => { await api(`/payments/${p.id}/refund`, { method: other }); toast(`${METHOD[other]} olarak düzeltildi`); })] : null);
-      back(); return;
+      openOrder(table.counter ? counter() : null); ui.reload(); return;
     }
-    if (!table.id) table = { orderId: o.id, name: o.customer_label || o.table_name };
+    if (!table.id) table = { orderId: o.id, name: o.customer_label || o.table_name, counter: table.counter };
     ui.show({ order: o, menu });
   };
   const act = (path, body) => guard(async () => update(await api(path, body)));
@@ -254,11 +256,11 @@ function renderOrder({ order, menu }, ui) {
   if (document.activeElement?.id === 'search') queueMicrotask(() => search.focus());
   fill();
   showCustomer(order && { name: state.settings.restaurant_name, items: items.filter((i) => i.status !== 'void').map((i) => ({ name: itemName(i), qty: i.qty, total: i.status === 'comp' ? 0 : i.unit_price * i.qty })), discount: order.discount, paid: order.paid, due });
-  // Masa siparişi gidince masalara dönülür; servis sırası bekleyen varsa adisyonda kalınır.
+  // Masa ve paket siparişi gidince masalara dönülür, gel-al ödeme için açık kalır; servis sırası bekleyen varsa adisyonda kalınır.
   const sendAll = once(guard(async () => {
     const o = await api(`/orders/${order.id}/send`, {});
-    if (!table.id || o.items.some((i) => i.status !== 'void' && i.kitchen_status === 'sent' && !i.fired)) return update(o);
-    toast(`${table.area} ${table.name}: mutfağa gönderildi`); back();
+    if (type === 'takeaway' || o.items.some((i) => i.status !== 'void' && i.kitchen_status === 'sent' && !i.fired)) return update(o);
+    toast(`${table.id ? `${table.area} ` : ''}${table.name}: mutfağa gönderildi`); back();
   }));
   const attempt = {};
   const quick = (method) => once(guard(async () => { attempt[method] ??= newId(); update(await api(`/orders/${order.id}/payments`, { id: attempt[method], method, amount: due })); }));

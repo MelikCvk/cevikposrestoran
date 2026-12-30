@@ -1,4 +1,4 @@
-import { $, h, clock, guard, toast, dialog, field, check, pinPad, api, can, state } from './core.js';
+import { $, h, tl, clock, guard, toast, dialog, field, check, pinPad, api, can, state } from './core.js';
 import * as orders from './orders.js';
 import * as cash from './cash.js';
 import * as admin from './admin.js';
@@ -20,15 +20,49 @@ const VIEWS = {
   staff: { label: 'Personel', ...staff, ok: () => true },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
   report: { label: 'Gün Sonu', ok: () => can('reports') },
-  analysis: { label: 'Raporlar', ok: () => can('reports') },
-  settings: { label: 'Ayarlar', load: admin.loadSettings, render: admin.renderSettings, ok: () => state.user.is_owner || can('tables') },
+  analysis: { label: 'Ayrıntılı raporlar', ok: () => can('reports') },
+  ...Object.fromEntries([['general', 'Genel'], ['people', 'Personel ve yetki'], ['layout', 'Masalar ve tablet'], ['printers', 'Yazıcılar'], ['links', 'Bağlantılar'], ['backup', 'Yedek ve güncelleme']].map(([tab, label]) => [tab,
+    { label, load: admin.loadSettings, render: (d, ui) => admin.renderSettings(d, ui, tab, label), ok: () => state.user.is_owner || (tab === 'layout' && can('tables')) }])),
 };
+// Ana Sayfa'daki alanlar. Sol menüde yalnız açık alanın sekmeleri görünür.
+const AREAS = [
+  { id: 'sales', label: 'Satış', icon: 'cash', views: ['tables', 'delivery', 'kitchen', 'cash', 'reservations', 'customers'] },
+  { id: 'manage', label: 'İşletme', icon: 'shop', views: ['menu', 'stock', 'office', 'staff'] },
+  { id: 'reports', label: 'Raporlar', icon: 'analysis', views: ['report', 'analysis'] },
+  { id: 'config', label: 'Ayarlar', icon: 'settings', views: ['general', 'people', 'layout', 'printers', 'links', 'backup'] },
+];
+const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', links: 'link' };
+const allowed = (a) => a.views.filter((k) => VIEWS[k].ok());
+const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
+const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
+VIEWS.home = {
+  label: 'Ana Sayfa', ok: () => true,
+  load: async () => { const [t, kitchen] = await Promise.all([api('/tables'), api('/kitchen')]); return { ...t, kitchen: kitchen.length, counts }; },
+  render({ tables, takeaway, kitchen }) {
+    const open = [...tables.filter((t) => t.order_id), ...takeaway]; const [sales, ...rest] = AREAS.map((a) => ({ ...a, keys: allowed(a) }));
+    const tile = (k) => h('button', { class: 'kart', onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, VIEWS[k].label), badge(counts[k]));
+    const fact = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', {}, value));
+    return [h('div', { class: 'ana' },
+      h('div', { class: 'spread wrap' }, h('div', {}, h('h1', {}, `Merhaba, ${state.user.name}`), h('span', { class: 'muted' }, new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }))),
+        h('div', { class: 'durum' }, fact('Dolu masa', `${tables.filter((t) => t.order_id).length} / ${tables.length}`), fact('Açık hesap', tl(open.reduce((n, t) => n + t.due, 0))), fact('Mutfakta bekleyen', String(kitchen)))),
+      h('section', {}, h('h2', {}, sales.label), h('div', { class: 'kartlar buyuk' }, sales.keys.map(tile))),
+      h('div', { class: 'alanlar' }, rest.filter((a) => a.keys.length).map((a) => h('section', { class: 'panel' }, h('h2', {}, a.label), h('div', { class: 'kartlar' }, a.keys.map(tile))))))];
+  },
+};
+let last = {};
 let view = null;
 let lastData = '';
 let generation = 0;
 
 let counts = {};
-const drawNav = () => $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, icon(k), v.label, counts[k] ? h('b', { class: 'count' }, String(counts[k])) : null)));
+function drawNav() {
+  const area = AREAS.find((a) => a.views.includes(view));
+  const item = (k, label, name, n, current) => h('button', { 'aria-current': current && 'page', onclick: () => go(k) }, icon(name), label, badge(n));
+  const others = Object.keys(counts).filter((k) => !area?.views.includes(k) && VIEWS[k]?.ok());
+  $('#nav').replaceChildren(item('home', 'Ana Sayfa', 'home', area ? sum(others) : 0, view === 'home'),
+    ...(area ? [h('span', { class: 'alan' }, area.label), ...allowed(area).map((k) => item(k, VIEWS[k].label, ICONS[k] ?? k, counts[k], k === view))]
+      : [h('span', { class: 'alan' }, 'Bölümler'), ...AREAS.filter((a) => allowed(a).length).map((a) => item(allowed(a)[0], a.label, a.icon, sum(allowed(a)), false))]));
+}
 function go(next, table = null) {
   view = next;
   orders.openOrder(table);
@@ -63,6 +97,7 @@ const refresh = guard(async () => {
 // Giriş -------------------------------------------------------------------------
 async function showLogin() {
   generation++;
+  if (state.user && view) last = { user: state.user.id, view };
   state.user = null; view = null; lastData = '';
   document.querySelectorAll('dialog').forEach((d) => d.close());
   document.body.classList.add('locked');
@@ -107,7 +142,9 @@ async function enter(user) {
   $('#isletme').textContent = state.settings.restaurant_name;
   document.body.classList.remove('locked');
   lastActive = Date.now();
-  go('tables');
+  // Yönetici Ana Sayfa'dan başlar, satış personeli doğrudan masalardan. Kilit açılınca aynı kişi kaldığı ekrana döner.
+  const first = can('reports') ? 'home' : 'tables';
+  go(last.user === user.id && VIEWS[last.view]?.ok() ? last.view : first);
   refreshStatus();
 }
 const logout = guard(async () => { await api('/logout', {}); await showLogin(); });
@@ -161,7 +198,7 @@ async function refreshStatus() {
     lastReady = s.ready;
     $('#messages').hidden = !s.messages; $('#messages').textContent = `Mesaj: ${s.messages}`;
     counts = { reservations: s.reservation_requests, stock: s.transfers };
-    if (JSON.stringify(counts) !== badges) { badges = JSON.stringify(counts); drawNav(); }
+    if (JSON.stringify(counts) !== badges) { badges = JSON.stringify(counts); drawNav(); if (view === 'home') refresh(); }
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
       lastCall = s.call.id;
       dialog('Gelen arama', (close) => h('div', { class: 'stack' }, h('h2', {}, `Arayan: ${s.call.customer?.name ?? 'Kayıtsız numara'}`), h('p', {}, `0${s.call.phone}`),
@@ -184,7 +221,7 @@ async function refreshStatus() {
   } catch { el.className = 'warn'; el.textContent = 'Kasa bağlantısı yok'; }
 }
 
-$('#brand').replaceWith(Object.assign(logo(), { id: 'brand' }));
+$('#brand').replaceWith(Object.assign(logo(), { id: 'brand', onclick: () => state.user && go('home') }));
 guard(showLogin)();
 setInterval(() => { if (!document.hidden) refresh(); }, 3000);
 setInterval(refreshStatus, 5000);
