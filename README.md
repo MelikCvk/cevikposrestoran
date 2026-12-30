@@ -63,10 +63,10 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 | Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, Yemeksepeti, GetirYemek, Trendyol Go, diğerleri için sipariş API'si |
 | Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı, yarı mamul üretimi, parçalama, sipariş önerisi, şubeler arası sevkiyat |
 | Alış ve gider | Tedarikçi hesabı, alış ve iade faturası, gider, kâr zarar özeti |
-| Personel | Vardiya planı, puantaj, avans, demirbaş ve zimmet, kontrol listesi. Bordro değildir |
+| Personel | Vardiya planı, puantaj, avans, demirbaş ve zimmet, fotoğraflı kontrol listesi, bordro (SGK, gelir ve damga vergisi; beyan verilmez) |
 | Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
 | Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, borç/alacak denk yevmiye fişi, yazarkasa fişi işlenmeyen adisyonlar |
-| Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı, duyuru, kampanya ve kupon gönderme, menü kopyalama, denetim, müşteri puanı, destek talebi, franchise bedeli |
+| Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı, duyuru, kampanya ve kupon gönderme, menü kopyalama, personel/yetki/yazıcı/ayar gönderme, fotoğraflı denetim, yetkili panel kullanıcıları, müşteri puanı, destek talebi, franchise bedeli |
 
 RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastirma.md`
 

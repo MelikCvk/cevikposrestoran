@@ -1,4 +1,5 @@
-import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
+import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state, shrink } from './core.js';
+import { payrollPanel } from './bordro.js';
 import { table, panel, head, today, shortDay, dateInput } from './ofis.js';
 
 const input = (value = '', props = {}) => h('input', { value, autocomplete: 'off', ...props });
@@ -12,26 +13,29 @@ const planText = (p) => (!p ? '–' : p.kind === 'work' ? `${p.start_time}-${p.e
 export const staff = {
   load: async () => {
     week ??= monday(today());
-    const [lists, mine, manage] = await Promise.all([api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets')]) : null]);
-    return { lists, mine, shifts: manage?.[0], payroll: manage?.[1], assets: manage?.[2] };
+    const [lists, mine, manage] = await Promise.all([api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets'), api(`/payslips?month=${month ?? today().slice(0, 7)}`)]) : null]);
+    return { lists, mine, shifts: manage?.[0], payroll: manage?.[1], assets: manage?.[2], slips: manage?.[3] };
   },
-  render({ lists, mine, shifts, payroll, assets }, ui) {
+  render({ lists, mine, shifts, payroll, assets, slips }, ui) {
     const done = () => ui.reload();
     const run = (l) => () => {
       const rows = l.items.map((i) => { const c = i.kind === 'check' ? check(i.label, false) : null; const n = c ? null : input('', { inputmode: 'decimal', required: true }); const note = input('', { maxlength: 200, placeholder: 'Açıklama (sorun varsa)', 'aria-label': `${i.label} açıklama` });
-        const limits = c || (i.min === null && i.max === null) ? '' : ` (${i.min ?? '…'} ile ${i.max ?? '…'} arası)`; return { c, n, note, el: h('div', { class: 'stack flat' }, c ? c.el : field(`${i.label}${limits}`, n), note) }; });
+        const limits = c || (i.min === null && i.max === null) ? '' : ` (${i.min ?? '…'} ile ${i.max ?? '…'} arası)`; const photo = i.photo ? h('input', { type: 'file', accept: 'image/*', capture: 'environment', required: true }) : null; return { c, n, note, photo, el: h('div', { class: 'stack flat' }, c ? c.el : field(`${i.label}${limits}`, n), photo ? field(`${i.label} fotoğrafı`, photo) : null, note) }; });
       formDialog(l.name, rows.map((r) => r.el), async () => {
+        const photos = []; for (const [item, x] of rows.entries()) if (x.photo) photos.push({ item, data: await shrink(x.photo.files[0]) });
         const r = await api(`/checklists/${l.id}/runs`, { answers: rows.map((x) => { const v = x.c ? x.c.value : Number(x.n.value.replace(',', '.')); return { value: v, note: x.note.value }; }) });
+        let missed = 0; for (const p of photos) await api(`/checklist-runs/${r.id}/photos`, p).catch(() => { missed++; });
+        if (missed) toast(`Liste kaydedildi ama ${missed} fotoğraf yüklenemedi`); else
         toast(r.problems ? `Kaydedildi, ${r.problems} sorun var` : 'Kaydedildi'); done();
       }, 'Listeyi tamamla');
     };
-    const showRun = (r) => () => dialog('Kontrol kaydı', (close) => h('div', { class: 'stack' }, h('h2', {}, `${r.user_name}, ${clock(r.created_at)}`), r.answers.map((a) => h('div', {}, h('div', { class: 'spread' }, a.label, h('b', { class: a.ok ? '' : 'bad' }, a.kind === 'check' ? (a.value ? 'Tamam' : 'Yapılmadı') : a.value.toLocaleString('tr-TR'))), a.note ? h('p', { class: 'muted' }, a.note) : null)), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
+    const showRun = (r) => () => dialog('Kontrol kaydı', (close) => h('div', { class: 'stack' }, h('h2', {}, `${r.user_name}, ${clock(r.created_at)}`), r.answers.map((a, n) => h('div', {}, r.photos.filter((f) => f.item === n).map((f) => h('img', { src: `/api/checklist-photos/${f.id}`, alt: `${a.label} fotoğrafı`, style: 'width:100%;border-radius:8px' })), h('div', { class: 'spread' }, a.label, h('b', { class: a.ok ? '' : 'bad' }, a.kind === 'check' ? (a.value ? 'Tamam' : 'Yapılmadı') : a.value.toLocaleString('tr-TR'))), a.note ? h('p', { class: 'muted' }, a.note) : null)), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
     // Madde yazımı: "Buzdolabı sıcaklığı: 0-5" sayı sorar, düz satır işaret kutusudur.
     const editList = (l) => {
       const name = input(l?.name, { required: true, maxlength: 60, placeholder: 'Açılış kontrolü' }); const per = h('input', { type: 'number', min: 1, max: 24, value: l?.per_day ?? 1 }); const on = check('Kullanımda', l?.active ?? true);
-      const items = h('textarea', { rows: 6, placeholder: 'Ocaklar temizlendi\nDolap sıcaklığı: 0..5' }, (l?.items ?? []).map((i) => (i.kind === 'check' ? i.label : `${i.label}: ${i.min ?? ''}..${i.max ?? ''}`)).join('\n'));
-      formDialog(l ? 'Listeyi düzenle' : 'Yeni kontrol listesi', [field('Ad', name), field('Maddeler (her satıra bir tane)', items), h('p', { class: 'muted' }, 'Ölçüm istenen maddenin sonuna sınırlarını yazın: Dolap sıcaklığı: 0..5'), field('Günde kaç kez', per), on.el], async () => {
-        const list = items.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(.*?):\s*(-?[\d.,]*)\s*\.\.\s*(-?[\d.,]*)$/.exec(x); const n = (v) => (v === '' ? null : Number(v.replace(',', '.'))); return m ? { label: m[1], kind: 'number', min: n(m[2]), max: n(m[3]) } : { label: x, kind: 'check' }; });
+      const items = h('textarea', { rows: 6, placeholder: 'Ocaklar temizlendi\nDolap sıcaklığı: 0..5' }, (l?.items ?? []).map((i) => (i.kind === 'check' ? i.label : `${i.label}: ${i.min ?? ''}..${i.max ?? ''}`) + (i.photo ? ' (foto)' : '')).join('\n'));
+      formDialog(l ? 'Listeyi düzenle' : 'Yeni kontrol listesi', [field('Ad', name), field('Maddeler (her satıra bir tane)', items), h('p', { class: 'muted' }, 'Ölçüm istenen maddenin sonuna sınırlarını yazın: Dolap sıcaklığı: 0..5. Fotoğraf istenen maddenin sonuna (foto) ekleyin.'), field('Günde kaç kez', per), on.el], async () => {
+        const list = items.value.split('\n').map((x) => x.trim()).filter(Boolean).map((line) => { const photo = /\(foto\)$/i.test(line); const x = line.replace(/\s*\(foto\)$/i, ''); const m = /^(.*?):\s*(-?[\d.,]*)\s*\.\.\s*(-?[\d.,]*)$/.exec(x); const n = (v) => (v === '' ? null : Number(v.replace(',', '.'))); return { ...(m ? { label: m[1], kind: 'number', min: n(m[2]), max: n(m[3]) } : { label: x, kind: 'check' }), photo }; });
         await api(l ? `/checklists/${l.id}` : '/checklists', { name: name.value, items: list, per_day: Number(per.value), active: on.value }, l ? 'PUT' : 'POST'); done();
       });
     };
@@ -60,8 +64,9 @@ export const staff = {
       const pick = h('input', { type: 'month', class: 'auto', 'aria-label': 'Ay', value: payroll.month, onchange: (e) => { if (e.target.value) { month = e.target.value; done(); } } });
       out.push(h('section', { class: 'panel scroll' }, head('Puantaj ve hakediş', pick), table([['Ad'], ['Gün', 1], ['Saat', 1], ['Geç / gelmedi', 1], ['İzin', 1], ['Rapor', 1], ['Satış', 1], ['Hakediş', 1], ['Ödenecek', 1], ['', 1]], payroll.staff.map((u) => [u.name, u.days, u.hours.toLocaleString('tr-TR'), u.late || '–', u.annual || '–', u.sick || '–', u.sales_target ? `${tl(u.sales)} (%${Math.round((u.sales * 100) / u.sales_target)})` : tl(u.sales), tl(u.earned), tl(u.due),
         h('span', { class: 'row end' }, h('button', { 'aria-label': `${u.name} avans ve ödeme`, onclick: pay(u) }, 'Avans / ödeme'), h('button', { 'aria-label': `${u.name} ücreti`, onclick: terms(u) }, 'Ücret'))])),
-      h('p', { class: 'muted', style: 'margin-top:10px' }, 'Bordro değildir: vergi, SGK ve fazla mesai hesaplanmaz. Saatler “Mesai başlat” ve “Mesai bitir” düğmelerinden gelir.')));
+      h('p', { class: 'muted', style: 'margin-top:10px' }, 'Bu tablo vergi ve SGK içermez; onlar aşağıdaki Bordro bölümünde. Saatler “Mesai başlat” ve “Mesai bitir” düğmelerinden gelir.')));
     }
+    if (slips) out.push(payrollPanel(slips, done));
     if (assets) {
       const edit = (a) => { const name = input(a?.name, { required: true, maxlength: 80 }); const serial = input(a?.serial, { maxlength: 60 }); const place = input(a?.place, { maxlength: 60 }); const u = select([['', 'Kimsede değil'], ...(shifts?.users ?? []).map((x) => [x.id, x.name])], a?.user_id ?? ''); const note = input(a?.note, { maxlength: 200 }); const on = check('Kullanımda', a?.active ?? true);
         formDialog(a ? 'Demirbaşı düzenle' : 'Yeni demirbaş', [field('Ad', name), field('Seri no', serial), field('Yer', place), field('Zimmetli personel', u), field('Not', note), on.el], async () => { await api(a ? `/assets/${a.id}` : '/assets', { name: name.value, serial: serial.value, place: place.value, user_id: u.value || null, note: note.value, active: on.value }, a ? 'PUT' : 'POST'); done(); }); };

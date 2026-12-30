@@ -18,6 +18,8 @@ import { createCaller } from './arayan/index.js';
 import { mountLoyalty } from './sadakat.js';
 import { mountSupply } from './tedarik.js';
 import { mountStaff } from './personel.js';
+import { mountPayroll } from './bordro.js';
+import { mountDepots } from './depo.js';
 import { mountCentralLink } from './merkez.js';
 import { mountDisplay } from './ekran.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
@@ -45,6 +47,8 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountStock(app, db);
   mountSupply(app, db);
   mountStaff(app, db);
+  mountPayroll(app, db);
+  mountDepots(app, db);
   mountCentralLink(app, db);
   mountReports(app, db);
   mountExtras(app, db);

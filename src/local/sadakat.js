@@ -1,4 +1,5 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomBytes, createHash } from 'node:crypto';
+import QRCode from 'qrcode';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, int, text, audit, getSettings, dayParam } from './lib.js';
 import { need, ownerOnly } from './auth.js';
@@ -93,4 +94,27 @@ export function mountLoyalty(app, db) {
   });
   app.get('/api/customers/birthdays', need('customers'), async (req, res) => res.json((await db.query(
     `select id, name, phone, to_char(birthday, 'DD.MM') as day from customers, generate_series(0, 6) g where active and to_char(birthday, 'MMDD') = to_char(${BUSINESS_DAY_SQL} + g, 'MMDD') order by g, name limit 100`)).rows));
+
+  // Müşteri bakiyesini telefondan görür. Merkeze ad veya telefon gitmez: yalnız bağlantının özeti, bakiye ve puan.
+  app.post('/api/customers/:id/balance-link', need('customers'), async (req, res) => {
+    const id = uuid(req.params.id); const base = (await getSettings(db)).public_url;
+    if (!base) throw new HttpError(409, 'Bunun için merkeze bağlı olmak gerekir');
+    if (!(await db.query('select 1 from customers where id = $1 and active', [id])).rowCount) throw new HttpError(404, 'Müşteri bulunamadı');
+    const token = randomBytes(18).toString('base64url');
+    // renew: eski bağlantı kapanır (telefon kaybolduysa).
+    if (req.body?.renew === true) await db.query('update balance_links set customer_id = null where customer_id = $1', [id]);
+    await db.query('insert into balance_links(token, customer_id) values ($1, $2) on conflict (customer_id) do nothing', [token, id]);
+    const own = (await db.query('select token from balance_links where customer_id = $1', [id])).rows[0].token; const url = `${base}#bakiye=${own}`;
+    res.json({ url, svg: await QRCode.toString(url, { type: 'svg', margin: 1 }) });
+  });
+}
+
+// Değişen bakiyeleri merkeze yazar; silinen müşterinin bağlantısını kapatır.
+export async function pushBalances(db, call) {
+  const { rows } = await db.query(`select * from (select l.token, l.sent, case when c.active then json_build_object('balance', (select coalesce(sum(amount), 0) from customer_ledger where customer_id = c.id), 'points', (select coalesce(sum(amount), 0) from points_ledger where customer_id = c.id))::text else 'yok' end now
+    from balance_links l left join customers c on c.id = l.customer_id) x where sent is distinct from now limit 200`);
+  if (!rows.length) return;
+  const hash = (t) => createHash('sha256').update(t).digest('hex');
+  await call('/api/sync/balances', { items: rows.map((r) => (r.now === 'yok' ? { token_hash: hash(r.token), gone: true } : { token_hash: hash(r.token), ...JSON.parse(r.now) })) });
+  for (const r of rows) { if (r.now === 'yok') await db.query('delete from balance_links where token = $1', [r.token]); else await db.query('update balance_links set sent = $2 where token = $1', [r.token, r.now]); }
 }

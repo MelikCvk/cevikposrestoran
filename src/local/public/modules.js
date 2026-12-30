@@ -1,6 +1,7 @@
 import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
 import { courierPart } from './invoices.js';
 import { lines, qty, readQty } from './ofis.js';
+import { depotPanel, scanDialog } from './depo.js';
 
 const input = (value = '', props = {}) => h('input', { value, autocomplete: 'off', ...props });
 const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: 'num' }, value));
@@ -59,6 +60,11 @@ export const customers = {
         h('button', { 'aria-label': `${c.name} ayrıntı`, onclick: () => detail(c.id, ui) }, 'Ayrıntı')]), 'Müşteri bulunamadı.'))];
   },
 };
+const balanceLink = guard(async (c, renew = false) => {
+  const r = await api(`/customers/${c.id}/balance-link`, { renew }); const box = h('div', { style: 'width:220px;margin:auto' }); box.innerHTML = r.svg;
+  dialog('Bakiye bağlantısı', (close) => h('div', { class: 'stack' }, h('h2', {}, `${c.name}: bakiye bağlantısı`), h('p', {}, 'Müşteri kodu telefonuyla okutur; bakiyesini ve puanını her yerden görür. İlk açılış bir dakika sürebilir.'), box, h('p', { class: 'muted', style: 'overflow-wrap:anywhere' }, r.url), h('p', { class: 'muted' }, 'Bağlantıyı bilen herkes bakiyeyi görür; ad ve telefon görünmez.'),
+    h('button', { onclick: () => { close(); balanceLink(c, true); } }, 'Eski bağlantıyı kapat, yenisini ver'), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
+});
 const detail = guard(async (id, ui) => {
   const c = await api(`/customers/${id}`);
   dialog(c.name, (close) => {
@@ -80,6 +86,7 @@ const detail = guard(async (id, ui) => {
         formDialog('Kapora iadesi', [field('Tutar (TL)', amount), field('Ödeme', method)], async () => { await api(`/customers/${id}/deposit-refund`, { amount: needTl(amount), method: method.value }); toast('Kapora iade edildi'); ui.reload(); }, 'İade et');
       }) }, 'Kapora iade et') : null,
       state.user.is_owner ? h('button', { class: 'danger', onclick: go(() => formDialog('Müşteriyi sil', [h('p', {}, `${c.name} için ad, telefon ve adresler kalıcı olarak silinir. Satış tutarları kalır.`)], async () => { await api(`/customers/${id}/erase`, {}); ui.reload(); }, 'Kalıcı olarak sil')) }, 'KVKK: müşteriyi sil') : null,
+      h('button', { onclick: go(() => balanceLink(c)) }, 'Bakiyeyi telefondan göster'),
       h('button', { onclick: go(() => editCustomer(c, () => ui.reload())) }, 'Düzenle'), h('button', { class: 'quiet', onclick: close }, 'Kapat'));
   });
 });
@@ -154,15 +161,15 @@ export const reservations = {
 const unitCost = (i) => (i.unit === 'adet' ? `${tl(i.avg_cost)} / adet` : `${tl(i.avg_cost * 1000)} / ${i.unit === 'g' ? 'kg' : 'litre'}`);
 const KIND = { purchase: 'Alış', waste: 'Fire', count: 'Sayım farkı', production: 'Üretim', transfer: 'Sevkiyat' };
 export const stock = {
-  load: async () => { const [s, t, p] = await Promise.all([api('/stock'), api('/transfers'), api('/production')]); return { ...s, ...t, parts: p }; },
-  render({ ingredients, recipes, products, moves, peers, transfers, parts }, ui) {
+  load: async () => { const [s, t, p, d] = await Promise.all([api('/stock'), api('/transfers'), api('/production'), api('/depots')]); return { ...s, ...t, parts: p, depot: d }; },
+  render({ ingredients, recipes, products, moves, peers, transfers, parts, depot }, ui) {
     const active = ingredients.filter((i) => i.active);
     const editIngredient = (i) => {
       const name = input(i?.name, { required: true, maxlength: 60 }); const unit = select([['g', 'Gram'], ['ml', 'Mililitre'], ['adet', 'Adet']], i?.unit ?? 'g');
-      const min = input(String(i?.min_stock ?? 0), { inputmode: 'decimal' }); const on = check('Kullanımda', i?.active ?? true); const target = input(String(i?.target_stock ?? 0), { inputmode: 'decimal' });
+      const min = input(String(i?.min_stock ?? 0), { inputmode: 'decimal' }); const on = check('Kullanımda', i?.active ?? true); const target = input(String(i?.target_stock ?? 0), { inputmode: 'decimal' }); const code = input(i?.barcode ?? '', { maxlength: 60 }); const pack = input(String(i?.pack_qty ?? 1).replace('.', ','), { required: true });
       if (i) unit.disabled = true;
-      formDialog(i ? 'Malzemeyi düzenle' : 'Yeni malzeme', [field('Ad', name), field('Birim', unit), field('Kritik seviye (altına inince uyarır)', min), i ? field('Hedef stok (sipariş önerisi bunu tamamlar)', target) : null, on.el], async () => {
-        await api(i ? `/ingredients/${i.id}` : '/ingredients', { name: name.value, unit: unit.value, min_stock: number(min, 'Kritik seviye'), active: on.value }, i ? 'PUT' : 'POST');
+      formDialog(i ? 'Malzemeyi düzenle' : 'Yeni malzeme', [field('Ad', name), field('Birim', unit), field('Kritik seviye (altına inince uyarır)', min), i ? field('Hedef stok (sipariş önerisi bunu tamamlar)', target) : null, field('Barkod (koli veya paket)', code), field('Bir okutmada sayılan miktar (10 kg gibi)', pack), on.el], async () => {
+        await api(i ? `/ingredients/${i.id}` : '/ingredients', { name: name.value, unit: unit.value, min_stock: number(min, 'Kritik seviye'), active: on.value, barcode: code.value, pack_qty: readQty(pack, unit.value, 'Koli miktarı') }, i ? 'PUT' : 'POST');
         if (i) await api(`/ingredients/${i.id}/ordering`, { target_stock: number(target, 'Hedef stok'), supplier_id: i.supplier_id }, 'PUT'); ui.reload();
       });
     };
@@ -188,7 +195,7 @@ export const stock = {
     };
     const countAll = () => {
       const rows = active.map((i) => ({ i, el: input('', { inputmode: 'decimal', 'aria-label': `${i.name} sayılan` }) }));
-      formDialog('Toplu sayım', [h('p', { class: 'muted' }, 'Saydıklarınızı yazın. Boş bıraktıklarınız değişmez.'), rows.map((r) => field(`${r.i.name} (${r.i.unit})`, r.el))], async () => {
+      formDialog('Toplu sayım', [h('p', { class: 'muted' }, 'Ana depoda saydıklarınızı yazın. Boş bıraktıklarınız değişmez.'), rows.map((r) => field(`${r.i.name} (${r.i.unit})`, r.el))], async () => {
         const items = rows.filter((r) => r.el.value.trim()).map((r) => ({ ingredient_id: r.i.id, qty: readQty(r.el, r.i.unit, r.i.name) })); if (!items.length) throw new Error('En az bir miktar yazın');
         const r = await api('/stock/count', { items }); toast(`Sayım kaydedildi. ${r.changed} malzemede fark var, tutarı ${tl(r.diff)}`); done();
       });
@@ -225,11 +232,12 @@ export const stock = {
       table([['Tarih'], ['Şube'], ['İşlem'], ['Malzeme'], ['Durum'], ['', 1]], transfers.slice(0, 20).map((t) => [date(t.created_at), t.peer_name, `${t.direction === 'in' ? 'Gelen' : 'Giden'} ${t.kind === 'request' ? 'istek' : 'sevkiyat'}`, itemsText(t.items), t.status === 'rejected' ? 'Karşılanamadı' : t.status === 'pending' ? 'Bekliyor' : t.received?.some((r) => r.qty !== r.sent) ? h('span', { class: 'bad' }, `Farklı geldi: ${t.received.filter((r) => r.qty !== r.sent).map((r) => `${r.name} ${qty(r.qty, r.unit)}`).join(', ')}`) : 'Tamam',
         t.direction === 'in' && t.status === 'pending' ? h('span', { class: 'row end' }, t.kind === 'shipment' ? h('button', { class: 'primary', onclick: receive(t) }, 'Teslim al') : [h('button', { onclick: guard(async () => { await api(`/transfers/${t.id}/reject`, {}); done(); }) }, 'Karşılanamaz'), h('button', { class: 'primary', onclick: transfer('shipment', t) }, 'Gönder')]) : null]), 'Henüz istek veya sevkiyat yok.')) : null;
     const made = active.filter((i) => recipeOf(i).length);
-    return [page('Stok ve maliyet', h('button', { onclick: countAll, disabled: !active.length }, 'Toplu sayım'), h('button', { onclick: split }, 'Parçala'), h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
+    return [page('Stok ve maliyet', h('button', { onclick: () => scanDialog(active, depot, done), disabled: !active.length }, 'Barkodlu işlem'), h('button', { onclick: countAll, disabled: !active.length }, 'Toplu sayım'), h('button', { onclick: split }, 'Parçala'), h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
       panel('Malzemeler', table([['Malzeme'], ['Stok', 1], ['Ortalama maliyet', 1], ['', 1]], active.map((i) => [i.name, h('span', { class: i.min_stock > 0 && i.stock <= i.min_stock ? 'bad' : '' }, qty(i.stock, i.unit)), unitCost(i),
         h('span', { class: 'row end' }, h('button', { 'aria-label': `${i.name} alış`, onclick: move(i, 'purchase') }, 'Alış'), h('button', { 'aria-label': `${i.name} fire`, onclick: move(i, 'waste') }, 'Fire'), h('button', { 'aria-label': `${i.name} sayım`, onclick: move(i, 'count') }, 'Sayım'), h('button', { 'aria-label': `${i.name} üretim reçetesi`, onclick: production(i) }, 'Üretim'), h('button', { 'aria-label': `${i.name} düzenle`, onclick: () => editIngredient(i) }, 'Düzenle'))]), 'Önce malzeme ekleyin, sonra ürünlere reçete yazın.')),
       need.length ? panel('Sipariş önerisi', table([['Malzeme'], ['Stok', 1], ['Hedef', 1], ['Sipariş', 1]], need.map((i) => [i.name, qty(i.stock, i.unit), qty(i.target_stock, i.unit), qty(i.target_stock - i.stock, i.unit)]))) : null,
       made.length ? panel('Üretilen yarı mamuller', table([['Ad'], ['Bir reçete', 1], ['Stok', 1], ['', 1]], made.map((i) => [i.name, qty(i.batch_qty, i.unit), qty(i.stock, i.unit), h('button', { class: 'primary', 'aria-label': `${i.name} üret`, onclick: produce(i) }, 'Üret')]))) : null,
+      active.length ? depotPanel(active, depot, done) : null,
       transferPanel,
       active.length ? panel('Ürün maliyetleri', table([['Ürün'], ['Satış', 1], ['Maliyet', 1], ['Maliyet oranı', 1], ['', 1]], products.map((p) => {
         // Oran, KDV hariç satış üzerinden hesaplanır.

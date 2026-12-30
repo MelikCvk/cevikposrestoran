@@ -126,3 +126,16 @@ export async function api(path, body, method = body ? 'POST' : 'GET') {
     });
   }
 }
+
+// Fotoğraf tarayıcıda küçültülür; menü telefonda hızlı açılır.
+export async function shrink(file) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('Fotoğraf açılamadı. JPG veya PNG seçin.'); });
+  for (const [side, quality] of [[640, 0.8], [520, 0.7], [400, 0.65], [320, 0.5]]) {
+    const k = Math.min(1, side / Math.max(img.width, img.height));
+    const c = h('canvas', { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', quality).split(',')[1];
+    if (data.length < 90_000) return data;
+  }
+  throw new Error('Fotoğraf çok büyük');
+}

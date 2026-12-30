@@ -3,7 +3,8 @@ import { centralClient, checkCentralUrl } from './sync.js';
 import { getSettings } from './lib.js';
 import { saveIncoming } from './extras.js';
 import { pushOutgoing } from './merkez.js';
-import { saveVouchers } from './sadakat.js';
+import { saveVouchers, pushBalances } from './sadakat.js';
+import { REMOTE, applyRemote } from './uzaktan.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
@@ -67,6 +68,7 @@ async function runCommand(db, { id, type, payload }) {
     return;
   }
   if (type === 'menu_copy') { await copyMenu(db, payload); return; }
+  if (REMOTE.includes(type)) { await applyRemote(db, type, payload); return; }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');
   await withTx(db, async (c) => {
     const p = (await c.query('select name, price from products where id = $1 for update', [payload.product_id])).rows[0];
@@ -90,7 +92,7 @@ export async function pollInbox({ db, url, apiKey }) {
   await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
   if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
   // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
-  if (peers) await pushOutgoing(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));
+  if (peers) for (const push of [pushOutgoing, pushBalances]) await push(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));
   for (const id of missing) {
     const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];
     // Tek bir fotoğraf yüzünden sipariş alımı durmasın.

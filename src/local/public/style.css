@@ -2,7 +2,7 @@
   --bg: #eef1f0; --card: #fff; --ink: #18211f; --muted: #5c6966; --line: #d5dcda;
   --main: #0b6b57; --main-soft: #dcefe9; --busy: #b4501b; --busy-soft: #fbe9de; --danger: #b3261e;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; } [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 16px/1.4 "Segoe UI", system-ui, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }

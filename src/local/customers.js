@@ -94,6 +94,7 @@ export function mountCustomers(app, db) {
       await c.query(`update incoming_orders set name = '', phone = '', address = '', note = '' where phone = $2 and $2 <> '' or order_id in (select id from orders where customer_id = $1)`, [id, cust.phone ?? '']);
       await c.query(`update orders set customer_label = '', phone = '', address = '', delivery_note = '' where customer_id = $1`, [id]);
       await c.query(`update reservations set name = 'Silindi', phone = '', note = '', place = '' where customer_id = $1`, [id]);
+      await c.query('update balance_links set customer_id = null where customer_id = $1', [id]);
       await c.query('delete from customer_addresses where customer_id = $1', [id]);
       await c.query(`update customers set name = 'Silinen müşteri', phone = null, note = '', card_no = null, birthday = null, credit_limit = 0, active = false where id = $1`, [id]);
       await audit(c, req, 'customer_erase');

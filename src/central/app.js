@@ -5,6 +5,7 @@ import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
+import { createPanelUsers, mountPanelUsers } from './kullanici.js';
 import { createPlatforms } from './platform/index.js';
 import { rateLimit } from '../shared/incoming.js';
 import { HttpError, withTx, errorHandler, BUSINESS_DAY_SQL } from '../shared/util.js';
@@ -114,13 +115,19 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
 
   // --- Yönetim paneli ---
   const failures = rateLimit(10, 60_000, true);
-  app.use(failures, (req, res, next) => {
+  const users = createPanelUsers(db);
+  app.use(failures, async (req, res, next) => {
     const encoded = /^Basic (\S+)$/.exec(req.get('authorization') ?? '')?.[1] ?? '';
     const given = Buffer.from(encoded, 'base64').toString();
     const password = given.slice(given.indexOf(':') + 1);
-    if (timingSafeEqual(sha256(password), passwordHash)) {
+    const master = timingSafeEqual(sha256(password), passwordHash);
+    if (encoded && !master) req.panelUser = await users.verify(given.slice(0, Math.max(0, given.indexOf(':'))), password);
+    if (master || req.panelUser) {
       // Tarayıcı şifreyi başka sitelerin isteklerine de ekler; değişiklikler özel başlık ister (CSRF).
       if (req.method !== 'GET' && req.get('x-panel') !== '1') throw new HttpError(403, 'Geçersiz istek');
+      if (req.panelUser && !users.allowed(req.panelUser, req)) throw new HttpError(403, 'Bu bölüm için yetkiniz yok');
+      // Kim neyi değiştirdi: gövde kaydedilmez, içinde şifre veya anahtar olabilir.
+      if (req.method !== 'GET') { const [who, path] = [req.panelUser?.name ?? 'Ana hesap', req.path.slice(0, 200)]; res.on('finish', () => { db.query('insert into panel_log(who, method, path, status) values ($1, $2, $3, $4)', [who, req.method, path, res.statusCode]).catch(() => {}); }); }
       return next();
     }
     if (encoded) failures.hit(req.ip);
@@ -197,6 +204,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountOwnerAdmin(app, db);
   mountManagement(app, db);
   mountReleaseAdmin(app, db);
+  mountPanelUsers(app, db);
 
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

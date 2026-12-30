@@ -3,6 +3,7 @@ import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, optUuid, int, text, audit, dayParam } from './lib.js';
 import { need } from './auth.js';
 import { takeCash } from './tedarik.js';
+import { parseImage, sendImage } from '../shared/image.js';
 
 const IST = `at time zone 'Europe/Istanbul'`;
 const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 09:00 gibi olmalı'); return v; };
@@ -100,17 +101,17 @@ export function mountStaff(app, db) {
   const checklist = (b = {}) => {
     if (!Array.isArray(b.items) || !b.items.length || b.items.length > 60) throw new HttpError(400, 'Listeye en az bir madde yazın');
     const items = b.items.map((i) => {
-      if (i?.kind !== 'number') return { label: text(i?.label, 120, 'madde'), kind: 'check' };
+      if (i?.kind !== 'number') return { label: text(i?.label, 120, 'madde'), kind: 'check', ...(i.photo === true && { photo: true }) };
       const [min, max] = [i.min, i.max].map((v) => { if (v != null && (typeof v !== 'number' || !Number.isFinite(v))) throw new HttpError(400, 'Sınır sayı olmalı'); return v ?? null; });
       if (min !== null && max !== null && min > max) throw new HttpError(400, `${i.label}: alt sınır üst sınırdan büyük`);
-      return { label: text(i.label, 120, 'madde'), kind: 'number', min, max };
+      return { label: text(i.label, 120, 'madde'), kind: 'number', min, max, ...(i.photo === true && { photo: true }) };
     });
     return [text(b.name, 60, 'liste adı'), JSON.stringify(items), int(b.per_day ?? 1, 1, 24, 'günlük sayı'), b.active !== false];
   };
   app.get('/api/checklists', async (req, res) => {
     const day = await dayParam(db, req.query.day);
     const [lists, runs] = await Promise.all([db.query('select id, name, items, per_day, active from checklists order by active desc, name'),
-      db.query(`select r.id, r.checklist_id, r.answers, r.problems, r.created_at, u.name user_name from checklist_runs r join users u on u.id = r.user_id where r.business_day = $1 order by r.created_at desc`, [day])]);
+      db.query(`select r.id, r.checklist_id, (select coalesce(json_agg(json_build_object('id', f.id, 'item', f.item) order by f.item), '[]') from checklist_photos f where f.run_id = r.id) photos, r.answers, r.problems, r.created_at, u.name user_name from checklist_runs r join users u on u.id = r.user_id where r.business_day = $1 order by r.created_at desc`, [day])]);
     res.json({ day, lists: lists.rows, runs: runs.rows });
   });
   app.post('/api/checklists', need('staff'), async (req, res) => res.status(201).json((await db.query('insert into checklists(name, items, per_day, active) values ($1, $2, $3, $4) returning id', checklist(req.body))).rows[0]));
@@ -135,5 +136,20 @@ export function mountStaff(app, db) {
     const problems = answers.filter((a) => !a.ok).length;
     const r = await db.query(`insert into checklist_runs(checklist_id, business_day, user_id, answers, problems) values ($1, ${BUSINESS_DAY_SQL}, $2, $3, $4) returning id`, [l.id, req.user.id, JSON.stringify(answers), problems]);
     res.status(201).json({ ...r.rows[0], problems });
+  });
+
+  // Fotoğraf, listeyi dolduran kişi tarafından kayıttan hemen sonra eklenir. 90 günden eskisi silinir; yedek şişmez.
+  app.post('/api/checklist-runs/:id/photos', async (req, res) => {
+    const r = (await db.query(`select user_id, answers, created_at > now() - interval '30 minutes' fresh from checklist_runs where id = $1`, [uuid(req.params.id)])).rows[0];
+    if (!r) throw new HttpError(404, 'Kayıt bulunamadı');
+    if (r.user_id !== req.user.id || !r.fresh) throw new HttpError(403, 'Fotoğraf yalnızca listeyi dolduran kişi tarafından hemen eklenebilir');
+    const item = int(req.body?.item, 0, r.answers.length - 1, 'madde'); const { data } = parseImage(req.body.data);
+    if ((await db.query('select 1 from checklist_photos where run_id = $1 and item = $2', [req.params.id, item])).rowCount) throw new HttpError(409, 'Bu maddenin fotoğrafı var');
+    await db.query(`delete from checklist_photos where created_at < now() - interval '90 days'`);
+    await db.query('insert into checklist_photos(run_id, item, data) values ($1, $2, $3)', [req.params.id, item, data]);
+    res.status(201).json({ ok: true });
+  });
+  app.get('/api/checklist-photos/:id', async (req, res) => {
+    sendImage(res, (await db.query('select data from checklist_photos where id = $1', [uuid(req.params.id)])).rows[0], 'private');
   });
 }

@@ -31,16 +31,16 @@ Kaynak: [ürünler](https://docs.robotpos.com/urunler), [entegrasyonlar](https:/
 - **Kurye:** Paket Taxi, Hemen Yolda, Paketle, PackUpp
 - **Diğer:** Restajet, Ticimax, Hazır Al, Bonobo, Nescafe QR, servis robotu, arabaya servis donanımı, havalimanı sistemleri, SMS ve e-posta (e-postayla rapor dahil)
 
-## Bizde yok, yapılabilir
+## 0.9.0 ile eklendi
 
-Müşteri isterse sırayla eklenir:
+- Bir şubede birden çok depo, depolar arası taşıma ve el terminaliyle barkodlu sayım/fire
+- Merkezden personel, yetki, yazıcı ve ayar gönderme (şube izin verirse; sahip hesabına dokunulmaz)
+- Merkez panelinde bölüm yetkili kullanıcılar ve işlem kaydı
+- Müşterinin bakiyesini telefondan görmesi (merkeze ad ve telefon gitmez)
+- Kontrol listesi ve denetimde fotoğraf
+- Bordro: SGK, işsizlik, gelir ve damga vergisi, asgari ücret istisnası, pusula ve muhasebeci dosyası
 
-1. Bir şubede birden çok depo ve el terminaliyle barkodlu depo
-2. Personel, yetki ve yazıcı ayarını merkezden dağıtma (bugün her kasada ayrı girilir)
-3. Merkez panelinde birden çok kullanıcı ve yetki
-4. Müşterinin kart bakiyesini telefondan görmesi
-5. Kontrol listesi ve denetimde fotoğraf
-6. Resmî bordro (vergi, SGK); puantaj dosyası muhasebeciye verilir
+Bordronun sınırları: emekli çalışan, engellilik indirimi, BES, icra ve yemek/yol istisnası hesaplanmaz. SGK bildirgesi ve muhtasar beyanı verilmez. Vergi dilimleri her yıl sahibi tarafından onaylanır.
 
 ## Bilerek eklenmedi
 

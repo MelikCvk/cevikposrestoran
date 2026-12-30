@@ -1,7 +1,10 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { HttpError, withTx } from '../shared/util.js';
+import { hashPin } from '../shared/pin.js';
 import { uuid, text, audit } from './lib.js';
+
+export { hashPin };
 
 const scrypt = promisify(scryptCb);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -31,12 +34,6 @@ export const PERMISSIONS = {
   reports: { label: 'Raporları görme', approvable: false },
 };
 export const levelOf = (user, key) => (user.is_owner ? 'allow' : user.permissions[key] ?? 'deny');
-
-export async function hashPin(pin) {
-  if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) throw new HttpError(400, 'PIN 4-8 rakam olmalı');
-  const salt = randomBytes(16);
-  return `${salt.toString('hex')}:${(await scrypt(pin, salt, 32)).toString('hex')}`;
-}
 
 const USER_SQL = `select u.id, u.name, r.name role, r.is_owner, r.permissions, r.discount_limit
   from users u join roles r on r.id = u.role_id`;

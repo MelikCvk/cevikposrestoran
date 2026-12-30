@@ -32,6 +32,7 @@ const EN = {
   "Kişisel verilerin korunması": "Privacy notice (Turkish)",
   "Sepet": "Order",
   "Sipariş alınamadı": "Order declined",
+  "Bakiyeniz": "Your balance", "Borcunuz": "Amount due", "Kullanılabilir bakiye": "Available credit", "Puan": "Points", "Yenile": "Refresh",
   "Rezervasyon": "Book a table",
   "Bizi değerlendirin": "Rate us",
   "Tarih ve saat": "Date and time",
@@ -188,8 +189,14 @@ function rate() {
   const score = h('select', { style: 'min-height:46px' }, ['Çok iyi', 'İyi', 'Orta', 'Kötü', 'Çok kötü'].map((x, i) => h('option', { value: 5 - i }, t(x)))); const comment = h('textarea', { rows: 4, maxlength: 1000 }); const contact = h('input', { maxlength: 100 });
   sendForm('Bizi değerlendirin', [['Puanınız', score], ['Yorumunuz', comment], ['İletişim (isteğe bağlı)', contact]], 'Gönder', '/feedback', () => ({ score: Number(score.value), comment: comment.value, contact: contact.value }), 'Teşekkür ederiz.');
 }
+// Müşterinin bakiye bağlantısı: /m/<şube>#bakiye=<anahtar>
+async function showBalance(token) {
+  const b = await api('/balance', { token }).catch((e) => ({ error: e.message }));
+  dialog((close) => h('div', { class: 'stack' }, h('h2', { style: 'margin:0' }, t('Bakiyeniz')), b.error ? h('p', { role: 'alert' }, b.error) : [h('p', { style: 'font-size:34px;font-weight:700;margin:0' }, tl(Math.abs(b.balance))), h('p', { style: 'margin:0' }, t(b.balance > 0 ? 'Borcunuz' : 'Kullanılabilir bakiye')), b.points ? h('p', { style: 'margin:0' }, `${t('Puan')}: ${tl(b.points)}`) : null, h('p', { class: 'muted' }, new Date(b.checked_at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }))],
+    h('button', { class: 'primary', onclick: () => { close(); showBalance(token); } }, t('Yenile')), h('button', { onclick: close }, t('Menüye dön'))));
+}
 async function load() {
-  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); if (slug && new URLSearchParams(location.search).get('anket')) { history.replaceState(null, '', location.pathname); rate(); } } catch (e) { $('info').textContent = e.message; }
+  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); if (slug && new URLSearchParams(location.search).get('anket')) { history.replaceState(null, '', location.pathname); rate(); } const card = slug && /^#bakiye=([\w-]+)$/.exec(location.hash)?.[1]; if (card) showBalance(card); } catch (e) { $('info').textContent = e.message; }
 }
 $('lang').addEventListener('click', () => { en = !en; localStorage.setItem('dil', en ? 'en' : 'tr'); render(); });
 load();

@@ -77,6 +77,13 @@ export function mountPublicApi(app, db) {
     await db.query(`insert into commands(restaurant_id, type, payload) values ($1, 'reservation', $2)`, [r.id, JSON.stringify({ name, phone, at: at.toISOString(), party: b.party, note: String(b.note ?? '').trim().slice(0, 300) })]);
     res.status(201).json({ ok: true });
   });
+  // Bağlantıdaki anahtar adres çubuğunda '#' sonrasındadır; sunucu günlüğüne düşmesin diye gövdede gelir.
+  app.post('/api/public/:slug/balance', rateLimit(20, 60_000), express.json({ limit: '1kb' }), async (req, res) => {
+    const r = await branch(req.params.slug); const token = String(req.body?.token ?? '').slice(0, 100);
+    const b = (await db.query('select balance, points, updated_at from card_balances where restaurant_id = $1 and token_hash = $2', [r.id, hash(token)])).rows[0];
+    if (!b) throw new HttpError(404, 'Bakiye bulunamadı. Bağlantı yeni verildiyse bir dakika sonra yeniden deneyin.');
+    res.set('cache-control', 'no-store').json({ ...b, checked_at: r.online ? new Date() : b.updated_at });
+  });
   app.post('/api/public/:slug/feedback', rateLimit(5, 10 * 60_000), express.json({ limit: '10kb' }), async (req, res) => {
     const r = await branch(req.params.slug); const { score, comment, contact } = req.body ?? {};
     if (!Number.isInteger(score) || score < 1 || score > 5) throw new HttpError(400, 'Puan seçin');
@@ -192,6 +199,15 @@ export function mountInbox(sync, db) {
     await db.query('insert into commands(id, restaurant_id, type, payload) values ($1, $2, $3, $4) on conflict (id) do nothing', [id, to, type, JSON.stringify({ ...payload, from: { id: req.restaurant.id, name: req.restaurant.name } })]);
     res.json({ ok: true });
   });
+  sync.post('/balances', async (req, res) => {
+    const list = Array.isArray(req.body?.items) ? req.body.items.slice(0, 500) : [];
+    if (list.some((x) => !/^[0-9a-f]{64}$/.test(x?.token_hash ?? '') || (!x.gone && (!Number.isInteger(x.balance) || !Number.isInteger(x.points))))) throw new HttpError(400, 'Geçersiz bakiye');
+    for (const x of list) {
+      if (x.gone) await db.query('delete from card_balances where restaurant_id = $1 and token_hash = $2', [req.restaurant.id, x.token_hash]);
+      else await db.query('insert into card_balances values ($1, $2, $3, $4) on conflict (restaurant_id, token_hash) do update set balance = excluded.balance, points = excluded.points, updated_at = now()', [req.restaurant.id, x.token_hash, x.balance, x.points]);
+    }
+    res.json({ ok: true });
+  });
   sync.post('/images', async (req, res) => {
     if (!UUID.test(req.body?.id ?? '')) throw new HttpError(400, 'Geçersiz ürün');
     const { data, hash: h } = parseImage(req.body.data);
@@ -216,7 +232,7 @@ export function mountInbox(sync, db) {
       const missing = list(s.missing).filter((m) => Number.isInteger(m?.line) && Number.isInteger(m.qty) && m.line >= 0 && m.qty > 0).map(({ line, qty }) => ({ line, qty }));
       await db.query('update web_orders set status = $3, reason = $4, order_no = $5, platform_missing = $6, payload = null where restaurant_id = $1 and id = $2', [id, s.id, s.status, s.reason ?? null, s.order_no ?? null, missing.length ? JSON.stringify(missing) : null]);
     }
-    for (const c of list(req.body?.commands)) await db.query(`update commands set done_at = now(), error = $3, payload = case when type = 'reservation' then '{}' else payload end where restaurant_id = $1 and id = $2`, [id, c.id, c.error ?? null]);
+    for (const c of list(req.body?.commands)) await db.query(`update commands set done_at = now(), error = $3, payload = case when type = 'reservation' then '{}' when type = 'staff' then payload - 'pin_hash' else payload end where restaurant_id = $1 and id = $2`, [id, c.id, c.error ?? null]);
     res.json({ ok: true });
   });
 }

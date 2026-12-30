@@ -40,7 +40,7 @@ export const office = {
     const [data, profit] = await Promise.all([api(`/finance${q}`), api(`/reports/profit${q}`).catch(() => null)]);
     return { ...data, profit };
   },
-  render({ from, to, suppliers, purchases, expenses, ingredients, profit }, ui) {
+  render({ from, to, depots, suppliers, purchases, expenses, ingredients, profit }, ui) {
     const active = suppliers.filter((s) => s.active); const done = () => ui.reload();
     const editSupplier = (s) => {
       const name = input(s?.name, { required: true, maxlength: 80 }); const phone = input(s?.phone, { maxlength: 30, type: 'tel' }); const tax = input(s?.tax_no, { maxlength: 20 }); const note = input(s?.note, { maxlength: 300 });
@@ -51,12 +51,12 @@ export const office = {
     };
     const purchase = (kind = 'purchase') => () => {
       if (!active.length) return toast('Önce tedarikçi ekleyin'); if (!ingredients.length) return toast('Önce Stok ekranında malzeme ekleyin');
-      const back = kind === 'return'; const s = select(active.map((x) => [x.id, x.name])); const no = input('', { maxlength: 40 }); const day = dateInput(); const list = lines(ingredients, [], 'Tutar (TL)');
+      const back = kind === 'return'; const s = select(active.map((x) => [x.id, x.name])); const no = input('', { maxlength: 40 }); const day = dateInput(); const depot = select([['', 'Ana depo'], ...depots.map((d) => [d.id, d.name])], ''); const list = lines(ingredients, [], 'Tutar (TL)');
       const paid = input('0', { inputmode: 'decimal' }); const method = methods(); const sum = h('b', { class: 'num' }, tl(0));
       list.box.addEventListener('input', () => { sum.textContent = tl([...list.box.children].reduce((a, r) => a + (parseTl(r.children[2].value) ?? 0), 0)); });
-      formDialog(back ? 'Tedarikçiye iade' : 'Alış faturası', [field('Tedarikçi', s), field('Fatura no', no), field('Tarih', day), h('p', { class: 'muted' }, 'Miktarı 10 kg, 5 lt veya 24 adet gibi yazabilirsiniz. Tutar o satırın toplamıdır.'), list.el, h('div', { class: 'spread' }, 'Toplam', sum),
+      formDialog(back ? 'Tedarikçiye iade' : 'Alış faturası', [field('Tedarikçi', s), field('Fatura no', no), field('Tarih', day), depots.length ? field('Depo', depot) : null, h('p', { class: 'muted' }, 'Miktarı 10 kg, 5 lt veya 24 adet gibi yazabilirsiniz. Tutar o satırın toplamıdır.'), list.el, h('div', { class: 'spread' }, 'Toplam', sum),
         back ? null : [field('Şimdi ödenen (TL)', paid), field('Ödeme', method)]], async () => {
-        await api('/purchases', { supplier_id: s.value, kind, invoice_no: no.value, day: day.value, lines: list.read().map(({ extra, ...l }) => ({ ...l, total: needTl(extra) })), paid: back ? 0 : needTl(paid, 'Ödenen'), method: method.value });
+        await api('/purchases', { supplier_id: s.value, depot_id: depot.value || null, kind, invoice_no: no.value, day: day.value, lines: list.read().map(({ extra, ...l }) => ({ ...l, total: needTl(extra) })), paid: back ? 0 : needTl(paid, 'Ödenen'), method: method.value });
         toast(back ? 'İade kaydedildi, stoktan düşüldü' : 'Fatura kaydedildi, stok güncellendi'); done();
       });
     };

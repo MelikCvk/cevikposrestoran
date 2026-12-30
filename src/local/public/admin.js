@@ -1,4 +1,4 @@
-import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
+import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
 import { editInvoicing, editCourier, editCaller } from './invoices.js';
 import { campaignPanel, voucherPanel, printQrCodes, backupPanel } from './modules.js';
@@ -24,18 +24,6 @@ function textToOptions(t, products) {
   });
 }
 
-// Fotoğraf tarayıcıda küçültülür; menü telefonda hızlı açılır.
-async function shrink(file) {
-  const img = await createImageBitmap(file).catch(() => { throw new Error('Fotoğraf açılamadı. JPG veya PNG seçin.'); });
-  for (const [side, quality] of [[640, 0.8], [520, 0.7], [400, 0.65], [320, 0.5]]) {
-    const k = Math.min(1, side / Math.max(img.width, img.height));
-    const c = h('canvas', { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-    const data = c.toDataURL('image/jpeg', quality).split(',')[1];
-    if (data.length < 90_000) return data;
-  }
-  throw new Error('Fotoğraf çok büyük');
-}
 // Türkçe Excel CSV'yi çoğu zaman windows-1254 olarak kaydeder.
 const readText = async (file) => { const b = await file.arrayBuffer(); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1254').decode(b); } };
 function importMenu(ui) {
@@ -146,12 +134,12 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
       const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden gel-al ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
       const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
       const dir2 = text(s.backup_dir2, { maxlength: 200, required: false, placeholder: 'D:\\Yedek' });
-      const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift);
+      const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift); const remote = check('Merkez; personel, yetki, yazıcı ve ayar gönderebilsin', s.central_manage);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), shift.el, fiscal.el, qr.el, web.el, kiosk.el, remote.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
-          backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value }, 'PUT');
+          backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value, central_manage: remote.value }, 'PUT');
         ui.reload();
       });
     };

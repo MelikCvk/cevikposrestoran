@@ -140,5 +140,7 @@ const show = guard(async (name) => {
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
 Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show }), { releases });
-show('summary');
+const me = await api('/me');
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(k)) delete views[k];
+if (Object.keys(views).length) show(Object.keys(views)[0]);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

@@ -187,6 +187,7 @@ export function mountAdmin(app, db) {
       account_codes: Object.fromEntries(Object.entries({ ...DEFAULT_SETTINGS.account_codes, ...b.account_codes }).filter(([k]) => /^(sale|vat)_\d{1,2}$/.test(k) || k in DEFAULT_SETTINGS.account_codes).map(([k, v]) => [k, text(v, 30, 'hesap kodu')])),
       fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
+      central_manage: b.central_manage === true,
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
       ask_guests: b.ask_guests === true, serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
       online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,

@@ -62,7 +62,7 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
   ].filter(Boolean);
 }
 
-const ACTIONS = {
+const ACTIONS = { depot_move: 'Depodan depoya taşıma', payslip: 'Bordro', payslip_delete: 'Bordro silme', payroll_params: 'Bordro oranları',
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
   item_price: 'Adisyonda fiyat değişikliği', waiter_change: 'Garson değişikliği', voucher: 'Kupon', voucher_create: 'Kupon oluşturma', card_load: 'Kart yükleme', card_import: 'Toplu kart yükleme', supplier_payment: 'Tedarikçi ödemesi', purchase_purchase: 'Alış faturası', purchase_return: 'Alış iadesi', expense: 'Gider', expense_delete: 'Gider silme', production: 'Üretim', split: 'Parçalama', transfer_request: 'Şubeden istek', transfer_shipment: 'Şubeye sevkiyat', transfer_receive: 'Sevkiyat kabulü', staff_terms: 'Ücret tanımı', staff_payment: 'Personel ödemesi',

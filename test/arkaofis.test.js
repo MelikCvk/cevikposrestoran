@@ -97,7 +97,7 @@ test('merkez: duyuru, kampanya, kupon, menü kopyası', async () => {
 
 test('merkez: denetim, destek, değerlendirme, rezervasyon, franchise bedeli', async () => {
   const f = (await s.panel('/audit-forms', { name: 'Hijyen', items: [{ label: 'Mutfak temiz', weight: 3 }, { label: 'Tabela' }] })).data;
-  assert.deepEqual((await s.panel('/audits', { form_id: f.id, restaurant_id: idB, auditor: 'Can', answers: [{ value: 1 }, { value: 0, note: 'Işık yanmıyor' }] })).data, { score: 75, grade: 'B' });
+  const { id: _, ...score } = (await s.panel('/audits', { form_id: f.id, restaurant_id: idB, auditor: 'Can', answers: [{ value: 1 }, { value: 0, note: 'Işık yanmıyor' }] })).data; assert.deepEqual(score, { score: 75, grade: 'B' });
   await b.api('/support', { body: 'Yazıcı çalışmıyor' }); await poll(); const t = (await s.panel('/tickets')).data[0]; await s.panel(`/tickets/${t.id}/reply`, { reply: 'Kabloyu kontrol edin' }); await poll();
   assert.ok((await b.api('/messages')).data.some((m) => m.title.startsWith('Destek yanıtı')) && (await b.api('/messages')).data.some((m) => /Işık/.test(m.body)));
   const st = (await s.api('/admin')).data.settings; await s.api('/settings', { ...st, online_reservations: true }, 'PUT'); await syncOnce(conn(s, s.apiKey)); await poll();
