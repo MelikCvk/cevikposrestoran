@@ -12,9 +12,11 @@ import { mountSystem, systemStatus } from './system.js';
 import { mountMenuImport } from './menu-import.js';
 import { getSettings } from './lib.js';
 import { createFiscal } from './okc/index.js';
+import { createInvoices } from './efatura/index.js';
+import { createCourier } from './kurye/index.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
-export function createLocalApp(db, { fiscal = createFiscal(db) } = {}) {
+export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db) } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -26,6 +28,8 @@ export function createLocalApp(db, { fiscal = createFiscal(db) } = {}) {
   mountOrders(app, db);
   mountCash(app, db);
   fiscal.mount(app);
+  invoices.mount(app);
+  courier.mount(app);
   mountAdmin(app, db);
   mountMenuImport(app, db);
   mountCustomers(app, db);

@@ -1,4 +1,5 @@
 import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
+import { courierPart } from './invoices.js';
 
 const input = (value = '', props = {}) => h('input', { value, autocomplete: 'off', ...props });
 const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: 'num' }, value));
@@ -81,21 +82,21 @@ const detail = guard(async (id, ui) => {
 
 // Paket servis -------------------------------------------------------------------------
 export const delivery = {
-  load: () => api('/delivery'),
-  render({ orders, couriers, summary }, ui) {
+  load: async () => { const [d, courier] = await Promise.all([api('/delivery'), api('/courier')]); return { ...d, courier }; },
+  render({ orders, couriers, summary, courier }, ui) {
     const set = (o, body) => guard(async () => { await api(`/orders/${o.id}/delivery`, body); ui.reload(); });
     const send = (o) => () => {
       if (!couriers.length) { toast('Ayarlar ekranında bir personeli kurye olarak işaretleyin'); return; }
       const c = select(couriers.map((x) => [x.id, x.name]), o.courier_id);
       formDialog('Kuryeye ver', [field('Kurye', c)], async () => { await api(`/orders/${o.id}/delivery`, { status: 'on_way', courier_id: c.value }); ui.reload(); }, 'Yola çıkar');
     };
-    const card = (o) => h('section', { class: 'panel' },
+    const card = (o) => { const ext = courierPart(o, courier, ui); return h('section', { class: 'panel' },
       h('div', { class: 'spread' }, h('h2', {}, o.customer_label || `Adisyon ${o.order_no}`), h('span', { class: 'muted' }, `${o.order_no} · ${clock(o.opened_at)}${o.source !== 'pos' ? ` · ${SOURCES[o.source] ?? o.source}` : ''}`)),
-      h('p', {}, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}`, target: '_blank', rel: 'noopener noreferrer' }, o.address)), h('p', { class: 'muted' }, [phone(o.phone), o.delivery_note, couriers.find((c) => c.id === o.courier_id)?.name].filter(Boolean).join(' · ')), h('p', { class: 'muted' }, o.items),
+      h('p', {}, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}`, target: '_blank', rel: 'noopener noreferrer' }, o.address)), h('p', { class: 'muted' }, [phone(o.phone), o.delivery_note, couriers.find((c) => c.id === o.courier_id)?.name].filter(Boolean).join(' · ')), h('p', { class: 'muted' }, o.items), ext.info,
       h('div', { class: 'spread', style: 'margin-top:10px' }, h('b', { class: 'num' }, o.due > 0 ? `${tl(o.due)} alınacak` : `${tl(o.total)} ödendi`), h('div', { class: 'row wrap' },
         o.status === 'open' ? h('button', { onclick: () => ui.openOrder({ orderId: o.id, name: o.customer_label || 'Paket' }) }, 'Adisyon') : null,
-        o.delivery_status === 'preparing' ? h('button', { class: 'primary', onclick: send(o) }, 'Kuryeye ver') : null,
-        o.delivery_status === 'on_way' ? h('button', { class: 'primary', onclick: set(o, { status: 'delivered' }) }, 'Teslim edildi') : null)));
+        ext.buttons, o.delivery_status === 'preparing' && !ext.active ? h('button', { class: 'primary', onclick: send(o) }, 'Kuryeye ver') : null,
+        o.delivery_status === 'on_way' ? h('button', { class: 'primary', onclick: set(o, { status: 'delivered' }) }, 'Teslim edildi') : null))); };
     const col = (title, status) => { const list = orders.filter((o) => o.delivery_status === status); return h('div', {}, h('h2', { class: 'head' }, `${title} (${list.length})`), list.length ? list.map(card) : h('p', { class: 'muted' }, 'Paket yok.')); };
     return [page('Paket servis', h('button', { class: 'primary', onclick: () => ui.newOrder('delivery') }, 'Yeni paket')),
       h('div', { class: 'columns' }, col('Hazırlanıyor', 'preparing'), col('Yolda', 'on_way'), col('Teslim edildi', 'delivered')),

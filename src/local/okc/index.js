@@ -115,6 +115,7 @@ export function createFiscal(db, { drivers = DRIVERS } = {}) {
     if (!order) throw new HttpError(404, 'Adisyon bulunamadı');
     if (!['open', 'paid'].includes(order.status)) throw new HttpError(409, 'Bu adisyonun fişi gönderilemez');
     if (order.fiscal_no) throw new HttpError(409, 'Bu adisyonun fişi kesilmiş');
+    if ((await c.query(`select 1 from invoices where order_id = $1 and status <> 'cancelled'`, [orderId])).rowCount) throw new HttpError(409, 'Bu adisyona fatura kesiliyor; ayrıca fiş kesilmez');
     if ((await c.query(`select 1 from fiscal_jobs where order_id = $1 and status in ('queued', 'sent')`, [orderId])).rowCount) throw new HttpError(409, 'Bu adisyon yazarkasada işlem bekliyor');
     const left = (await c.query(`select p.id, p.method, p.detail, p.amount from payments p where p.order_id = $1 and p.amount > 0
         and not exists (select 1 from payments r where r.refund_of = p.id)

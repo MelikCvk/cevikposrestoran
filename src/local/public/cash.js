@@ -1,13 +1,15 @@
 import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, api, can, state } from './core.js';
 import { paymentsDialog } from './orders.js';
 import { fiscalOn, fiscalPanel, sendReceipt } from './fiscal.js';
+import { invoicePanel, makeInvoice } from './invoices.js';
 
-export const load = async () => { const [cash, closed, fiscal] = await Promise.all([api('/cash'), api('/orders/closed'), fiscalOn() ? api('/fiscal') : null]); return { cash, closed, fiscal }; };
+export const load = async () => { const [cash, closed, fiscal, invoices] = await Promise.all([api('/cash'), api('/orders/closed'), fiscalOn() ? api('/fiscal') : null, can('payment') ? api('/invoices') : null]); return { cash, closed, fiscal, invoices }; };
 
 const money = (props = {}) => h('input', { inputmode: 'decimal', autocomplete: 'off', required: true, ...props });
 const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: 'num' }, value));
 
-export function render({ cash, closed, fiscal: device }, ui) {
+export function render({ cash, closed, fiscal: device, invoices }, ui) {
+  const invoiced = new Set((invoices?.rows ?? []).filter((i) => i.status !== 'cancelled').map((i) => i.order_id));
   const { shift, movements, summary: s } = cash;
   const openShift = () => { const a = money(); formDialog('Kasayı aç', [field('Kasadaki başlangıç parası (TL)', a)], async () => { await api('/cash/open', { amount: needTl(a) }); ui.reload(); }, 'Kasayı aç'); };
   const movement = (kind) => () => {
@@ -42,11 +44,13 @@ export function render({ cash, closed, fiscal: device }, ui) {
     movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
       h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,
     fiscalPanel(device, ui),
+    invoicePanel(invoices, ui),
     h('section', { class: 'panel scroll' }, h('h2', {}, 'Bugün kapanan adisyonlar'),
       track && missing.length ? h('p', { class: 'bad' }, `${missing.length} adisyonun yazarkasa fişi işlenmemiş.`) : null, closed.length ? h('table', {}, closed.map((o) => h('tr', {},
       h('td', {}, clock(o.closed_at)), h('td', {}, `${o.customer_label ? `${o.table_name}: ${o.customer_label}` : o.table_name} (${o.order_no})`, o.status === 'refunded' ? h('span', { class: 'muted' }, ' iade edildi') : null),
       h('td', { class: 'num' }, tl(o.total)),
       track ? h('td', { class: 'num' }, device?.connected && o.status === 'paid' && o.total > 0 && !o.fiscal_no ? [h('button', { 'aria-label': `Adisyon ${o.order_no} fişini yazarkasaya gönder`, onclick: sendReceipt(o.id, () => ui.reload()) }, 'Fişini kes'), ' '] : null, h('button', { 'aria-label': `Adisyon ${o.order_no} yazarkasa fişi`, onclick: fiscal(o) }, o.fiscal_no ? `Fiş ${o.fiscal_no}` : 'Fiş no gir')) : null,
+      invoices?.enabled ? h('td', { class: 'num' }, o.status === 'paid' && o.total > 0 && !o.fiscal_no && !invoiced.has(o.id) ? h('button', { 'aria-label': `Adisyon ${o.order_no} için fatura kes`, onclick: makeInvoice(o, ui) }, 'Fatura kes') : null) : null,
       h('td', { class: 'num' }, can('refund') && o.payments.length ? h('button', { 'aria-label': `Adisyon ${o.order_no} ödemeleri`, onclick: () => paymentsDialog(o, () => ui.reload()) }, 'Ödemeler') : null))))
       : h('p', { class: 'muted' }, 'Henüz kapanan adisyon yok.')),
   ].filter(Boolean);
@@ -56,7 +60,7 @@ const ACTIONS = {
   setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
   refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
   price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
-  fiscal_no: 'Yazarkasa fişi', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
+  fiscal_no: 'Yazarkasa fişi', invoice: 'Fatura', invoice_cancel: 'Fatura iptali', courier_call: 'Kurye çağırma', courier_cancel: 'Kurye iptali', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi',
 };
 function describe({ action, detail: d }) {
   if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;

@@ -273,6 +273,7 @@ export function mountOrders(app, db) {
       const o = (await c.query(`select fiscal_no, table_name from orders where id = $1 and status in ('paid', 'refunded') for update`, [id])).rows[0];
       if (!o) throw new HttpError(404, 'Kapanmış adisyon bulunamadı');
       if (o.fiscal_no === no) return;
+      if ((await c.query(`select 1 from invoices where order_id = $1 and status <> 'cancelled'`, [id])).rowCount) throw new HttpError(409, 'Bu adisyona fatura kesilmiş veya kesiliyor');
       await c.query('update orders set fiscal_no = $2, fiscal_at = now() where id = $1', [id, no]);
       await audit(c, req, 'fiscal_no', id, { table: o.table_name, reason: o.fiscal_no ? `${o.fiscal_no} → ${no}` : no });
     });
