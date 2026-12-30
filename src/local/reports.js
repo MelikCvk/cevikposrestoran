@@ -1,7 +1,17 @@
 import { HttpError } from '../shared/util.js';
-import { dayParam } from './lib.js';
+import { dayParam, getSettings } from './lib.js';
 import { need } from './auth.js';
 
+// Gün bazında KDV oranına göre satış ve ödeme türüne göre tahsilat.
+const dailyTotals = (db, from, to) => Promise.all([
+  db.query(`select day::text, rate, round(sum(gross))::float8 gross, round(sum(gross))::float8 - round(sum(gross) * 100 / (100 + rate))::float8 vat from (
+      select o.business_day as day, i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
+      from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
+    group by 1, 2 order by 1, 2`, [from, to]),
+  db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
+const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
+const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
+const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
 const IST = `at time zone 'Europe/Istanbul'`;
 export function mountReports(app, db) {
   // Seçilen gün için tahmin: son 8 haftada aynı güne denk gelen, satış yapılmış en çok 4 günün ortalaması.
@@ -16,20 +26,29 @@ export function mountReports(app, db) {
     const based = (await db.query(`select count(*)::int n from (${DAYS}) g`, [day])).rows[0].n;
     res.json({ day, based_on: based, products: products.map(({ name, qty }) => ({ name, qty })), ingredients });
   });
+  // Günlük yevmiye fişi: tahsilat borç, KDV hariç satış ve KDV alacak. Aradaki fark (açık adisyonda alınan ödeme, sonraki güne kalan iade) denge hesabına yazılır.
+  app.get('/api/reports/journal', need('reports'), async (req, res) => {
+    const from = await dayParam(db, req.query.from); const to = await dayParam(db, req.query.to);
+    if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
+    const [[vat, pay], { account_codes: code }] = await Promise.all([dailyTotals(db, from, to), getSettings(db)]);
+    const lines = [['Tarih', 'Fiş no', 'Hesap kodu', 'Açıklama', 'Borç', 'Alacak']];
+    for (const day of [...new Set([...vat.rows, ...pay.rows].map((r) => r.day))].sort()) {
+      const rows = []; const add = (c, text, k) => { if (k) rows.push([c, text, k]); };
+      for (const p of pay.rows.filter((x) => x.day === day)) add(code[p.method], [METHOD[p.method], p.detail].filter(Boolean).join(' '), p.total);
+      for (const v of vat.rows.filter((x) => x.day === day)) {
+        const s = code[`sale_${v.rate}`] ?? '600'; add(s, `%${v.rate} KDV'li satış`, -(v.gross - v.vat)); add(code[`vat_${v.rate}`] ?? '391', `Hesaplanan KDV %${v.rate}`, -v.vat);
+      }
+      add(code.balance, 'Açık adisyon ve iade farkı', -rows.reduce((a, r) => a + r[2], 0));
+      for (const [c, text, k] of rows) lines.push([day.split('-').reverse().join('.'), day.replaceAll('-', ''), c, text, k > 0 ? tl(k) : '', k < 0 ? tl(-k) : '']);
+    }
+    res.set('content-type', 'text/csv; charset=utf-8').attachment(`yevmiye-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
+  });
   // Muhasebe programına aktarım: gün, KDV oranı ve ödeme türü bazında özet.
   app.get('/api/reports/accounting', need('reports'), async (req, res) => {
     const from = await dayParam(db, req.query.from);
     const to = await dayParam(db, req.query.to);
     if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
-    const [vat, pay] = await Promise.all([
-      db.query(`select day::text, rate, round(sum(gross))::float8 gross, round(sum(gross))::float8 - round(sum(gross) * 100 / (100 + rate))::float8 vat from (
-          select o.business_day as day, i.vat_rate rate, i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) gross
-          from order_items i join orders o on o.id = i.order_id where o.business_day between $1 and $2 and o.status = 'paid' and i.status = 'active' and o.subtotal > 0) x
-        group by 1, 2 order by 1, 2`, [from, to]),
-      db.query(`select business_day::text as day, method, coalesce(detail, '') detail, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1, 2, 3 having sum(amount) <> 0 order by 1, 2, 3`, [from, to])]);
-    const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
-    const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
-    const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
+    const [vat, pay] = await dailyTotals(db, from, to);
     const num = (v) => `"${v}"`;
     const lines = [['Tarih', 'Kayıt', 'Açıklama', 'KDV hariç', 'KDV', 'Toplam'].map(cell),
       ...vat.rows.map((v) => [cell(v.day), cell('Satış'), cell(`KDV %${v.rate}`), num(tl(v.gross - v.vat)), num(tl(v.vat)), num(tl(v.gross))]),
@@ -81,8 +100,6 @@ export function mountReports(app, db) {
     const report = { from, to, revenue, orders: days.reduce((a, d) => a + d.orders, 0), days, hours, methods, staff, categories, products, types, ...cost[0], prep_minutes: prep[0].minutes, worked: hoursWorked, alerts };
     if (req.query.format !== 'csv') return res.json(report);
     // Excel Türkçe ayarlarıyla açar: noktalı virgül, virgüllü ondalık. Formül enjeksiyonuna karşı kaçış.
-    const cell = (v) => `"${String(v).replace(/^[=+\-@\t]/, "'$&").replaceAll('"', '""')}"`;
-    const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
     const lines = [['Gün', 'Adisyon', 'Ciro'], ...days.map((d) => [d.day, d.orders, tl(d.total)]), [], ['Ürün', 'Adet', 'Tutar'], ...products.map((p) => [p.name, p.qty, tl(p.total)])];
     res.set('content-type', 'text/csv; charset=utf-8').attachment(`rapor-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
   });

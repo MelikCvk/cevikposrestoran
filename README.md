@@ -27,7 +27,7 @@ Docker kurulu bir Linux sunucu ve ona yönlenen bir alan adı gerekir.
 
 ```
 git clone https://github.com/MelikCvk/cevikposrestoran && cd cevikposrestoran/sunucu
-cp .env.ornek .env      # alan adını ve iki şifreyi yazın
+cp .env.ornek .env      # alan adını, iki şifreyi ve platform anahtarını yazın
 docker compose up -d --build
 ```
 
@@ -55,13 +55,14 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 |---|---|
 | Satış | Masa, gel-al, paket; porsiyon/ekstra, not, tutarla veya ürün seçerek bölme, taşıma, birleştirme, indirim, ikram, iptal, tükendi |
 | Ödeme | Nakit, kart, yemek kartı, online, veresiye, puan; iade ve düzeltme |
+| Yasal belge | Beko X30TR/300TR yazarkasa, Nilvera üzerinden e-Fatura ve e-Arşiv |
 | Mutfak | İstasyonlu mutfak ekranı, kategori bazında ağ yazıcısı, hazırlama süresi |
-| Paket | Müşteri ve adres kaydı, kurye ve kurye hesabı, teslimat durumu, haritada adres, arayan ekranı |
+| Paket | Müşteri ve adres kaydı, kurye ve kurye hesabı, teslimat durumu, haritada adres, arayan ekranı, Vigo kuryesi çağırma |
 | Müşteri | Veresiye sınırı ve tahsilatı (otelde oda hesabı için "Oda 101" adıyla müşteri açın), puan, geçmiş, rezervasyon, etkinlik/catering teklifi ve kapora |
-| Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, platformlar için sipariş API'si |
+| Sipariş kanalı | Türkçe/İngilizce menü, masada QR, web'den gel-al/paket, kiosk, Yemeksepeti, GetirYemek, Trendyol Go, diğerleri için sipariş API'si |
 | Stok | Reçeteden düşüm, alış, fire, sayım, ortalama maliyet, kritik stok, ürün maliyet oranı |
 | Yönetim | Rol bazında **Yapabilir / Onayla yapar / Yapamaz**, kasa açılış/kapanış, işlem kaydı, mesai, kampanya |
-| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, yazarkasa fişi işlenmeyen adisyonlar |
+| Rapor | Gün sonu, tarih aralığı, saat, personel, kategori, kanal, KDV, uyarılar, ertesi gün tahmini, Excel (CSV), muhasebe dosyası, borç/alacak denk yevmiye fişi, yazarkasa fişi işlenmeyen adisyonlar |
 | Merkez | Şube karşılaştırma, toplu fiyat değiştirme, şube/anahtar yönetimi, sürüm dağıtımı |
 
 ### Satış ve destek için
@@ -71,7 +72,28 @@ Kasa her gün ve her kasa kapanışından sonra yedek alır, son 21 yedeği sakl
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Garson tableti** bağlantı kodu kasadadır.
 - **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`.
 
-### Platform entegrasyonu
+### Yemek platformları
+
+Bağlantı merkezdedir: panelde **Yemek platformları > Platform bağla**. Sipariş kasaya düşer; onay, hazır, yola çıktı, teslim ve ret bilgisi platforma kendiliğinden gider. Kasada tükendi denen ürün platformda kapanır. Sunucudaki `.env` dosyasında `PLATFORM_ANAHTARI` dolu olmalı; firma anahtarları bununla şifrelenir, değişirse yeniden girilir.
+
+| Platform | Firmaya verilecek | Firmadan alınacak |
+|---|---|---|
+| Trendyol Go | – | Satıcı no, mağaza no, API anahtarı ve gizli anahtar |
+| Yemeksepeti | Paneldeki Base URL ve Remote ID | Kullanıcı adı, şifre, gizli anahtar, zincir kodu, platform kodu, canlı servis adresi |
+| GetirYemek | Paneldeki iki adres ve x-api-key | Uygulama anahtarı, restoran anahtarı |
+
+Yemeksepeti ve Getir siparişi sizin sunucunuza gönderir: alan adı ve HTTPS şarttır. Önce **Test** ortamıyla bağlayın. Getir, durum bildirimleri arasında en az bir dakika ister; "hazır" bildirimi bu yüzden gecikebilir.
+
+### Yazarkasa, e-Fatura ve kurye firması
+
+Hepsi kasada **Ayarlar** ekranındadır. Anahtarlar yalnız o bilgisayarda (ve yedeğinde) durur, ekrana geri gösterilmez, merkeze gitmez.
+
+- **Yazarkasa:** [Token başvurusu](https://developer.tokeninc.com/token-developer-portal-1/partner-and-isyeri-basvuru-sureci/surec-bilgilendirmesi) ve [test onayı](https://developer.tokeninc.com/token-developer-portal-1/x-platform/token-x-connect-wire/test-and-onay/test-surecimiz) gerekir. Token'ın verdiği 64 bit dosyaları `C:\ProgramData\CevikPOS\yazarkasa` klasörüne kopyalayın, cihazda **TokenX Connect (Kablolu)** ekranını açın. "Deneme cihazı" gerçek fiş basmaz.
+- **e-Fatura:** [Nilvera](https://developer.nilvera.com/) üyeliği ve API anahtarı gerekir. Hesap kapanınca **Kasa > Fatura kes**. Alıcı mükellefse e-Fatura, değilse e-Arşiv kesilir. İnternet yoksa sırada bekler. Aynı satışa hem fiş hem fatura kesilmez; yazarkasa bağlıysa ödeme alırken **Fatura kesilecek** işaretlenir.
+- **Vigo:** [Vigo iş ortaklığı](https://developers.vigo.ist/docs) ve onaylı alım noktası gerekir. Paket ekranında **Vigo çağır**.
+- **Yevmiye fişi:** Raporlar ekranından CSV iner; hesap kodlarını muhasebeciniz söyler (**Hesap kodları**). Muhasebe programına Excel aktarımıyla alınır. Sonradan alınan veresiye tahsilatı ve kapora dosyada yoktur.
+
+### Diğer platformlar için sipariş API'si
 
 Panelde şubeye **Entegrasyon** anahtarı oluşturun. Köprü yazılımı siparişi şöyle gönderir (tutarlar kuruş):
 
@@ -84,7 +106,7 @@ POST /api/integration/orders/<id>/cancel  → platform iptali; sonuç yukarıdak
 GET  /api/integration/menu                → fiyat ve tükenen ürünler (sold_out)
 ```
 
-Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir; porsiyonu zorunlu üründe ilk seçenek alınır, seçim ayrıntısını `note` alanına yazın. Yemeksepeti, Getir, Trendyol ve Migros'un kendi API'lerine bağlanan köprü, bu firmalardan iş ortağı erişimi alınınca yazılacaktır.
+Aynı `external_ref` ikinci kez sipariş açmaz. Ürünler menüdeki adla eşleşir; porsiyonu zorunlu üründe ilk seçenek alınır, seçim ayrıntısını `note` alanına yazın.
 
 ## Geliştirme
 
@@ -115,7 +137,7 @@ npm test
 
 ## Canlı kullanımdan önce
 
-- **Yazarkasa (ÖKC) ve e-belge bağlantısı yok.** Program yalnızca elle girilen fiş numarasını izler. Yasal belge restoranın mevcut yazarkasasından kesilmeli. Entegrasyon için cihaz markası seçilip üreticiyle anlaşılmalı, mali müşavire danışılmalı.
+- **Dış bağlantılar gerçek hesapla denenmedi.** Yazarkasa, Trendyol, Yemeksepeti, Getir, Nilvera ve Vigo firmaların belgelerine göre yazıldı ve taklit sunucularla sınandı. Her birini önce firmanın deneme ortamında, sonra tek restoranda deneyin. İlk faturaları mali müşavire gösterin.
 - Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
 - **Kurulum gerçek bir Windows bilgisayarda henüz denenmedi.** Windows programları Wine 11 altında uçtan uca sınandı; açılışta otomatik başlama, hizmet hesabı, klasör izinleri ve güvenlik duvarı kuralı sınanamadı. GitHub Actions içindeki `windows` işi bunları dener. Restorandan önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
 - Restoranla KVKK ve veri işleme sözleşmesi yapın. `belgeler/` altındaki metinler taslaktır, avukata gösterin. Müşterinin silme talebi Müşteriler ekranından yapılır; eski yedeklerdeki kopya, yedek süresi dolunca silinir. Yedeğe dönülürse silme yeniden yapılmalıdır.

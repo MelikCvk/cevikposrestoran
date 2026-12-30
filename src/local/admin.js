@@ -168,6 +168,7 @@ export function mountAdmin(app, db) {
       fiscal_device: ['', 'token', 'deneme'].includes(b.fiscal_device) ? b.fiscal_device : '',
       fiscal_sections: Object.fromEntries(Object.entries(b.fiscal_sections ?? {}).filter(([r, n]) => /^\d{1,2}$/.test(r) && Number.isInteger(n) && n > 0 && n < 1000)),
       invoice_limit: int(b.invoice_limit, 0, MAX_KURUS, 'fatura sınırı'),
+      account_codes: Object.fromEntries(Object.entries({ ...DEFAULT_SETTINGS.account_codes, ...b.account_codes }).filter(([k]) => /^(sale|vat)_\d{1,2}$/.test(k) || k in DEFAULT_SETTINGS.account_codes).map(([k, v]) => [k, text(v, 30, 'hesap kodu')])),
       fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,

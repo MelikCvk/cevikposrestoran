@@ -192,6 +192,15 @@ export const stock = {
 // Raporlar ----------------------------------------------------------------------------------------
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
 const bars = (rows, label) => { const max = Math.max(1, ...rows.map((r) => r.total)); return h('div', { class: 'bars' }, rows.map((r) => h('div', { class: 'bar' }, h('span', {}, label(r)), h('i', { style: `width:${Math.max(0, (r.total / max) * 100)}%` }), h('span', { class: 'num' }, tl(r.total))))); };
+const ACCOUNTS = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puanla ödenen', balance: 'Açık adisyon ve iade farkı' };
+function editAccounts() {
+  const codes = state.settings.account_codes;
+  const inputs = Object.entries(codes).map(([k, v]) => [k, h('input', { required: true, maxlength: 30, autocomplete: 'off', value: v })]);
+  const label = (k) => ACCOUNTS[k] ?? `%${k.split('_')[1]} ${k.startsWith('vat') ? 'KDV' : 'satış'}`;
+  formDialog('Hesap kodları', [h('p', { class: 'muted' }, 'Yevmiye fişinde kullanılır. Muhasebecinizin hesap planındaki kodları yazın.'), ...inputs.map(([k, el]) => field(label(k), el))], async () => {
+    state.settings = await api('/settings', { account_codes: Object.fromEntries(inputs.map(([k, el]) => [k, el.value])) }, 'PUT'); toast('Hesap kodları kaydedildi');
+  });
+}
 export async function loadAnalysis(main, isCurrent, from, to) {
   const day = (n) => new Date(Date.now() - n * 864e5 - 5 * 36e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
   from ??= day(6); to ??= day(0);
@@ -202,7 +211,8 @@ export async function loadAnalysis(main, isCurrent, from, to) {
   const run = guard(() => loadAnalysis(main, isCurrent, f.value, t.value));
   const preset = (label, a, b) => h('button', { onclick: guard(() => loadAnalysis(main, isCurrent, a, b)) }, label);
   main.replaceChildren(page('Raporlar', preset('Bugün', day(0), day(0)), preset('7 gün', day(6), day(0)), preset('30 gün', day(29), day(0)), f, t, h('button', { class: 'primary', onclick: run }, 'Göster'),
-    h('a', { class: 'button', href: `/api/reports/range?format=csv&from=${from}&to=${to}`, download: true }, 'Excel (CSV)'), h('a', { class: 'button', href: `/api/reports/accounting?from=${from}&to=${to}`, download: true }, 'Muhasebe dosyası')),
+    h('a', { class: 'button', href: `/api/reports/range?format=csv&from=${from}&to=${to}`, download: true }, 'Excel (CSV)'), h('a', { class: 'button', href: `/api/reports/accounting?from=${from}&to=${to}`, download: true }, 'Muhasebe dosyası'),
+    h('a', { class: 'button', href: `/api/reports/journal?from=${from}&to=${to}`, download: true }, 'Yevmiye fişi'), state.user.is_owner ? h('button', { class: 'quiet', onclick: editAccounts }, 'Hesap kodları') : null),
   h('div', { class: 'panel stats' }, cell('Ciro', tl(r.revenue)), cell('Adisyon', r.orders), cell('Ortalama adisyon', tl(r.orders ? Math.round(r.revenue / r.orders) : 0)), cell('Malzeme maliyeti', tl(r.food)), cell('Fire', tl(r.waste)), cell('Mal alışı', tl(r.purchase)), cell('Hazırlama süresi', r.prep_minutes == null ? '–' : `${r.prep_minutes.toLocaleString('tr-TR')} dk`)),
   r.alerts.length ? panel('Dikkat edilecekler', h('ul', {}, r.alerts.map((a) => h('li', {}, a)))) : '',
   h('div', { class: 'columns two' }, panel('Günlere göre ciro', bars(r.days, (d) => d.day.slice(8) + '.' + d.day.slice(5, 7))), panel('Saatlere göre ciro', bars(r.hours, (x) => `${String(x.hour).padStart(2, '0')}:00`)),

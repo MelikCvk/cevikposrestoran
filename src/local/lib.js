@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   fiscal_device: '', // '' kapalı, 'token' Beko X30TR/300TR, 'deneme' fiş basmayan deneme cihazı
   fiscal_sections: {}, // KDV oranı -> yazarkasa kısım no; boşsa orana uyan ilk kısım
   invoice_limit: 1200000, // bu tutarı aşan satışa fiş değil fatura kesilir (2026 sınırı 12.000 TL)
+  account_codes: { cash: '100.01', card: '108.01', meal: '108.02', online: '120.02', account: '120.01', points: '611.01', balance: '340.01', sale_1: '600.01', sale_10: '600.10', sale_20: '600.20', vat_1: '391.01', vat_10: '391.10', vat_20: '391.20' }, // yevmiye fişindeki hesaplar
   privacy_text: '',
   kiosk_enabled: false,
   qr_ordering: false,
