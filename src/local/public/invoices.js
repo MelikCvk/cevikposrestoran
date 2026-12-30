@@ -58,6 +58,14 @@ export async function editCourier(ui) {
     toast(r.pickup_id ? 'Kurye firması bağlandı' : r.points.length ? 'Bağlandı. Yeniden açıp bu şubenin alım noktasını seçin.' : 'Bağlandı ama Vigo’da onaylı alım noktası yok'); ui.reload();
   });
 }
+export async function editCaller(ui) {
+  const s = await api('/caller-device');
+  const device = select([['', 'Bağlı değil'], ['cidshow', 'CIDShow (USB)']], s.enabled ? 'cidshow' : state.settings.caller_device);
+  formDialog('Arayan numara cihazı', [field('Cihaz', device), h('p', { class: 'muted' }, `CIDShow'un 64 bit cid.dll dosyasını ${s.dir} klasörüne kopyalayın.`),
+    s.enabled ? h('p', { class: s.connected ? '' : 'bad' }, s.connected ? `Bağlı: ${s.model}` : s.error || 'Cihaz takılı görünmüyor') : null].filter(Boolean), async () => {
+    state.settings = await api('/settings', { caller_device: device.value }, 'PUT'); toast('Kaydedildi'); ui.reload();
+  });
+}
 // Paket kartındaki kurye firması düğmeleri.
 export function courierPart(o, courier, ui) {
   const j = courier.jobs.find((x) => x.order_id === o.id); const active = j && ['new', 'active'].includes(j.status);

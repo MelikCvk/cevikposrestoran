@@ -19,7 +19,7 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 - Program bilgisayar açılınca arka planda kendiliğinden başlar.
 - Veri `C:\ProgramData\CevikPOS` altındadır; programı kaldırmak veriyi silmez.
 - Tabletler `http://KASA-IP:3000`, kiosk `http://KASA-IP:3000/kiosk/` adresini açar. Trafik şifresizdir: misafir wifi'ından ayrı, parolalı ağ kullanın ve portu internete açmayın.
-- Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
+- Arayan numara: CIDShow cihazında 64 bit `cid.dll` dosyasını `C:\ProgramData\CevikPOS\arayan` klasörüne kopyalayıp **Ayarlar > Arayan numara** bölümünden açın. Başka bir Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
 
 ## Merkez sunucu
 
@@ -137,7 +137,7 @@ npm test
 
 ## Canlı kullanımdan önce
 
-- **Dış bağlantılar gerçek hesapla denenmedi.** Yazarkasa, Trendyol, Yemeksepeti, Getir, Nilvera ve Vigo firmaların belgelerine göre yazıldı ve taklit sunucularla sınandı. Her birini önce firmanın deneme ortamında, sonra tek restoranda deneyin. İlk faturaları mali müşavire gösterin.
+- **Dış bağlantılar gerçek hesapla denenmedi.** Yazarkasa, Trendyol, Yemeksepeti, Getir, Nilvera, Vigo ve CIDShow firmaların belgelerine göre yazıldı ve taklit sunucularla sınandı. Her birini önce firmanın deneme ortamında, sonra tek restoranda deneyin. İlk faturaları mali müşavire gösterin.
 - Fiş yazıcısı yalnızca yazılımla sınandı; gerçek cihazda deneyin.
 - **Kurulum gerçek bir Windows bilgisayarda henüz denenmedi.** Windows programları Wine 11 altında uçtan uca sınandı; açılışta otomatik başlama, hizmet hesabı, klasör izinleri ve güvenlik duvarı kuralı sınanamadı. GitHub Actions içindeki `windows` işi bunları dener. Restorandan önce o iş yeşil olmalı veya kurulum boş bir bilgisayarda denenmeli.
 - Restoranla KVKK ve veri işleme sözleşmesi yapın. `belgeler/` altındaki metinler taslaktır, avukata gösterin. Müşterinin silme talebi Müşteriler ekranından yapılır; eski yedeklerdeki kopya, yedek süresi dolunca silinir. Yedeğe dönülürse silme yeniden yapılmalıdır.

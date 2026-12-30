@@ -19,6 +19,7 @@ Restoranda:
 - [ ] Yazarkasa: dosyalar `C:\ProgramData\CevikPOS\yazarkasa` klasöründe, cihazda TokenX Connect (Kablolu) açık, 1 TL'lik nakit ve kart satışının fişi çıktı
 - [ ] e-Fatura: deneme ortamında bir fatura kesildi, mali müşavir gördü, sonra canlıya geçildi
 - [ ] Yemek platformu: ürünler eşleşti, deneme siparişi geldi, onay ve iptal iki tarafta da göründü
+- [ ] Arayan numara cihazı varsa: `cid.dll` klasöründe, cepten arandığında kasada göründü
 - [ ] İkinci yedek klasörü (USB disk) gösterildi, **Şimdi yedekle** denendi
 - [ ] İnternet kablosu çekilip satış yapıldı, takılınca merkezde göründü
 - [ ] Sahibinin telefonunda /patron/ açıldı ve ana ekrana eklendi

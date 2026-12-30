@@ -12,6 +12,14 @@ const found = (r, what) => { if (!r.rowCount) throw new HttpError(404, `${what} 
 
 // Giriş istemeyen uçlar: kiosk ekranı ve caller ID.
 let lastCall = null;
+// Gizli numara geçilir. Cihazın aynı çalış için art arda bildirdiği numara tek arama sayılır.
+export function incomingCall(raw) {
+  const phone = normalizePhone(raw);
+  if (!/^\d{7,12}$/.test(phone)) return false;
+  if (lastCall?.phone === phone && Date.now() - lastCall.at < 15_000) lastCall.at = Date.now();
+  else lastCall = { id: randomUUID(), phone, at: Date.now() };
+  return true;
+}
 export function mountPublic(app, db) {
   const kioskOn = async (req, res, next) => { if (!(await getSettings(db)).kiosk_enabled) throw new HttpError(404, 'Kiosk kapalı'); next(); };
   app.get('/api/public/menu', kioskOn, async (req, res) => res.json({ ...(await publicMenu(db)), modes: ['takeaway'], kiosk: true }));
@@ -28,9 +36,7 @@ export function mountPublic(app, db) {
   // Caller ID programı gelen aramada bu adresi çağırır: http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx
   app.get('/api/caller', async (req, res) => {
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) throw new HttpError(403, 'Yalnızca kasa bilgisayarından');
-    const phone = normalizePhone(req.query.phone);
-    if (!/^\d{7,12}$/.test(phone)) throw new HttpError(400, 'Telefon hatalı');
-    lastCall = { id: randomUUID(), phone, at: Date.now() };
+    if (!incomingCall(req.query.phone)) throw new HttpError(400, 'Telefon hatalı');
     res.json({ ok: true });
   });
 }

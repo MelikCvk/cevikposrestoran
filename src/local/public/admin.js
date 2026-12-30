@@ -1,6 +1,6 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state } from './core.js';
 import { editFiscal } from './fiscal.js';
-import { editInvoicing, editCourier } from './invoices.js';
+import { editInvoicing, editCourier, editCaller } from './invoices.js';
 import { campaignPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
@@ -159,6 +159,7 @@ export function renderSettings({ tables, admin, system, devices }, ui) {
       h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel' }, head('e-Fatura ve e-Arşiv', edit('e-Fatura ayarları', guard(() => editInvoicing(ui)))), h('p', { class: 'muted' }, 'Nilvera üzerinden, Kasa ekranındaki “Fatura kes” düğmesiyle kesilir.')),
       h('section', { class: 'panel' }, head('Kurye firması', edit('Kurye firması ayarları', guard(() => editCourier(ui)))), h('p', { class: 'muted' }, 'Kendi kuryeniz yoksa Paket ekranından Vigo kuryesi çağırılır.')),
+      h('section', { class: 'panel' }, head('Arayan numara', edit('Arayan numara ayarları', guard(() => editCaller(ui)))), h('p', { class: 'muted' }, s.caller_device ? 'CIDShow cihazı: telefon çalınca arayan müşteri ekrana gelir.' : 'Bağlı cihaz yok.')),
       h('section', { class: 'panel scroll' }, head('Personel', h('button', { class: 'primary', onclick: () => editUser() }, 'Personel ekle')), h('table', {}, users.map((u) => h('tr', {},
         h('td', {}, u.name, u.active ? null : h('span', { class: 'muted' }, ' (ayrıldı)')), h('td', {}, roles.find((r) => r.id === u.role_id)?.name), h('td', { class: 'num' }, edit(u.name, () => editUser(u))))))),
       h('section', { class: 'panel scroll' }, head('Roller ve yetkiler', h('button', { onclick: () => editRole() }, 'Rol ekle')), h('table', {}, roles.map((r) => h('tr', {},
