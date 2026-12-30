@@ -1,0 +1,73 @@
+import { h, tl, clock, needTl, toast, guard, dialog, formDialog, field, api, can } from './core.js';
+import { paymentsDialog } from './orders.js';
+
+export const load = async () => { const [cash, closed] = await Promise.all([api('/cash'), api('/orders/closed')]); return { cash, closed }; };
+
+const money = (props = {}) => h('input', { inputmode: 'decimal', autocomplete: 'off', required: true, ...props });
+const cell = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: 'num' }, value));
+
+export function render({ cash, closed }, ui) {
+  const { shift, movements, summary: s } = cash;
+  const openShift = () => { const a = money(); formDialog('Kasayı aç', [field('Kasadaki başlangıç parası (TL)', a)], async () => { await api('/cash/open', { amount: needTl(a) }); ui.reload(); }, 'Kasayı aç'); };
+  const movement = (kind) => () => {
+    const a = money(); const r = h('input', { required: true, maxlength: 200, autocomplete: 'off' });
+    formDialog(kind === 'in' ? 'Kasaya para ekle' : 'Kasadan para çıkar', [field('Tutar (TL)', a), field('Açıklama', r)],
+      async () => { await api('/cash/movements', { kind, amount: needTl(a), reason: r.value }); ui.reload(); });
+  };
+  const closeShift = () => {
+    const a = money(); const n = h('input', { maxlength: 300, autocomplete: 'off' });
+    formDialog('Kasayı kapat', [h('p', { class: 'muted' }, 'Çekmecedeki nakdi sayıp yazın.'), field('Sayılan nakit (TL)', a), field('Not', n)], async () => {
+      const r = await api('/cash/close', { counted: needTl(a), note: n.value });
+      ui.reload();
+      dialog('Kasa kapandı', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Kasa kapandı'),
+        h('div', { class: 'spread' }, 'Olması gereken', h('b', { class: 'num' }, tl(r.expected))), h('div', { class: 'spread' }, 'Sayılan', h('b', { class: 'num' }, tl(r.counted))),
+        h('div', { class: 'spread total' }, 'Fark', h('span', { class: 'num' }, tl(r.difference))), h('button', { class: 'primary', onclick: close }, 'Tamam')));
+    }, 'Kasayı kapat');
+  };
+  return [
+    h('div', { class: 'spread head' }, h('div', {}, h('h1', {}, 'Kasa'), h('span', { class: 'muted' }, shift ? `${shift.opened_by} açtı, ${clock(shift.opened_at)}` : 'Kasa kapalı')),
+      h('div', { class: 'row wrap' }, shift ? [
+        can('cash_movement') ? [h('button', { onclick: movement('in') }, 'Para ekle'), h('button', { onclick: movement('out') }, 'Para çıkar')] : null,
+        can('shift') ? h('button', { class: 'primary', onclick: closeShift }, 'Kasayı kapat') : null,
+      ] : can('shift') ? h('button', { class: 'primary', onclick: openShift }, 'Kasayı aç') : null)),
+    s ? h('div', { class: 'panel stats' }, cell('Açılış', tl(s.opening_amount)), cell('Nakit satış', tl(s.cash)), cell('Kart satış', tl(s.card)),
+      cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Çekmecede olmalı', tl(s.expected))) : null,
+    movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
+      h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,
+    h('section', { class: 'panel scroll' }, h('h2', {}, 'Bugün kapanan adisyonlar'), closed.length ? h('table', {}, closed.map((o) => h('tr', {},
+      h('td', {}, clock(o.closed_at)), h('td', {}, `${o.table_name} (${o.order_no})`, o.status === 'refunded' ? h('span', { class: 'muted' }, ' iade edildi') : null),
+      h('td', { class: 'num' }, tl(o.total)),
+      h('td', { class: 'num' }, can('refund') && o.payments.length ? h('button', { 'aria-label': `Adisyon ${o.order_no} ödemeleri`, onclick: () => paymentsDialog(o, () => ui.reload()) }, 'Ödemeler') : null))))
+      : h('p', { class: 'muted' }, 'Henüz kapanan adisyon yok.')),
+  ].filter(Boolean);
+}
+
+const ACTIONS = {
+  setup: 'İlk kurulum', item_void: 'Ürün iptali', item_comp: 'İkram', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
+  refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
+  price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği',
+};
+function describe({ action, detail: d }) {
+  if (action === 'price_change') return `${d.product}: ${tl(d.from)} → ${tl(d.to)}`;
+  if (action.startsWith('table_')) return `${d.from} → ${d.to}`;
+  if (action === 'shift_close') return `Fark ${tl(d.amount)}${d.reason ? `, ${d.reason}` : ''}`;
+  return [d.table, d.product && `${d.qty} × ${d.product}`, d.amount != null && tl(d.amount), d.reason, d.name].filter(Boolean).join(', ');
+}
+const list = (title, head, rows, empty) => h('section', { class: 'panel scroll' }, h('h2', {}, title), rows.length
+  ? h('table', {}, h('tr', {}, head.map(([t, n]) => h('th', { class: n && 'num' }, t))), rows.map((r) => h('tr', {}, r.map((v, i) => h('td', { class: head[i][1] && 'num' }, v)))))
+  : h('p', { class: 'muted' }, empty));
+
+export async function loadReport(main, isCurrent, day = '') {
+  const r = await api(`/reports/day${day && `?day=${day}`}`);
+  if (!isCurrent()) return;
+  main.replaceChildren(
+    h('div', { class: 'spread head' }, h('h1', {}, 'Gün Sonu'), h('input', { type: 'date', 'aria-label': 'Gün', class: 'auto', value: r.day,
+      onchange: guard((e) => e.target.value && loadReport(main, isCurrent, e.target.value)) })),
+    h('div', { class: 'panel stats' }, cell('Tahsilat', tl(r.total)), cell('Nakit', tl(r.cash)), cell('Kart', tl(r.card)), cell('Kapanan adisyon', r.orders), cell('İndirim', tl(r.discounts)), cell('İade', tl(r.refunds))),
+    r.open_orders ? h('p', { class: 'muted' }, `Şu an ${r.open_orders} açık adisyon var; günü kapatmadan kontrol edin.`) : '',
+    list('Satılan ürünler', [['Ürün'], ['Adet', 1], ['İkram', 1], ['Tutar', 1]], r.products.map((p) => [p.name, p.qty ?? 0, p.comp || '–', tl(p.total)]), 'Bu gün satış yok.'),
+    list('KDV dökümü (bilgi amaçlı)', [['Oran'], ['KDV dahil satış', 1], ['KDV', 1]], r.vat.map((v) => [`%${v.rate}`, tl(v.gross), tl(v.vat)]), 'Bu gün satış yok.'),
+    list('Kasalar', [['Açan'], ['Kapatan'], ['Olması gereken', 1], ['Sayılan', 1], ['Fark', 1]], r.shifts.map((s) => [`${s.opened_by} ${clock(s.opened_at)}`,
+      s.closed_at ? `${s.closed_by} ${clock(s.closed_at)}` : 'Açık', ...(s.closed_at ? [tl(s.expected_cash), tl(s.counted_cash), tl(s.counted_cash - s.expected_cash)] : ['–', '–', '–'])]), 'Bu gün kasa açılmadı.'),
+    list('İşlem kaydı', [['Saat'], ['Personel'], ['Onaylayan'], ['İşlem'], ['Ayrıntı']], r.log.map((l) => [clock(l.at), l.user_name, l.approver_name ?? '–', ACTIONS[l.action] ?? l.action, describe(l)]), 'Kayıt yok.'));
+}

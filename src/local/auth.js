@@ -1,0 +1,148 @@
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { HttpError, withTx } from '../shared/util.js';
+import { uuid, text, audit } from './lib.js';
+
+const scrypt = promisify(scryptCb);
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const COOKIE = 'pos_session';
+const SESSION_HOURS = 16;
+
+// "approvable" olanlarda "Onayla" seviyesi seçilebilir; diğerleri ekran yetkisidir (var/yok).
+export const PERMISSIONS = {
+  order: { label: 'Sipariş alma', approvable: false },
+  void_new: { label: 'Mutfağa gitmemiş ürünü silme', approvable: true },
+  void_sent: { label: 'Mutfağa gitmiş ürünü iptal', approvable: true },
+  table_move: { label: 'Masa taşıma ve birleştirme', approvable: true },
+  discount: { label: 'İndirim', approvable: true },
+  comp: { label: 'İkram', approvable: true },
+  payment: { label: 'Ödeme alma', approvable: false },
+  refund: { label: 'Ödeme iadesi ve düzeltme', approvable: true },
+  shift: { label: 'Kasa açma ve kapama', approvable: true },
+  cash_movement: { label: 'Kasaya para giriş/çıkışı', approvable: true },
+  menu: { label: 'Menü ve fiyat değiştirme', approvable: false },
+  tables: { label: 'Masa düzenini değiştirme', approvable: false },
+  reports: { label: 'Raporları görme', approvable: false },
+};
+export const levelOf = (user, key) => (user.is_owner ? 'allow' : user.permissions[key] ?? 'deny');
+
+export async function hashPin(pin) {
+  if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) throw new HttpError(400, 'PIN 4-8 rakam olmalı');
+  const salt = randomBytes(16);
+  return `${salt.toString('hex')}:${(await scrypt(pin, salt, 32)).toString('hex')}`;
+}
+
+const USER_SQL = `select u.id, u.name, r.name role, r.is_owner, r.permissions, r.discount_limit
+  from users u join roles r on r.id = u.role_id`;
+
+// Deneme hakkı PIN kontrolünden ÖNCE düşülür: paralel isteklerle sınır aşılamaz.
+async function verifyPin(db, userId, pin) {
+  const { rows } = await db.query(
+    `update user_credentials c set failed_count = failed_count + 1,
+       locked_until = case when failed_count + 1 >= 5 then now() + interval '1 minute' end
+     from users u where u.id = c.user_id and u.active and c.user_id = $1 and (locked_until is null or locked_until < now())
+     returning pin_hash`, [uuid(userId)]);
+  if (!rows[0]) {
+    const known = await db.query('select 1 from users where id = $1 and active', [userId]);
+    throw known.rowCount ? new HttpError(429, 'Çok fazla hatalı deneme. 1 dakika bekleyin.') : new HttpError(403, 'Personel bulunamadı');
+  }
+  const [salt, hash] = rows[0].pin_hash.split(':').map((h) => Buffer.from(h, 'hex'));
+  if (typeof pin !== 'string' || pin.length > 8 || !timingSafeEqual(await scrypt(pin, salt, 32), hash)) throw new HttpError(403, 'PIN hatalı');
+  await db.query('update user_credentials set failed_count = 0, locked_until = null where user_id = $1', [userId]);
+  return (await db.query(`${USER_SQL} where u.id = $1`, [userId])).rows[0];
+}
+
+// İşlemin yetkisini denetler. "approve" ise istekte yetkili birinin PIN'i gelmelidir.
+// PIN hata sayacı geri alınmasın diye transaction DIŞINDA çağrılır.
+export async function authorize(db, req, key, { pct = 0 } = {}) {
+  const user = req.user;
+  const level = levelOf(user, key);
+  if (level === 'deny') throw new HttpError(403, `Yetkiniz yok: ${PERMISSIONS[key].label}`);
+  const can = (u) => levelOf(u, key) === 'allow' && (key !== 'discount' || u.is_owner || pct <= u.discount_limit);
+  if (can(user)) return { user, approver: null };
+  const approval = req.body?.approval;
+  if (!approval) {
+    const { rows } = await db.query(`${USER_SQL} where u.active order by u.name`);
+    const err = new HttpError(403, `Onay gerekli: ${PERMISSIONS[key].label}`);
+    err.extra = { approval_required: true, approvers: rows.filter(can).map((u) => ({ id: u.id, name: u.name })) };
+    throw err;
+  }
+  const approver = await verifyPin(db, approval.user_id, approval.pin);
+  if (!can(approver)) throw new HttpError(403, `${approver.name} bu işlemi onaylayamaz`);
+  return { user, approver };
+}
+export const need = (key) => (req, res, next) => {
+  if (levelOf(req.user, key) === 'deny') throw new HttpError(403, `Yetkiniz yok: ${PERMISSIONS[key].label}`);
+  next();
+};
+export const ownerOnly = (req, res, next) => {
+  if (!req.user.is_owner) throw new HttpError(403, 'Bu ayarı yalnızca işletme sahibi değiştirebilir');
+  next();
+};
+
+const publicUser = (u) => ({
+  id: u.id, name: u.name, role: u.role, is_owner: u.is_owner, discount_limit: u.is_owner ? 100 : u.discount_limit,
+  permissions: Object.fromEntries(Object.keys(PERMISSIONS).map((k) => [k, levelOf(u, k)])),
+});
+const tokenOf = (req) => /(?:^|;\s*)pos_session=([\w-]+)/.exec(req.get('cookie') ?? '')?.[1];
+const cookieOptions = { httpOnly: true, sameSite: 'strict', path: '/' };
+
+async function startSession(db, res, user) {
+  const token = randomBytes(32).toString('base64url');
+  await db.query('delete from sessions where expires_at < now()');
+  await db.query(`insert into sessions(token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(hours => $3))`,
+    [sha(token), user.id, SESSION_HOURS]);
+  res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 });
+  res.json({ user: publicUser(user) });
+}
+
+// Girişten önce erişilebilen uçlar + oturum kontrolü. Bundan sonra eklenen her uç giriş ister.
+export function mountAuth(app, db) {
+  app.get('/api/session', async (req, res) => {
+    const [user, users, name] = await Promise.all([
+      findSession(db, req),
+      db.query('select id, name from users where active order by name'),
+      db.query(`select value from settings where key = 'restaurant_name'`),
+    ]);
+    res.json({ user: user && publicUser(user), users: users.rows, restaurant_name: name.rows[0]?.value ?? null });
+  });
+
+  // İlk açılış: işletme sahibini oluşturur. Yalnızca kasa bilgisayarından ve hiç personel yokken çalışır.
+  app.post('/api/setup', async (req, res) => {
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) throw new HttpError(403, 'İlk kurulum kasa bilgisayarından yapılmalı');
+    const restaurant = text(req.body?.restaurant_name, 80, 'restoran adı');
+    const name = text(req.body.name, 60, 'ad');
+    const hash = await hashPin(req.body.pin);
+    const id = await withTx(db, async (c) => {
+      await c.query('select pg_advisory_xact_lock(727402)');
+      if ((await c.query('select 1 from users limit 1')).rowCount) throw new HttpError(409, 'Kurulum zaten yapılmış');
+      const u = (await c.query('insert into users(name, role_id) select $1, id from roles where is_owner limit 1 returning id, name', [name])).rows[0];
+      await c.query('insert into user_credentials(user_id, pin_hash) values ($1, $2)', [u.id, hash]);
+      await c.query(`insert into settings values ('restaurant_name', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(restaurant)]);
+      await audit(c, { user: u }, 'setup');
+      return u.id;
+    });
+    await startSession(db, res, (await db.query(`${USER_SQL} where u.id = $1`, [id])).rows[0]);
+  });
+
+  app.post('/api/login', async (req, res) => {
+    await startSession(db, res, await verifyPin(db, req.body?.user_id, req.body?.pin));
+  });
+  app.post('/api/logout', async (req, res) => {
+    const token = tokenOf(req);
+    if (token) await db.query('delete from sessions where token_hash = $1', [sha(token)]);
+    res.clearCookie(COOKIE, cookieOptions).json({ ok: true });
+  });
+
+  app.use('/api', async (req, res, next) => {
+    req.user = await findSession(db, req);
+    if (!req.user) throw new HttpError(401, 'Giriş yapın');
+    next();
+  });
+}
+async function findSession(db, req) {
+  const token = tokenOf(req);
+  if (!token) return null;
+  return (await db.query(
+    `${USER_SQL} join sessions s on s.user_id = u.id where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha(token)])).rows[0] ?? null;
+}

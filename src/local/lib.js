@@ -1,0 +1,45 @@
+import { HttpError, BUSINESS_DAY_SQL } from '../shared/util.js';
+
+export const MAX_KURUS = 100_000_000;
+const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+export function uuid(v) {
+  if (typeof v !== 'string' || !UUID.test(v)) throw new HttpError(400, 'Geçersiz kayıt numarası');
+  return v.toLowerCase();
+}
+export const optUuid = (v) => (v == null || v === '' ? null : uuid(v));
+export function int(v, min, max, label) {
+  if (!Number.isInteger(v) || v < min || v > max) throw new HttpError(400, `Geçersiz ${label}`);
+  return v;
+}
+export function text(v, max, label, required = true) {
+  const s = v == null ? '' : typeof v === 'string' ? v.trim() : null;
+  if (s === null || s.length > max || (required && !s)) throw new HttpError(400, `Geçersiz ${label}`);
+  return s;
+}
+export async function dayParam(db, v) {
+  if (!v) return (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
+  const d = new Date(`${v}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new HttpError(400, 'Geçersiz tarih');
+  return v;
+}
+
+export const DEFAULT_SETTINGS = {
+  restaurant_name: 'Restoran',
+  receipt_footer: 'Teşekkür ederiz',
+  auto_lock_minutes: 5,
+  require_shift: true,
+  void_reasons: ['Müşteri vazgeçti', 'Yanlış girildi', 'Ürün sorunlu'],
+  kitchen_printer_id: null,
+  receipt_printer_id: null,
+};
+export async function getSettings(c) {
+  const { rows } = await c.query('select key, value from settings');
+  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
+}
+
+// who: authorize() sonucu; işlemi yapan ve varsa onaylayan kişi.
+export const audit = (c, who, action, orderId = null, detail = {}) => c.query(
+  `insert into audit_log(business_day, user_id, user_name, approver_id, approver_name, action, order_id, detail)
+   values (${BUSINESS_DAY_SQL}, $1, $2, $3, $4, $5, $6, $7)`,
+  [who.user.id, who.user.name, who.approver?.id, who.approver?.name, action, orderId, JSON.stringify(detail)]);

@@ -1,0 +1,234 @@
+import { h, tl, plain, parseTl, needTl, newId, clock, toast, guard, dialog, formDialog, field, select, api, can, state } from './core.js';
+
+let category = null;
+let table = null; // { id, area, name } | { orderId, name } | { takeaway: true, label, name }
+export const openOrder = (t) => { table = t; };
+export const isOpen = () => !!table;
+
+export async function load() {
+  if (!table) return api('/tables');
+  const [order, menu] = await Promise.all([
+    table.id ? api(`/tables/${table.id}/order`) : table.orderId ? api(`/orders/${table.orderId}`) : null, api('/menu')]);
+  return { order: order?.status === 'open' ? order : null, menu };
+}
+export const render = (data, ui) => (table ? renderOrder(data, ui) : renderTables(data, ui));
+
+function renderTables({ tables, takeaway }, ui) {
+  const open = (t) => () => { table = t; ui.reload(); };
+  const areas = tables.reduce((m, t) => m.set(t.area, [...(m.get(t.area) ?? []), t]), new Map());
+  const card = (name, due, busy, onclick) => h('button', { class: `table${busy ? ' busy' : ''}`, onclick }, h('b', {}, name),
+    busy ? h('span', { class: 'num' }, tl(due)) : h('span', { class: 'muted' }, 'Boş'));
+  const newTakeaway = () => {
+    const label = h('input', { maxlength: 40, placeholder: 'İsteğe bağlı', autocomplete: 'off' });
+    formDialog('Yeni gel-al', [field('Müşteri adı', label)], () => {
+      table = { takeaway: true, label: label.value, name: label.value ? `Gel-al: ${label.value}` : 'Gel-al' };
+      ui.reload();
+    }, 'Başla');
+  };
+  return [
+    ...[...areas].map(([area, list]) => h('section', {},
+      h('h2', {}, area, ' ', h('span', { class: 'muted' }, `${list.filter((t) => t.order_id).length}/${list.length} dolu`)),
+      h('div', { class: 'tables' }, list.map((t) => card(t.name, t.due, t.order_id, open(t)))))),
+    h('section', {}, h('h2', {}, 'Gel-al'), h('div', { class: 'tables' },
+      takeaway.map((t) => h('button', { class: 'table busy', onclick: open({ orderId: t.order_id, name: t.name }) },
+        h('span', {}, t.name.replace('Gel-al: ', '')), h('span', { class: 'muted' }, `Adisyon ${t.order_no}`), h('span', { class: 'num' }, tl(t.due)))),
+      can('order') ? h('button', { class: 'table', onclick: newTakeaway }, h('b', {}, '+'), h('span', {}, 'Yeni gel-al')) : null)),
+  ];
+}
+
+const optionText = (i) => i.options.map((o) => o.name).join(', ');
+
+function renderOrder({ order, menu }, ui) {
+  const back = () => { table = null; ui.reload(); };
+  const update = (o) => {
+    if (o.status !== 'open') { toast(o.status === 'cancelled' ? 'Adisyon boşaldı' : 'Hesap kapandı'); back(); return; }
+    if (!table.id) table = { orderId: o.id, name: o.table_name };
+    ui.show({ order: o, menu });
+  };
+  const act = (path, body) => guard(async () => update(await api(path, body)));
+  const products = menu.products.filter((p) => p.active);
+  const cats = menu.categories.filter((c) => products.some((p) => p.category_id === c.id));
+  if (!cats.some((c) => c.id === category)) category = cats[0]?.id;
+  const items = order?.items ?? [];
+  const waiting = items.some((i) => i.status !== 'void' && i.kitchen_status === 'new');
+  const due = order ? order.total - order.paid : 0;
+
+  const add = (p, extra = {}) => {
+    const path = table.id ? `/tables/${table.id}/items` : table.orderId ? `/orders/${table.orderId}/items` : '/takeaway/items';
+    return act(path, { product_id: p.id, qty: 1, label: table.label, ...extra })();
+  };
+  const choose = (p) => {
+    if (!p.options.length) return add(p);
+    const inputs = p.options.map((g, gi) => g.choices.map((c, ci) => ({
+      at: [gi, ci], price: c.price,
+      input: h('input', { type: g.multi ? 'checkbox' : 'radio', name: `g${gi}`, checked: g.required && !g.multi && ci === 0 }), label: c.name,
+    })));
+    const note = h('input', { maxlength: 200, autocomplete: 'off', placeholder: 'Örn. az pişmiş' });
+    formDialog(p.name, [
+      p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name, g.required ? '' : ' (isteğe bağlı)'),
+        inputs[gi].map((x) => h('label', { class: 'check' }, x.input, x.label, x.price ? h('span', { class: 'muted' }, `+${tl(x.price)}`) : null)))),
+      field('Not', note),
+    ], () => add(p, { note: note.value, options: inputs.flat().filter((x) => x.input.checked).map((x) => x.at) }), 'Ekle');
+  };
+
+  const withReason = (title, info, reasons, run) => dialog(title, (close) => h('div', { class: 'stack' }, h('h2', {}, title), h('p', { class: 'muted' }, info),
+    reasons.map((reason) => h('button', { onclick: () => { close(); run(reason); } }, reason)), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
+  const voidItem = (i) => {
+    if (i.kitchen_status === 'new') return act(`/items/${i.id}/void`, { qty: 1 })();
+    withReason(`1 × ${i.product_name} iptal edilsin mi?`, 'Ürün mutfağa gönderilmiş. Sebep rapora işlenir.', state.settings.void_reasons,
+      (reason) => act(`/items/${i.id}/void`, { qty: 1, reason })());
+  };
+  const itemMenu = (i) => dialog(i.product_name, (close) => {
+    const run = (fn) => () => { close(); fn(); };
+    return h('div', { class: 'stack' }, h('h2', {}, `${i.qty} × ${i.product_name}`),
+      i.kitchen_status === 'new' && i.status === 'active' ? h('button', { onclick: run(() => {
+        const note = h('input', { value: i.note, maxlength: 200, autocomplete: 'off' });
+        formDialog('Ürün notu', [field('Mutfağa not', note)], async () => update(await api(`/items/${i.id}/note`, { note: note.value })));
+      }) }, 'Not ekle') : null,
+      i.status === 'active' && can('comp') ? h('button', { onclick: run(() => withReason(`1 × ${i.product_name} ikram edilsin mi?`, 'Tutarı hesaptan düşer.',
+        ['Misafir memnuniyeti', 'Gecikme', 'Müdavim'], (reason) => act(`/items/${i.id}/comp`, { qty: 1, reason })())) }, '1 adet ikram et') : null,
+      h('button', { class: 'danger', onclick: run(() => voidItem(i)) }, '1 adet iptal et'),
+      h('button', { class: 'quiet', onclick: close }, 'Kapat'));
+  });
+
+  const discount = () => {
+    const kind = select([['percent', 'Yüzde (%)'], ['amount', 'Tutar (TL)']], order.discount_kind ?? 'percent');
+    const value = h('input', { inputmode: 'decimal', autocomplete: 'off', value: order.discount_kind === 'amount' ? plain(order.discount_value) : order.discount_value || '' });
+    const reason = h('input', { maxlength: 200, autocomplete: 'off', value: order.discount_reason ?? '' });
+    formDialog('İndirim', [field('Tür', kind), field('Miktar (0 yazarsanız indirim kalkar)', value), field('Sebep', reason)], async () => {
+      const v = kind.value === 'percent' ? Number(value.value || 0) : needTl(value);
+      update(await api(`/orders/${order.id}/discount`, { kind: kind.value, value: v, reason: reason.value }));
+    }, 'Uygula');
+  };
+  const move = guard(async () => {
+    const { tables } = await api('/tables');
+    const targets = tables.filter((t) => t.id !== table.id);
+    const target = select(targets.map((t) => [t.id, `${t.area} ${t.name}${t.order_id ? ' (dolu, birleştirilir)' : ''}`]));
+    formDialog('Masa taşı veya birleştir', [field('Hedef masa', target)], async () => {
+      await api(`/orders/${order.id}/move`, { table_id: target.value });
+      table = targets.find((t) => t.id === target.value);
+      ui.reload();
+    }, 'Taşı');
+  });
+  const print = guard(async () => {
+    const r = await api(`/orders/${order.id}/receipt`, {});
+    if (r.queued) toast('Hesap fişi yazıcıya gönderildi'); else printInBrowser(r.lines);
+  });
+  const more = () => dialog('Adisyon işlemleri', (close) => {
+    const b = (label, fn, ok = true) => (ok ? h('button', { onclick: () => { close(); fn(); } }, label) : null);
+    return h('div', { class: 'stack' }, h('h2', {}, 'Adisyon işlemleri'), b('Hesap fişi yazdır', print), b('İndirim', discount, can('discount')),
+      b('Masa taşı veya birleştir', move, can('table_move')), b('Ödemeleri gör', () => paymentsDialog(order, update), order.payments.length && can('refund')),
+      h('button', { class: 'quiet', onclick: close }, 'Kapat'));
+  });
+  const free = order && due === 0 && items.some((i) => i.status !== 'void');
+
+  return [h('div', { class: 'order' },
+    h('section', { class: 'menu' },
+      h('div', { class: 'cats' }, cats.map((c) => h('button', {
+        'aria-pressed': String(c.id === category), onclick: () => { category = c.id; ui.show({ order, menu }, true); },
+      }, c.name))),
+      h('div', { class: 'products' }, products.filter((p) => p.category_id === category).map((p) =>
+        h('button', { disabled: !can('order'), onclick: () => choose(p) }, h('span', {}, p.name),
+          h('span', { class: 'num muted' }, tl(p.price), p.options.length ? ' +' : ''))))),
+    h('section', { class: 'bill' },
+      h('div', { class: 'spread' },
+        h('div', {}, h('h1', {}, table.id ? `${table.area} ${table.name}` : table.name),
+          h('span', { class: 'muted' }, order ? `Adisyon ${order.order_no}, ${clock(order.opened_at)}${order.opened_by ? `, ${order.opened_by}` : ''}` : 'Ürün seçince adisyon açılır')),
+        h('button', { onclick: back }, 'Geri')),
+      h('div', { class: 'lines' }, items.map((i) => h('div', { class: `line${i.status === 'void' ? ' void' : ''}` },
+        i.status === 'void'
+          ? h('div', {}, h('s', {}, `${i.qty} × ${i.product_name}`), h('div', { class: 'muted' }, i.void_reason ? `İptal: ${i.void_reason}` : 'Silindi'))
+          : h('button', { class: 'item', 'aria-label': `${i.product_name} işlemleri`, onclick: () => itemMenu(i) }, `${i.qty} × ${i.product_name}`,
+            h('span', { class: 'muted' }, [optionText(i), i.note, { new: 'Gönderilmedi', sent: 'Mutfakta', ready: 'Hazır' }[i.kitchen_status]].filter(Boolean).join(' · '))),
+        h('span', { class: 'num' }, i.status === 'comp' ? 'İkram' : tl(i.unit_price * i.qty)),
+        i.status === 'active' ? h('button', { 'aria-label': `${i.product_name} 1 adet eksilt`, onclick: () => voidItem(i) }, '−') : h('span')))),
+      h('div', {},
+        order?.discount ? h('div', { class: 'spread muted' }, `İndirim${order.discount_kind === 'percent' ? ` %${order.discount_value}` : ''}`, h('span', { class: 'num' }, `−${tl(order.discount)}`)) : null,
+        order?.paid ? h('div', { class: 'spread muted' }, 'Ödenen', h('span', { class: 'num' }, tl(order.paid))) : null,
+        h('div', { class: 'spread total' }, order?.paid ? 'Kalan' : 'Toplam', h('span', { class: 'num' }, tl(due)))),
+      h('div', { class: 'actions' },
+        h('button', { disabled: !waiting || !can('order'), onclick: () => act(`/orders/${order.id}/send`, {})() }, 'Mutfağa gönder'),
+        h('button', { disabled: !order, onclick: more }, 'İşlemler'),
+        can('payment') ? h('button', { class: 'primary wide', disabled: !free && due <= 0,
+          onclick: () => (free ? act(`/orders/${order.id}/close`, {})() : payDialog(order, due, update)) }, free ? 'Hesabı kapat' : 'Ödeme al') : null))),
+  ];
+}
+
+function payDialog(order, due, update) {
+  // Kimlik tutar/yönteme bağlı: aynı denemenin tekrarı çift ödeme olmaz.
+  const attempts = new Map();
+  dialog('Ödeme al', (close) => {
+    const amount = h('input', { inputmode: 'decimal', value: plain(due), autocomplete: 'off' });
+    const received = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: 'İsteğe bağlı' });
+    const change = h('div', { class: 'spread', 'aria-live': 'polite' });
+    const calc = () => {
+      const diff = (parseTl(received.value) ?? 0) - (parseTl(amount.value) ?? 0);
+      change.replaceChildren(...(received.value.trim() && diff >= 0 ? ['Para üstü', h('b', { class: 'num' }, tl(diff))] : []));
+    };
+    amount.addEventListener('input', calc);
+    received.addEventListener('input', calc);
+    const buttons = [['cash', 'Nakit'], ['card', 'Kart']].map(([method, label]) => h('button', {
+      type: 'button', class: 'primary', onclick: guard(async () => {
+        const kurus = needTl(amount);
+        if (!kurus || kurus > due) throw new Error(`En fazla ${tl(due)} tahsil edilebilir`);
+        const key = `${method}:${kurus}`;
+        if (!attempts.has(key)) attempts.set(key, newId());
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const o = await api(`/orders/${order.id}/payments`, { id: attempts.get(key), method, amount: kurus });
+          close(); update(o);
+        } finally { buttons.forEach((b) => { b.disabled = false; }); }
+      }),
+    }, label));
+    return h('form', { onsubmit: (e) => e.preventDefault() },
+      h('div', { class: 'spread' }, h('h2', {}, 'Kalan'), h('span', { class: 'total num' }, tl(due))),
+      field('Tahsil edilecek tutar', amount),
+      h('div', { class: 'row' }, [['Tamamı', 1], ['Yarısı', 2], ['Üçte biri', 3], ['Dörtte biri', 4]].map(([label, n]) =>
+        h('button', { type: 'button', class: 'split', onclick: () => { amount.value = plain(Math.ceil(due / n)); calc(); } }, label))),
+      field('Alınan nakit', received), change, h('div', { class: 'actions' }, buttons),
+      h('button', { type: 'button', class: 'quiet', onclick: close }, 'Vazgeç'));
+  });
+}
+
+const METHOD = { cash: 'Nakit', card: 'Kart' };
+export function paymentsDialog(order, done) {
+  dialog('Ödemeler', (close) => {
+    const run = (p, body) => guard(async () => { const o = await api(`/payments/${p.id}/refund`, body); close(); toast('Ödeme düzeltildi'); done(o); });
+    return h('div', { class: 'stack' }, h('h2', {}, `${order.table_name}, adisyon ${order.order_no}`),
+      order.payments.map((p) => {
+        const other = p.method === 'cash' ? 'card' : 'cash';
+        return h('div', { class: 'panel flat' },
+          h('div', { class: 'spread' }, p.refund_of ? `${METHOD[p.method]} iadesi` : METHOD[p.method], h('b', { class: 'num' }, tl(p.amount))),
+          p.refund_of ? null : p.refunded ? h('span', { class: 'muted' }, 'İade edildi') : h('div', { class: 'actions' },
+            h('button', { onclick: run(p, { method: other }) }, `${METHOD[other]} olarak düzelt`),
+            h('button', { class: 'danger', onclick: () => {
+              const reason = h('input', { maxlength: 200, autocomplete: 'off', required: true });
+              formDialog(`${tl(p.amount)} iade edilsin mi?`, [field('Sebep', reason)], async () => {
+                const o = await api(`/payments/${p.id}/refund`, { reason: reason.value }); close(); toast('Ödeme iade edildi'); done(o);
+              }, 'İade et');
+            } }, 'İade et')));
+      }), h('button', { class: 'quiet', onclick: close }, 'Kapat'));
+  });
+}
+
+// Ağ yazıcısı tanımlı değilse Windows'ta kurulu (USB dahil) yazıcıdan basar.
+export function printInBrowser(lines) {
+  const area = h('div', { id: 'print' }, lines.map((l) => (l.hr ? h('hr') : h('div', { class: `${l.center ? 'c ' : ''}${l.big ? 'b ' : ''}${l.bold ? 'w' : ''}` },
+    h('span', {}, l.t || '\u00a0'), l.r ? h('span', {}, l.r) : null))));
+  document.body.append(area);
+  window.print();
+  area.remove();
+}
+
+export function renderKitchen(items, ui) {
+  if (!items.length) return [h('p', { class: 'muted' }, 'Bekleyen sipariş yok.')];
+  const orders = items.reduce((m, i) => m.set(i.order_id, [...(m.get(i.order_id) ?? []), i]), new Map());
+  return [h('div', { class: 'tickets' }, [...orders.values()].map((list) => {
+    const min = Math.max(0, Math.floor((Date.now() - new Date(list[0].sent_at)) / 60000));
+    return h('section', { class: `panel${min >= 15 ? ' late' : ''}` },
+      h('div', { class: 'spread' }, h('h1', {}, list[0].table_name), h('span', { class: 'muted' }, `${min} dk`)),
+      list.map((i) => h('div', { class: 'line' },
+        h('div', {}, h('b', {}, `${i.qty} × `), i.product_name, i.options.length ? h('div', { class: 'muted' }, optionText(i)) : null, i.note ? h('div', { class: 'note' }, i.note) : null),
+        h('button', { 'aria-label': `${i.product_name} hazır`, onclick: guard(async () => { await api(`/kitchen/${i.id}/ready`, {}); ui.reload(); }) }, 'Hazır'))));
+  }))];
+}

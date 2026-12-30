@@ -1,0 +1,43 @@
+import pg from 'pg';
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function createPool(connectionString) {
+  if (!connectionString) throw new Error('Veritabanı adresi tanımlı değil. Önce "npm run setup" çalıştırın.');
+  const pool = new pg.Pool({ connectionString, max: 10 });
+  // Boştaki bağlantı koparsa süreç çökmesin; sonraki sorgu yeni bağlantı açar.
+  pool.on('error', (err) => console.error('Veritabanı bağlantısı koptu:', err.message));
+  return pool;
+}
+
+export async function withTx(pool, fn) {
+  const client = await pool.connect();
+  let broken;
+  try {
+    await client.query('begin');
+    const result = await fn(client);
+    await client.query('commit');
+    return result;
+  } catch (err) {
+    await client.query('rollback').catch((e) => { broken = e; });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
+
+// Express hata yakalayıcısı: beklenen hataları mesajıyla, beklenmeyenleri gizleyerek döner.
+export function errorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err);
+  const status = err.status ?? 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ ...err.extra, error: status >= 500 ? 'Beklenmeyen bir hata oluştu' : err.message });
+}
+
+// İş günü 05:00'te döner: gece 01:30'daki satış önceki güne yazılır.
+export const BUSINESS_DAY_SQL = `((now() at time zone 'Europe/Istanbul') - interval '5 hours')::date`;

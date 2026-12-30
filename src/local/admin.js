@@ -1,0 +1,183 @@
+import { HttpError, withTx } from '../shared/util.js';
+import { uuid, optUuid, int, text, audit, getSettings, DEFAULT_SETTINGS } from './lib.js';
+import { PERMISSIONS, need, ownerOnly, hashPin } from './auth.js';
+import { queuePrint } from './printing.js';
+
+function parseOptions(groups) {
+  if (!Array.isArray(groups) || groups.length > 10) throw new HttpError(400, 'Geçersiz seçenekler');
+  return groups.map((g) => {
+    if (!Array.isArray(g?.choices) || !g.choices.length || g.choices.length > 30) throw new HttpError(400, 'Her seçenek grubunda en az bir seçenek olmalı');
+    return {
+      name: text(g.name, 40, 'seçenek grubu adı'), required: g.required === true, multi: g.multi === true,
+      choices: g.choices.map((c) => ({ name: text(c?.name, 40, 'seçenek adı'), price: int(c.price, 0, 10_000_000, 'seçenek fiyatı') })),
+    };
+  });
+}
+const uniqueName = (message) => (err) => { throw err.code === '23505' ? new HttpError(409, message) : err; };
+const mustExist = (r, what) => { if (!r.rows[0]) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
+
+export function mountAdmin(app, db) {
+  // Menü --------------------------------------------------------------------
+  app.get('/api/menu', async (req, res) => {
+    const [categories, products] = await Promise.all([
+      db.query('select id, name, printer_id from categories order by sort, name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options from products order by name'),
+    ]);
+    res.json({ categories: categories.rows, products: products.rows });
+  });
+  const printerExists = async (id) => { if (id && !(await db.query('select 1 from printers where id = $1', [id])).rowCount) throw new HttpError(400, 'Yazıcı bulunamadı'); return id; };
+  app.post('/api/categories', need('menu'), async (req, res) => {
+    res.status(201).json((await db.query(
+      'insert into categories(name, printer_id, sort) values ($1, $2, (select coalesce(max(sort), 0) + 1 from categories)) returning id',
+      [text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id))])).rows[0]);
+  });
+  app.put('/api/categories/:id', need('menu'), async (req, res) => {
+    res.json(mustExist(await db.query('update categories set name = $2, printer_id = $3 where id = $1 returning id',
+      [uuid(req.params.id), text(req.body?.name, 60, 'kategori adı'), await printerExists(optUuid(req.body.printer_id))]), 'Kategori'));
+  });
+  const saveProduct = async (req, id) => {
+    const b = req.body ?? {};
+    const f = [uuid(b.category_id), text(b.name, 80, 'ürün adı'), int(b.price, 0, 10_000_000, 'fiyat'), int(b.vat_rate, 0, 100, 'KDV oranı'),
+      b.active !== false, JSON.stringify(parseOptions(b.options ?? []))];
+    if (!(await db.query('select 1 from categories where id = $1', [f[0]])).rowCount) throw new HttpError(400, 'Kategori bulunamadı');
+    return withTx(db, async (c) => {
+      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options) values ($1, $2, $3, $4, $5, $6) returning *', f)).rows[0];
+      const old = mustExist(await c.query('select price from products where id = $1 for update', [id]), 'Ürün');
+      if (old.price !== f[2]) await audit(c, req, 'price_change', null, { product: f[1], from: old.price, to: f[2] });
+      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6 where id = $7 returning *', [...f, id])).rows[0];
+    });
+  };
+  app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));
+  app.put('/api/products/:id', need('menu'), async (req, res) => res.json(await saveProduct(req, uuid(req.params.id))));
+
+  // Masalar -------------------------------------------------------------------
+  app.post('/api/dining-tables', need('tables'), async (req, res) => {
+    const area = text(req.body?.area, 40, 'salon adı');
+    const count = int(req.body.count, 1, 100, 'masa sayısı');
+    // Salondaki en büyük masa numarasından devam eder.
+    await db.query(
+      `insert into dining_tables(area, name, sort)
+       select $1, (n.last + g)::text, s.last + g from generate_series(1, $2::int) g,
+         (select coalesce(max(case when name ~ '^[0-9]{1,6}$' then name::int end), 0) last from dining_tables where area = $1 and active) n,
+         (select coalesce(max(sort), 0) last from dining_tables) s`, [area, count]);
+    res.status(201).json({ ok: true });
+  });
+  app.put('/api/dining-tables/:id', need('tables'), async (req, res) => {
+    const id = uuid(req.params.id);
+    const area = text(req.body?.area, 40, 'salon adı');
+    const name = text(req.body.name, 20, 'masa adı');
+    const active = req.body.active !== false;
+    await withTx(db, async (c) => {
+      mustExist(await c.query('select id from dining_tables where id = $1 for update', [id]), 'Masa');
+      if (!active && (await c.query(`select 1 from orders where table_id = $1 and status = 'open'`, [id])).rowCount) throw new HttpError(409, 'Masada açık adisyon var');
+      await c.query('update dining_tables set area = $2, name = $3, active = $4 where id = $1', [id, area, name, active]);
+    });
+    res.json({ ok: true });
+  });
+
+  // Personel, rol ve ayarlar (yalnızca sahip) -----------------------------------
+  app.get('/api/admin', ownerOnly, async (req, res) => {
+    const [users, roles, printers, settings] = await Promise.all([
+      db.query('select id, name, role_id, active from users order by active desc, name'),
+      db.query('select id, name, is_owner, permissions, discount_limit from roles order by is_owner desc, name'),
+      db.query('select id, name, host, port, width, active from printers order by name'), getSettings(db),
+    ]);
+    res.json({ users: users.rows, roles: roles.rows, printers: printers.rows, settings, permissions: PERMISSIONS });
+  });
+  const saveUser = async (req, id) => {
+    const b = req.body ?? {};
+    const name = text(b.name, 60, 'ad');
+    const roleId = uuid(b.role_id);
+    const active = b.active !== false;
+    const hash = b.pin || !id ? await hashPin(b.pin) : null;
+    return withTx(db, async (c) => {
+      await c.query('select pg_advisory_xact_lock(727402)');
+      mustExist(await c.query('select id from roles where id = $1', [roleId]), 'Rol');
+      const user = id
+        ? mustExist(await c.query('update users set name = $2, role_id = $3, active = $4 where id = $1 returning id', [id, name, roleId, active]), 'Personel')
+        : (await c.query('insert into users(name, role_id, active) values ($1, $2, $3) returning id', [name, roleId, active])).rows[0];
+      if (!(await c.query('select 1 from users u join roles r on r.id = u.role_id where u.active and r.is_owner')).rowCount) {
+        throw new HttpError(409, 'En az bir aktif işletme sahibi kalmalı');
+      }
+      if (hash) {
+        await c.query(`insert into user_credentials(user_id, pin_hash) values ($1, $2)
+          on conflict (user_id) do update set pin_hash = excluded.pin_hash, failed_count = 0, locked_until = null`, [user.id, hash]);
+      }
+      // PIN değişen veya pasifleşen kişinin açık oturumları kapanır (kendi oturumu hariç).
+      if (id !== req.user.id && (hash || !active)) await c.query('delete from sessions where user_id = $1', [user.id]);
+      await audit(c, req, 'staff_save', null, { name, active, pin_changed: !!hash });
+      return user;
+    }).catch(uniqueName('Bu isimde aktif bir personel var'));
+  };
+  app.post('/api/users', ownerOnly, async (req, res) => res.status(201).json(await saveUser(req)));
+  app.put('/api/users/:id', ownerOnly, async (req, res) => res.json(await saveUser(req, uuid(req.params.id))));
+
+  const saveRole = async (req, id) => {
+    const name = text(req.body?.name, 40, 'rol adı');
+    const limit = int(req.body.discount_limit, 0, 100, 'indirim sınırı');
+    const permissions = {};
+    for (const [key, p] of Object.entries(PERMISSIONS)) {
+      const v = req.body.permissions?.[key] ?? 'deny';
+      if (!['allow', 'deny', ...(p.approvable ? ['approve'] : [])].includes(v)) throw new HttpError(400, `Geçersiz yetki: ${p.label}`);
+      permissions[key] = v;
+    }
+    return withTx(db, async (c) => {
+      const f = [name, JSON.stringify(permissions), limit];
+      const r = id
+        ? await c.query('update roles set name = $1, permissions = $2, discount_limit = $3 where id = $4 and not is_owner returning id', [...f, id])
+        : await c.query('insert into roles(name, permissions, discount_limit) values ($1, $2, $3) returning id', f);
+      if (!r.rows[0]) throw new HttpError(409, 'İşletme sahibi rolü değiştirilemez');
+      await audit(c, req, 'role_save', null, { name, permissions, discount_limit: limit });
+      return r.rows[0];
+    }).catch(uniqueName('Bu isimde bir rol var'));
+  };
+  app.post('/api/roles', ownerOnly, async (req, res) => res.status(201).json(await saveRole(req)));
+  app.put('/api/roles/:id', ownerOnly, async (req, res) => res.json(await saveRole(req, uuid(req.params.id))));
+
+  app.get('/api/settings', async (req, res) => res.json(await getSettings(db)));
+  app.put('/api/settings', ownerOnly, async (req, res) => {
+    const b = { ...(await getSettings(db)), ...req.body };
+    if (!Array.isArray(b.void_reasons) || !b.void_reasons.length || b.void_reasons.length > 12) throw new HttpError(400, 'En az bir iptal sebebi girin');
+    const next = {
+      restaurant_name: text(b.restaurant_name, 80, 'restoran adı'),
+      receipt_footer: text(b.receipt_footer, 120, 'fiş alt yazısı', false),
+      auto_lock_minutes: int(b.auto_lock_minutes, 0, 240, 'otomatik kilit süresi'),
+      require_shift: b.require_shift === true,
+      void_reasons: b.void_reasons.map((r) => text(r, 60, 'iptal sebebi')),
+      kitchen_printer_id: await printerExists(optUuid(b.kitchen_printer_id)),
+      receipt_printer_id: await printerExists(optUuid(b.receipt_printer_id)),
+    };
+    await withTx(db, async (c) => {
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        await c.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [key, JSON.stringify(next[key])]);
+      }
+      await audit(c, req, 'settings_save', null, next);
+    });
+    res.json(next);
+  });
+
+  // Yazıcılar -------------------------------------------------------------------
+  const printerFields = (b = {}) => {
+    const host = text(b.host, 100, 'yazıcı adresi');
+    if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new HttpError(400, 'Yazıcı adresi 192.168.1.50 gibi olmalı');
+    if (![32, 42, 48].includes(b.width)) throw new HttpError(400, 'Geçersiz kağıt genişliği');
+    return [text(b.name, 40, 'yazıcı adı'), host, int(b.port, 1, 65535, 'port'), b.width, b.active !== false];
+  };
+  app.post('/api/printers', ownerOnly, async (req, res) => res.status(201).json((await db.query(
+    'insert into printers(name, host, port, width, active) values ($1, $2, $3, $4, $5) returning id', printerFields(req.body))).rows[0]));
+  app.put('/api/printers/:id', ownerOnly, async (req, res) => res.json(mustExist(await db.query(
+    'update printers set name = $1, host = $2, port = $3, width = $4, active = $5 where id = $6 returning id', [...printerFields(req.body), uuid(req.params.id)]), 'Yazıcı')));
+  app.post('/api/printers/:id/test', ownerOnly, async (req, res) => {
+    const p = mustExist(await db.query('select * from printers where id = $1', [uuid(req.params.id)]), 'Yazıcı');
+    await queuePrint(db, p.id, 'Deneme fişi', [{ t: 'DENEME', big: true, center: true }, { t: p.name, center: true }, { hr: true }, { t: 'ığüşöç İĞÜŞÖÇ', r: '12,50 TL' }]);
+    res.json({ ok: true });
+  });
+  app.post('/api/print-jobs/retry', async (req, res) => {
+    await db.query(`update print_jobs set status = 'pending', created_at = now(), next_try_at = now() where status = 'failed'`);
+    res.json({ ok: true });
+  });
+  app.post('/api/print-jobs/dismiss', async (req, res) => {
+    await db.query(`update print_jobs set status = 'done' where status = 'failed'`);
+    res.json({ ok: true });
+  });
+}

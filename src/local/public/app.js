@@ -1,0 +1,117 @@
+import { $, h, clock, guard, dialog, field, pinPad, api, can, state } from './core.js';
+import * as orders from './orders.js';
+import * as cash from './cash.js';
+import * as admin from './admin.js';
+
+const main = $('#main');
+const VIEWS = {
+  tables: { label: 'Masalar', load: orders.load, render: orders.render, ok: () => true },
+  kitchen: { label: 'Mutfak', load: () => api('/kitchen'), render: orders.renderKitchen, ok: () => true },
+  cash: { label: 'Kasa', load: cash.load, render: cash.render, ok: () => can('payment') },
+  menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
+  report: { label: 'Gün Sonu', ok: () => can('reports') },
+  settings: { label: 'Ayarlar', load: admin.loadSettings, render: admin.renderSettings, ok: () => state.user.is_owner || can('tables') },
+};
+let view = null;
+let lastData = '';
+let generation = 0;
+
+function go(next) {
+  view = next;
+  orders.openOrder(null);
+  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v.ok()).map(([k, v]) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, v.label)));
+  main.replaceChildren();
+  ui.reload();
+}
+const ui = {
+  // Veri değişmediyse ekran yeniden çizilmez; dokunma ve yazma bölünmez.
+  show(data, force) {
+    generation++;
+    const key = JSON.stringify(data) + (view === 'kitchen' ? Math.floor(Date.now() / 60000) : '');
+    if (key === lastData && !force) return;
+    lastData = key;
+    const scroll = ['.lines', '.products'].map((s) => $(s)?.scrollTop ?? 0);
+    main.replaceChildren(...VIEWS[view].render(data, ui));
+    ['.lines', '.products'].forEach((s, i) => { if ($(s)) $(s).scrollTop = scroll[i]; });
+  },
+  reload() { lastData = ''; generation++; return refresh(); },
+};
+const refresh = guard(async () => {
+  if (!state.user || !view) return;
+  const g = generation;
+  if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); return; }
+  const data = await VIEWS[view].load();
+  if (g === generation && state.user) ui.show(data); // bu arada ekran değiştiyse eski veri atılır
+});
+
+// Giriş -------------------------------------------------------------------------
+async function showLogin() {
+  generation++;
+  state.user = null; view = null; lastData = '';
+  document.querySelectorAll('dialog').forEach((d) => d.close());
+  document.body.classList.add('locked');
+  const s = await api('/session');
+  if (s.user) return enter(s.user);
+  if (!s.users.length) return main.replaceChildren(setupForm());
+  const pick = (u) => dialog(u.name, (close) => h('div', { class: 'stack' }, pinPad(u.name, async (pin) => {
+    const r = await api('/login', { user_id: u.id, pin });
+    close(); await enter(r.user);
+  }), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
+  main.replaceChildren(h('div', { class: 'login' }, h('h1', {}, s.restaurant_name ?? 'Restoran POS'), h('p', { class: 'muted' }, 'Adınızı seçip PIN girin.'),
+    h('div', { class: 'tables' }, s.users.map((u) => h('button', { class: 'table', onclick: () => pick(u) }, h('b', {}, u.name))))));
+}
+function setupForm() {
+  const f = { restaurant_name: h('input', { required: true, maxlength: 80 }), name: h('input', { required: true, maxlength: 60 }),
+    pin: h('input', { type: 'password', inputmode: 'numeric', required: true, maxlength: 8, autocomplete: 'new-password' }),
+    pin2: h('input', { type: 'password', inputmode: 'numeric', required: true, maxlength: 8, autocomplete: 'new-password' }) };
+  return h('form', { class: 'login panel stack', onsubmit: (e) => { e.preventDefault(); guard(async () => {
+    if (f.pin.value !== f.pin2.value) throw new Error('PIN\'ler aynı değil');
+    await enter((await api('/setup', { restaurant_name: f.restaurant_name.value, name: f.name.value, pin: f.pin.value })).user);
+  })(); } }, h('h1', {}, 'İlk kurulum'), h('p', { class: 'muted' }, 'İşletme sahibinin hesabını oluşturun. Personeli sonra Ayarlar ekranından eklersiniz.'),
+  field('Restoran adı', f.restaurant_name), field('Adınız', f.name), field('PIN (4-8 rakam)', f.pin), field('PIN tekrar', f.pin2), h('button', { class: 'primary' }, 'Kurulumu bitir'));
+}
+async function enter(user) {
+  state.user = user;
+  state.settings = await api('/settings');
+  $('#user').textContent = user.name;
+  document.body.classList.remove('locked');
+  lastActive = Date.now();
+  go('tables');
+  refreshStatus();
+}
+const logout = guard(async () => { await api('/logout', {}); await showLogin(); });
+state.onLogout = guard(showLogin);
+$('#logout').addEventListener('click', logout);
+
+// Kullanılmayan ekran kilitlenir; mutfak ekranı açık kalır.
+let lastActive = Date.now();
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { lastActive = Date.now(); }, true);
+setInterval(() => {
+  const min = state.settings?.auto_lock_minutes;
+  if (state.user && min && view !== 'kitchen' && Date.now() - lastActive > min * 60000) logout();
+}, 5000);
+
+async function refreshStatus() {
+  if (!state.user) return;
+  const el = $('#sync');
+  try {
+    const s = await api('/status');
+    el.className = s.last_error ? 'warn' : '';
+    el.title = s.last_error ?? '';
+    el.textContent = s.last_error ? `Merkeze aktarılamıyor, ${s.pending} kayıt sırada` : s.pending ? `${s.pending} kayıt sırada` : s.last_success_at ? `Merkezle eşit, ${clock(s.last_success_at)}` : 'Henüz aktarım yok';
+    const p = $('#printer');
+    p.hidden = !s.print_problems.length;
+    p.textContent = `Basılamayan fiş: ${s.print_problems.length}`;
+    p.onclick = () => dialog('Basılamayan fişler', (close) => {
+      const run = (path) => guard(async () => { await api(path, {}); close(); refreshStatus(); });
+      return h('div', { class: 'stack' }, h('h2', {}, 'Basılamayan fişler'),
+        s.print_problems.map((j) => h('p', {}, `${j.title}: ${j.printer} (${j.status === 'failed' ? 'zaman aşımı' : `yeniden deneniyor, ${j.last_error}`})`)),
+        h('button', { class: 'primary', onclick: run('/print-jobs/retry') }, 'Tekrar yazdır'), h('button', { onclick: run('/print-jobs/dismiss') }, 'Zaman aşımına uğrayanları kaldır'),
+        h('button', { class: 'quiet', onclick: close }, 'Kapat'));
+    });
+  } catch { el.className = 'warn'; el.textContent = 'Kasa bağlantısı yok'; }
+}
+
+guard(showLogin)();
+setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+setInterval(refreshStatus, 5000);
