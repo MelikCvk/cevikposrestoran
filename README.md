@@ -25,7 +25,18 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 
 ## Merkez sunucu
 
-Boş bir Ubuntu 24.04 sunucu (VPS) ve ona yönlenen bir alan adı gerekir. Depo gizli olduğu için sunucuya önce salt okunur bir GitHub anahtarı (Deploy key) tanımlanır.
+**En kolay yol, GitHub'dan:** Depoda **Settings > Secrets and variables > Actions** ekranına şunları girin, sonra **Actions > Sunucuya kur > Run workflow** deyin. İlk kurulum da güncelleme de aynı düğmedir.
+
+| Ad | Değer |
+| --- | --- |
+| `SUNUCU_IP` | Sunucunun IP adresi |
+| `ALAN_ADI` | `merkez.alanadi.com` (IP adresine yönlenmiş olmalı) |
+| `SUNUCU_SIFRE` | Sunucunun SSH şifresi (veya `SUNUCU_ANAHTARI`: özel SSH anahtarı) |
+| `PANEL_SIFRESI` | Kurucu paneli için seçtiğiniz şifre: en az 12 harf veya rakam |
+
+Kullanıcı `root`, kapı `22` değilse `SUNUCU_KULLANICI` ve `SUNUCU_PORT` da eklenir. `SUNUCU_KIMLIGI` (`ssh-keyscan` çıktısı) yazılırsa yalnız o sunucuya bağlanılır.
+
+**Elle kurulum:** Boş bir Ubuntu 24.04 sunucu (VPS) ve ona yönlenen bir alan adı gerekir. Depo gizli olduğu için sunucuya önce salt okunur bir GitHub anahtarı (Deploy key) tanımlanır.
 
 ```
 git clone git@github.com:MelikCvk/cevikposrestoran.git && cd cevikposrestoran

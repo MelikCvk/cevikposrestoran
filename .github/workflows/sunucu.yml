@@ -1,0 +1,23 @@
+# Merkez sunucuyu kurar veya günceller: Actions > Sunucuya kur > Run workflow
+name: Sunucuya kur
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: sunucu, cancel-in-progress: false }
+jobs:
+  kur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: command -v sshpass >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
+      - run: bash sunucu/gonder.sh
+        env:
+          SUNUCU_IP: ${{ secrets.SUNUCU_IP }}
+          ALAN_ADI: ${{ secrets.ALAN_ADI }}
+          SUNUCU_SIFRE: ${{ secrets.SUNUCU_SIFRE }}
+          PANEL_SIFRESI: ${{ secrets.PANEL_SIFRESI }}
+          SUNUCU_ANAHTARI: ${{ secrets.SUNUCU_ANAHTARI }}
+          SUNUCU_KULLANICI: ${{ secrets.SUNUCU_KULLANICI }}
+          SUNUCU_PORT: ${{ secrets.SUNUCU_PORT }}
+          SUNUCU_KIMLIGI: ${{ secrets.SUNUCU_KIMLIGI }}

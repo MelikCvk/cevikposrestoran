@@ -32,7 +32,7 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw 
 
 echo "3/4 Program kuruluyor (ilk sefer birkaç dakika sürer)"
 if [ ! -f .env ]; then
-  (umask 077; printf 'ALAN_ADI=%s\nDB_SIFRE=%s\nPANEL_SIFRE=%s\nPLATFORM_ANAHTARI=%s\n' "$alan" "$(openssl rand -hex 24)" "$(openssl rand -hex 12)" "$(openssl rand -hex 24)" > .env)
+  (umask 077; printf 'ALAN_ADI=%s\nDB_SIFRE=%s\nPANEL_SIFRE=%s\nPLATFORM_ANAHTARI=%s\n' "$alan" "$(openssl rand -hex 24)" "${PANEL_SIFRESI:-$(openssl rand -hex 12)}" "$(openssl rand -hex 24)" > .env)
 fi
 if ! grep -q '^DENEME_ANAHTARI=' .env; then
   [ -z "$(tail -c1 .env)" ] || echo >> .env
