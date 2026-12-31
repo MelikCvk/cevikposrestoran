@@ -41,24 +41,45 @@ const groups = (list) => list.map(([label, keys]) => [label, allowed(keys)]).fil
 const hasOffice = () => locked() || groups(OFFICE).length > 0;
 const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
-const tile = (k) => h('button', { class: 'kart', onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, VIEWS[k].label), badge(counts[k]));
+// Ekranların rengi ve bir satırlık açıklaması; başlıklarda, menü kutularında ve Ana Sayfa'da aynıdır.
+const LOOK = { tables: ['turuncu', 'Masaya dokunun, siparişi girin.'], takeaway: ['mavi', 'Tezgâhtan verilen siparişler.'], delivery: ['yesil', 'Paketler, kuryeler ve yol durumu.'], kitchen: ['kirmizi', 'Hazırlanacak ürünler.'], cash: ['yesil', 'Kasa açma, kapama ve para hareketleri.'], reservations: ['mor', 'Masa ayırma ve bekleyen misafirler.'], customers: ['mavi', 'Müşteri kaydı, puan ve veresiye.'], mine: ['mor', 'Vardiya ve mesai saatleriniz.'],
+  menu: ['turuncu', 'Ürünler, fiyatlar ve kampanyalar.'], stock: ['mavi', 'Malzeme, depo ve sayım.'], office: ['yesil', 'Alış faturaları, tedarikçiler ve giderler.'], staff: ['mor', 'Vardiya, mesai ve bordro.'], report: ['turuncu', 'Günün satışı ve kasa durumu.'], analysis: ['mavi', 'Tarih aralığına göre satışlar.'],
+  general: ['gri', 'Restoran bilgileri ve çalışma ayarları.'], people: ['mor', 'Kim neyi yapabilir.'], layout: ['turuncu', 'Masa düzeni ve garson tabletleri.'], printers: ['mavi', 'Mutfak ve hesap yazıcıları.'], links: ['yesil', 'Yazarkasa, e-Fatura ve kurye.'], backup: ['gri', 'Yedekler ve program sürümü.'], license: ['turuncu', 'Lisans süresi ve cihazlar.'], back: ['gri', ''] };
+const box = (k) => h('span', { class: `kutu ${LOOK[k]?.[0] ?? 'gri'}` }, icon(ICONS[k] ?? k));
+const tile = (k, sub = LOOK[k]?.[1]) => h('button', { class: 'kart', 'aria-label': VIEWS[k].label, onclick: () => go(k) }, box(k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, sub)), badge(counts[k]));
+// Ekran başlığına renkli simge ve açıklama ekler.
+function dress() {
+  const t = main.querySelector('h1'); if (!t || !LOOK[view] || view === 'back' || orders.isOpen() || t.closest('.ekran-bas')) return;
+  const w = h('div', { class: 'ekran-bas' }); t.replaceWith(w); w.append(box(view), h('div', {}, t, h('p', {}, LOOK[view][1])));
+}
 VIEWS.home = {
   label: 'Ana Sayfa', ok: () => state.user?.device_kind !== 'kitchen',
-  load: async () => { const [t, today] = await Promise.all([api('/tables'), can('reports') ? api('/reports/today') : null]); return { ...t, today, counts }; },
+  load: async () => { const [t, today] = await Promise.all([api('/tables'), can('reports') ? api('/reports/today') : null]); return { ...t, today, counts, minute: Math.floor(Date.now() / 60000) }; },
   render({ tables, takeaway, today }) {
-    const open = [...tables.filter((t) => t.order_id), ...takeaway]; const fact = (label, value) => h('div', {}, h('span', { class: 'muted' }, label), h('b', {}, value));
-    const area = (name, text, ic, n, onclick, lock) => h('button', { class: 'alan-dugme', 'aria-label': name, onclick }, icon(ic), h('span', {}, h('b', {}, name), h('span', {}, text)), lock ? h('span', { class: 'kilit' }, icon('shield'), 'PIN ister') : null, badge(n));
+    const busy = tables.filter((t) => t.order_id); const open = [...busy, ...takeaway].sort((a, b) => new Date(a.opened_at) - new Date(b.opened_at)); const now = new Date();
+    const fact = (tone, ic, label, value, note) => h('div', { class: 'bilgi' }, h('span', { class: `kutu yuvarlak ${tone}` }, icon(ic)), h('div', {}, h('span', {}, label), h('b', { class: 'num' }, value), note ? h('small', {}, note) : null));
+    const live = { tables: `${busy.length} / ${tables.length} dolu`, takeaway: `${takeaway.filter((t) => t.type !== 'delivery').length} açık`, delivery: `${takeaway.filter((t) => t.type === 'delivery').length} açık`, kitchen: 'Siparişler', cash: 'Aç, kapat', reservations: 'Masa ayır', customers: 'Kayıt, puan', mine: 'Mesai' };
+    const mine = locked() ? groups(OFFICE).flatMap(([, k]) => k) : allowed(OFFICE.flatMap(([, k]) => k)); const shown = ['menu', 'stock', 'report', 'staff', 'analysis', 'general'].filter((k) => mine.includes(k));
     return [h('div', { class: 'ana' },
-      h('div', { class: 'spread wrap' }, h('div', {}, h('h1', {}, `Merhaba, ${state.user.name}`), h('span', { class: 'muted' }, new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-        h('div', { class: 'durum' }, today ? fact('Bugünkü tahsilat', tl(today.total)) : null, fact('Dolu masa', `${tables.filter((t) => t.order_id).length} / ${tables.length}`), fact('Açık hesap', tl(open.reduce((n, t) => n + t.due, 0))))),
-      h('div', { class: 'iki-alan' }, area('Satış', 'Masa, al götür, paket servis, mutfak ve kasa', 'cash', sum(SALES[0][1]), () => go('tables')),
-        hasOffice() ? area('Arka Ofis', 'Menü, stok, personel, raporlar ve ayarlar', 'office', sum(OFFICE.flatMap(([, k]) => k)), () => go('back'), locked()) : null))];
+      h('div', { class: 'spread' }, h('div', {}, h('h1', {}, `Merhaba, ${state.user.name}`), h('span', { class: 'muted' }, now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }))), h('b', { class: 'saat num' }, now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }))),
+      h('div', { class: 'bilgiler' }, today ? fact('yesil', 'cash', 'Bugünkü tahsilat', tl(today.total), `Geçen hafta bu saatte ${tl(today.last_week)}`) : null,
+        fact('turuncu', 'tables', 'Dolu masa', `${busy.length} / ${tables.length}`, tables.length ? `Doluluk %${Math.round((busy.length / tables.length) * 100)}` : null), fact('mavi', 'office', 'Açık hesap', tl(open.reduce((n, t) => n + t.due, 0)), `${open.length} adisyon`),
+        fact('mor', 'report', 'Hesap bekleyen', String(open.filter((t) => t.billed).length), open.some((t) => t.unsent) ? `${open.filter((t) => t.unsent).length} adisyon mutfağa gitmedi` : 'Mutfağa gitmeyen yok')),
+      h('div', { class: 'iki-alan' },
+        h('section', { class: 'alan-kart satis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Satış', onclick: () => go('tables') }, icon('cash'), h('span', {}, h('b', {}, 'Satış'), h('span', {}, 'Masa, al götür, paket servis')), h('i', {}, 'Satışa gir')),
+          h('div', { class: 'kisayol' }, allowed(SALES[0][1]).map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, live[k])), badge(counts[k]))))),
+        hasOffice() ? h('section', { class: 'alan-kart ofis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Arka Ofis', onclick: () => go('back') }, icon('shield'), h('span', {}, h('b', {}, 'Arka Ofis'), h('span', {}, locked() ? 'Yetkili PIN’i ile açılır' : 'Yönetim ekranları'))),
+          shown.length ? h('div', { class: 'kisayol' }, shown.map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('b', {}, { general: 'Ayarlar', analysis: 'Raporlar' }[k] ?? VIEWS[k].label)))) : null) : null),
+      h('section', { class: 'panel acik' }, h('div', { class: 'spread' }, h('h2', {}, 'Açık hesaplar'), h('span', { class: 'muted' }, open.length > 8 ? `En eski 8 / ${open.length}` : 'En eskisi başta')),
+        open.length ? h('div', { class: 'acik-liste' }, open.slice(0, 8).map((t) => h('button', { onclick: () => (t.id ? go('tables', t) : go(t.type === 'delivery' ? 'delivery' : 'takeaway', { orderId: t.order_id, name: t.name })) },
+          h('span', { class: `kutu ${t.id ? 'turuncu' : t.type === 'delivery' ? 'yesil' : 'mavi'}` }, icon(t.id ? 'tables' : t.type === 'delivery' ? 'delivery' : 'shop')), h('span', {}, h('b', {}, t.id ? `${t.area} ${t.name}` : t.name), h('span', {}, `${orders.age(t.opened_at)}${t.billed ? ', hesap istendi' : t.unsent ? ', gönderilmedi' : ''}`)), h('b', { class: 'num' }, tl(t.due)))))
+          : h('p', { class: 'muted' }, 'Açık hesap yok. Satışa girip masaya dokunun.')))];
   },
 };
 VIEWS.back = {
   label: 'Arka Ofis', ok: () => state.user?.device_kind !== 'kitchen', load: async () => ({ counts }),
-  render: () => [h('div', { class: 'ana' }, h('div', {}, h('h1', {}, 'Arka Ofis'), h('span', { class: 'muted' }, state.office ? `${state.user.name} olarak açık. Satışa dönünce kilitlenir.` : '')),
-    groups(OFFICE).map(([label, keys]) => h('section', {}, h('h2', {}, label), h('div', { class: 'kartlar buyuk' }, keys.map(tile)))))],
+  render: () => [h('div', { class: 'ana' }, h('div', { class: 'ekran-bas' }, h('span', { class: 'kutu koyu' }, icon('shield')), h('div', {}, h('h1', {}, 'Arka Ofis'), h('p', {}, state.office ? `${state.user.name} olarak açık. Satışa dönünce kilitlenir.` : 'Yönetim ekranları'))),
+    groups(OFFICE).map(([label, keys]) => h('section', {}, h('h2', {}, label), h('div', { class: 'kartlar buyuk' }, keys.map((k) => tile(k))))))],
 };
 let last = {};
 let view = null;
@@ -102,7 +123,7 @@ const ui = {
     if (key === lastData && !force) return;
     lastData = key;
     const scroll = ['.lines', '.products'].map((s) => $(s)?.scrollTop ?? 0);
-    main.replaceChildren(...(orders.isOpen() ? orders : VIEWS[view]).render(data, ui));
+    main.replaceChildren(...(orders.isOpen() ? orders : VIEWS[view]).render(data, ui)); dress();
     ['.lines', '.products'].forEach((s, i) => { if ($(s)) $(s).scrollTop = scroll[i]; });
   },
   openOrder(t) { go(['takeaway', 'delivery'].includes(view) ? view : 'tables', t); }, // adisyon kapanınca açıldığı ekrana dönülür
@@ -112,8 +133,8 @@ const ui = {
 const refresh = guard(async () => {
   if (!state.user || !view) return;
   const g = generation;
-  if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); return; }
-  if (view === 'analysis') { if (!main.children.length) await modules.loadAnalysis(main, () => g === generation); return; }
+  if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); if (g === generation) dress(); return; }
+  if (view === 'analysis') { if (!main.children.length) await modules.loadAnalysis(main, () => g === generation); if (g === generation) dress(); return; }
   const data = await (orders.isOpen() ? orders : VIEWS[view]).load();
   if (g === generation && state.user) ui.show(data); // bu arada ekran değiştiyse eski veri atılır
 });

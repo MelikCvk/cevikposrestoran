@@ -31,7 +31,7 @@ const noteField = (input) => {
   input.addEventListener('input', mark); mark();
   return [field('Not', input), row];
 };
-const age = (d) => { const m = Math.max(0, Math.floor((Date.now() - new Date(d)) / 60000)); return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${m % 60} dk`; };
+export const age = (d) => { const m = Math.max(0, Math.floor((Date.now() - new Date(d)) / 60000)); return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${m % 60} dk`; };
 export const isOpen = () => !!table;
 
 export async function load() {
@@ -64,7 +64,7 @@ export const render = (data, ui) => (table ? renderOrder(data, ui) : renderTable
 // Al götür: açık adisyonlar ve yeni sipariş.
 export function renderTakeaway({ takeaway }, ui) {
   scan = null; const list = takeaway.filter((t) => t.type !== 'delivery'); const flag = (t) => (t.unsent ? h('span', { class: 'unsent' }, 'Gönderilmedi') : t.billed ? h('span', { class: 'unsent istendi' }, 'Hesap istendi') : null);
-  return [h('section', {}, h('h2', {}, 'Al götür ', h('span', { class: 'muted' }, `${list.length} açık`)), h('div', { class: 'tables' },
+  return [h('div', { class: 'spread head' }, h('h1', {}, 'Al Götür'), h('div', { class: 'row' }, h('span', { class: 'durum-cip dolu' }, 'Açık', h('b', {}, String(list.length))))), h('section', {}, h('div', { class: 'tables' },
     can('order') ? h('button', { class: 'table', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni al götür')) : null,
     list.map((t) => h('button', { class: `table busy${t.billed ? ' billed' : ''}`, onclick: () => ui.openOrder({ orderId: t.order_id, name: t.name }) }, h('div', { class: 'ust' }, h('b', {}, t.name), h('span', { class: 'muted' }, age(t.opened_at))), flag(t) ?? h('span', { class: 'muted' }, `Adisyon ${t.order_no}`), h('span', { class: 'num' }, tl(t.due))))))];
 }
@@ -84,7 +84,10 @@ function renderTables({ tables }, ui) {
   const billed = h('span', { class: 'unsent istendi' }, 'Hesap istendi');
   const card = (name, due, busy, onclick, r, t = {}) => h('button', { class: `table${busy ? ' busy' : r ? ' reserved' : ''}${t.billed ? ' billed' : ''}`, onclick }, h('div', { class: 'ust' }, h('b', {}, name), busy ? h('span', { class: 'muted' }, age(t.opened_at)) : null), t.unsent ? unsent.cloneNode(true) : t.billed ? billed.cloneNode(true) : null,
     busy ? h('span', { class: 'num' }, tl(due)) : h('span', { class: 'muted' }, r ? `${clock(r.at)} ${r.name}, ${r.party} kişi` : 'Boş'));
+  const n = { dolu: tables.filter((t) => t.order_id && !t.billed).length, istendi: tables.filter((t) => t.billed).length, rezerve: tables.filter((t) => !t.order_id && t.reservation).length };
+  const chip = (cls, label, x) => h('span', { class: `durum-cip ${cls}` }, label, h('b', {}, String(x)));
   return [
+    h('div', { class: 'spread wrap head' }, h('h1', {}, 'Masalar'), h('div', { class: 'row wrap' }, chip('bos', 'Boş', tables.filter((t) => !t.order_id && !t.reservation).length), chip('dolu', 'Dolu', n.dolu), chip('istendi', 'Hesap istendi', n.istendi), chip('rezerve', 'Rezerve', n.rezerve))),
     ...[...areas].map(([area, list]) => h('section', {},
       h('h2', {}, area, ' ', h('span', { class: 'muted' }, `${list.filter((t) => t.order_id).length}/${list.length} dolu`)),
       h('div', { class: 'tables' }, list.map((t) => card(t.name, t.due, t.order_id, open(t), t.reservation, t))))),
@@ -253,12 +256,13 @@ function renderOrder({ order, menu }, ui) {
   const free = order && due === 0 && items.some((i) => i.status !== 'void');
 
   const search = h('input', { id: 'search', type: 'search', placeholder: 'Ürün ara veya barkod okut', 'aria-label': 'Ürün ara', autocomplete: 'off', value: query });
+  const tone = (id) => { const i = menu.categories.findIndex((c) => c.id === id); return i < 0 ? 0 : (i % 7) + 1; }; // her kategorinin rengi sabittir
   const grid = h('div', { class: 'products' });
   const fill = () => {
     const q = query.trim().toLocaleLowerCase('tr');
     const list = products.filter((p) => (q ? p.name.toLocaleLowerCase('tr').includes(q) || p.barcode?.toLowerCase() === q : p.category_id === category));
     if (!q && category === 'top') list.push(...top);
-    grid.replaceChildren(...list.map((p) => h('button', { class: p.sold_out && 'out', disabled: !can('order') || (p.sold_out && !soldOutMode), onclick: () => choose(p) }, h('span', {}, p.name),
+    grid.replaceChildren(...list.map((p) => h('button', { class: `renk-${tone(p.category_id)}${p.sold_out ? ' out' : ''}`, disabled: !can('order') || (p.sold_out && !soldOutMode), onclick: () => choose(p) }, h('span', {}, p.name),
       h('span', { class: 'num muted' }, p.sold_out ? 'Tükendi' : `${tl(priceOf(p))}${p.unit === 'kg' ? ' / kg' : ''}`, p.options.length ? ' +' : '', p.remaining !== null && !p.sold_out ? h('b', { class: 'bad' }, ` ${p.remaining} kaldı`) : null))),
     ...(list.length ? [] : [h('p', { class: 'muted' }, 'Ürün bulunamadı.')]));
     return list;
@@ -288,6 +292,7 @@ function renderOrder({ order, menu }, ui) {
   return [h('div', { class: 'order' },
     h('section', { class: 'menu' },
       search, h('div', { class: 'cats' }, cats.map((c) => h('button', {
+        class: `renk-${tone(c.id)}`,
         'aria-pressed': String(c.id === category), onclick: () => { category = c.id; query = ''; ui.show({ order, menu }, true); },
       }, c.name)), can('order') ? h('button', { class: 'quiet', 'aria-pressed': String(soldOutMode), onclick: () => { soldOutMode = !soldOutMode; ui.show({ order, menu }, true); } }, soldOutMode ? 'Tükendi: ürüne dokunun' : 'Tükendi işaretle') : null),
       grid),
