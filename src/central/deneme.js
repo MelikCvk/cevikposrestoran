@@ -31,8 +31,9 @@ export function mountDownload(app, db) {
     await send(db, req, res, r);
   });
 }
-export function mountDemo(app, db, { url = '', secret = '' } = {}) {
+export function mountDemo(app, db, demo = {}) {
   app.get('/api/panel/demo', async (req, res) => {
+    const { url, secret } = demo; // önizlemede adres sonradan belli olur
     if (!url || !secret) return res.json({ ready: false });
     // Tableti de bağlamak için aynı bağlantı karekod olarak verilir.
     const link = `${url}/giris?b=${makeTicket(secret, 'giris', 10 * 60_000)}`; res.json({ ready: true, link, qr: await QRCode.toDataURL(link, { margin: 1, width: 240 }) });
