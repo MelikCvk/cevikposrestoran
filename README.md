@@ -25,7 +25,9 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 
 ## Merkez sunucu
 
-**En kolay yol, GitHub'dan:** Depoda **Settings > Secrets and variables > Actions** ekranına şunları girin, sonra **Actions > Sunucuya kur > Run workflow** deyin. İlk kurulum da güncelleme de aynı düğmedir.
+**Plesk (Windows):** Alan adının **Git** ekranından bu depoyu `main` dalıyla bağlayıp çekin ve site klasörüne dağıtın. **Node.js** ekranında başlangıç dosyası `app.cjs`, kök klasör site klasörü, sürüm 22 veya üstü olsun; **NPM install** deyin. Siteyi açınca kurulum sayfası gelir: kod `App_Data/kurulum-kodu.txt` içindedir, boş bir PostgreSQL veritabanının bağlantı adresi gerekir. Ayarlar ve yedekler `App_Data` klasöründedir, silmeyin. Deneme kasası için `deneme.alanadi.com` aynı siteye takma ad olarak eklenir.
+
+**Ubuntu sunucu, GitHub'dan:** Depoda **Settings > Secrets and variables > Actions** ekranına şunları girin, sonra **Actions > Sunucuya kur > Run workflow** deyin. İlk kurulum da güncelleme de aynı düğmedir.
 
 | Ad | Değer |
 | --- | --- |

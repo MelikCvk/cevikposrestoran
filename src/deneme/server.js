@@ -41,11 +41,15 @@ export function createDemoApp(db, { secret, home = '/' }) {
   app.use(createLocalApp(db));
   return app;
 }
+export function startDemoLoops(db, { secret, url, central }) {
+  printLoop(db); priceLoop(db); if (!central) return;
+  Object.assign(process.env, { LOCAL_DATABASE_URL: url, CENTRAL_URL: central, SYNC_API_KEY: demoApiKey(secret) }); process.env.SYNC_INTERVAL_SEC ||= '15';
+  import('../local/sync-client.js').catch((e) => console.error('Merkez aktarımı başlamadı:', e.message));
+}
 if (process.argv[1] === import.meta.filename) {
-  const { DENEME_ANAHTARI: secret, LOCAL_DATABASE_URL, CENTRAL_URL } = process.env;
+  const { DENEME_ANAHTARI: secret, LOCAL_DATABASE_URL: url, CENTRAL_URL: central } = process.env;
   if (!secret || secret.length < 32) throw new Error('DENEME_ANAHTARI en az 32 karakter olmalı');
-  const db = createPool(LOCAL_DATABASE_URL); await prepareDemo(db);
-  createDemoApp(db, { secret, home: CENTRAL_URL ? `${CENTRAL_URL}/kurucu/` : '/' }).listen(3000, process.env.POS_HOST || '127.0.0.1', (err) => { if (err) throw err; console.log('Deneme kasası hazır'); });
-  printLoop(db); priceLoop(db);
-  if (CENTRAL_URL) { process.env.SYNC_API_KEY = demoApiKey(secret); process.env.SYNC_INTERVAL_SEC ||= '15'; import('../local/sync-client.js').catch((e) => console.error('Merkez aktarımı başlamadı:', e.message)); }
+  const db = createPool(url); await prepareDemo(db);
+  createDemoApp(db, { secret, home: central ? `${central}/kurucu/` : '/' }).listen(3000, process.env.POS_HOST || '127.0.0.1', (err) => { if (err) throw err; console.log('Deneme kasası hazır'); });
+  startDemoLoops(db, { secret, url, central });
 }
