@@ -25,17 +25,18 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 
 ## Merkez sunucu
 
-Docker kurulu bir Linux sunucu ve ona yönlenen bir alan adı gerekir.
+Boş bir Ubuntu 24.04 sunucu (VPS) ve ona yönlenen bir alan adı gerekir. Depo gizli olduğu için sunucuya önce salt okunur bir GitHub anahtarı (Deploy key) tanımlanır.
 
 ```
-git clone https://github.com/MelikCvk/cevikposrestoran && cd cevikposrestoran/sunucu
-cp .env.ornek .env      # alan adını, iki şifreyi ve platform anahtarını yazın
-docker compose up -d --build
+git clone git@github.com:MelikCvk/cevikposrestoran.git && cd cevikposrestoran
+sudo bash sunucu/kur.sh merkez.alanadi.com
 ```
+
+Betik Docker'ı kurar, şifreleri üretip `sunucu/.env` dosyasına yazar ve programı açar.
 
 Panel `https://alan-adı` adresinde açılır (kullanıcı adı serbest, şifre `PANEL_SIFRE`). HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
 Yedekten dönüş: `docker compose exec merkez node scripts/yedek.js geri /yedek/DOSYA --merkez`, ardından `docker compose restart merkez`.
-Güncelleme: `git pull && docker compose up -d --build`. **Önce merkez, sonra şubeler güncellenir.**
+Güncelleme: `git pull && sudo bash sunucu/kur.sh`. **Önce merkez, sonra şubeler güncellenir.**
 
 ## Şubelere güncelleme gönderme
 
