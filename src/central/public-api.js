@@ -163,7 +163,8 @@ export function mountPublicApi(app, db) {
   });
 }
 
-const PEERS = `select distinct r.id, r.name from owner_restaurants a join owners o on o.id = a.owner_id and o.active join owner_restaurants b on b.owner_id = a.owner_id join restaurants r on r.id = b.restaurant_id and r.active where a.restaurant_id = $1 and r.id <> $1 order by r.name`;
+const PEERS = `select r.id, r.name from restaurants r where r.active and r.id <> $1 and (r.company_id = (select company_id from restaurants where id = $1)
+  or exists (select 1 from owner_branches a join owners o on o.id = a.owner_id and o.active join owner_branches b on b.owner_id = a.owner_id where a.restaurant_id = $1 and b.restaurant_id = r.id)) order by r.name`;
 // Şubenin çektiği kutu: yeni siparişler ve merkezden gelen menü değişiklikleri.
 export function mountInbox(sync, db) {
   sync.post('/profile', async (req, res) => {
@@ -180,7 +181,7 @@ export function mountInbox(sync, db) {
       if (gone.length) await db.query('delete from product_images where restaurant_id = $1 and product_id = any($2::uuid[])', [req.restaurant.id, gone]);
     }
     const sub = (await db.query('select paid_until::text from restaurants where id = $1', [req.restaurant.id])).rows[0];
-    // Aynı patrona bağlı şubeler birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
+    // Aynı firmanın veya aynı patronun şubeleri birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
     const peers = (await db.query(PEERS, [req.restaurant.id])).rows;
     res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, missing_images: missing });
   });

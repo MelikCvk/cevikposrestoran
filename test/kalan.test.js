@@ -102,7 +102,7 @@ test('merkezden personel, yetki, yazıcı ve ayar: izin, sahip koruması, PIN gi
   for (const b of [{ name: 'Sahip', pin: '9999' }, { name: 'Yeni', role: ownerRole, pin: '9999' }]) { ok(await staff(b)); await pollInbox(conn()); assert.match((await last()).error, /[Ss]ahi[pb]/); }
   assert.equal((await s.as(null, '/login', { user_id: s.ids.sahip, pin: '1111' })).status, 200);
   // Yetkiler: başka şubenin rolleri; sahip rolü değişmez, bilinmeyen yetki düşer.
-  const src = await addRestaurant(s.central, 'Kaynak');
+  const src = await addRestaurant(s.central, 'Kaynak', (await one(s.central, 'select company_id from restaurants where id = $1', [s.branchId])).company_id);
   {
     for (const [n, own, perms] of [['Barmen', false, { payment: 'allow', uydurma: 'allow' }], [ownerRole, false, {}]]) await s.central.query('insert into roles(restaurant_id, id, version, name, is_owner, permissions, discount_limit) values ($1, gen_random_uuid(), 1, $2, $3, $4, 7)', [src.id, n, own, JSON.stringify(perms)]);
     ok(await s.panel('/push/roles', { from: src.id, restaurant_ids: to })); await pollInbox(conn()); assert.equal((await last()).error, null);

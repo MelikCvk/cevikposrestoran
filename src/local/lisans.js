@@ -51,7 +51,7 @@ export function mountLicense(app, db, { link = viaLauncher, central = CENTRAL } 
   });
   app.get('/api/license', ownerOnly, async (req, res) => {
     const s = await getSettings(db);
-    res.json({ ...(await licenseState(db, s, central)), paid_until: s.paid_until ?? null, restaurant: s.license?.restaurant ?? null, address: s.license?.url ?? (s.public_url ? new URL(s.public_url).origin : null), can_activate: link.ready(), needs_address: !central });
+    res.json({ ...(await licenseState(db, s, central)), paid_until: s.paid_until ?? null, restaurant: s.license?.restaurant ?? null, company: s.license?.company ?? null, address: s.license?.url ?? (s.public_url ? new URL(s.public_url).origin : null), can_activate: link.ready(), needs_address: !central });
   });
   let last = null; // yanıt gelmezse aynı kod aynı anahtarla yeniden denenir
   app.post('/api/license/activate', ownerOnly, async (req, res) => {
@@ -65,7 +65,7 @@ export function mountLicense(app, db, { link = viaLauncher, central = CENTRAL } 
     if (!r.ok || typeof data?.restaurant !== 'string') throw new HttpError(r.status >= 400 && r.status < 500 && data?.error ? 400 : 502, data?.error ?? 'Bu adreste ÇevikPOS merkezi bulunamadı');
     await link.save({ central_url: url, api_key: key });
     const put = (k, v) => db.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [k, JSON.stringify(v)]);
-    await put('license', { url, restaurant: data.restaurant, at: new Date().toISOString() });
+    await put('license', { url, restaurant: data.restaurant, company: typeof data.company === 'string' ? data.company : null, at: new Date().toISOString() });
     await put('paid_until', data.paid_until ?? null);
     await audit(db, req, 'settings_save', null, { name: `Aktivasyon: ${data.restaurant}` });
     last = null;

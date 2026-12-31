@@ -1,7 +1,7 @@
 # Restorana kurulum listesi
 
 Gitmeden önce:
-- [ ] Merkez panelinde şube açıldı, aktivasyon kodu alındı
+- [ ] Merkez panelinde firma ve şube açıldı, aktivasyon kodu alındı
 - [ ] Menü Excel tablosu hazır: Kategori, Ürün, Fiyat, KDV, Açıklama
 - [ ] Abonelik ücreti ve ödenen son gün girildi (**Abonelikler**)
 - [ ] Sahibi için hesap açıldı (**Patronlar**)

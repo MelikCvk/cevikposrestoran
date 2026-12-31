@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { companyScope, ownBranches, mountCompanies } from './firma.js';
 import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
 import { createPanelUsers, mountPanelUsers } from './kullanici.js';
@@ -41,11 +42,13 @@ function slugOf(name) {
   const base = name.toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => map[c]).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
   return `${base || 'sube'}-${randomBytes(3).toString('hex')}`;
 }
-export async function addRestaurant(db, name) {
+// Firma verilmezse şubenin adıyla yeni firma açılır.
+export async function addRestaurant(db, name, companyId = null) {
   const apiKey = `rp_${randomBytes(32).toString('base64url')}`;
   const { rows } = await db.query(
-    'insert into restaurants(name, api_key_hash, slug) values ($1, $2, $3) returning id', [name, sha256(apiKey).toString('hex'), slugOf(name)]);
-  return { id: rows[0].id, apiKey };
+    `with firma as (insert into companies(name) select $1 where $4::uuid is null returning id)
+     insert into restaurants(name, api_key_hash, slug, company_id) values ($1, $2, $3, coalesce($4::uuid, (select id from firma))) returning id, company_id`, [name, sha256(apiKey).toString('hex'), slugOf(name), companyId]);
+  return { id: rows[0].id, company_id: rows[0].company_id, apiKey };
 }
 
 export function createCentralApp(db, { panelPassword, platforms = createPlatforms(db) }) {
@@ -137,12 +140,13 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
 
+  app.use('/api/panel', companyScope);
   app.get('/api/panel/summary', async (req, res) => {
     const day = req.query.day || (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');
     const [restaurants, products] = await Promise.all([
       db.query(
-        `select r.id, r.name, r.app_version, r.update_error,
+        `select r.id, r.name, (select name from companies where id = r.company_id) company, r.app_version, r.update_error,
            (select count(*)::int from ingredients g where g.restaurant_id = r.id and g.active and g.min_stock > 0 and g.stock <= g.min_stock) low_stock, r.last_seen_at, coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale,
            coalesce(sum(p.amount), 0)::float8 total,
            coalesce(sum(p.amount) filter (where p.method = 'cash'), 0)::float8 cash,
@@ -154,12 +158,12 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
            (select sum(counted_cash - expected_cash)::float8 from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff,
            (select coalesce(sum(p2.amount), 0)::float8 / 4 from payments p2 where p2.restaurant_id = r.id and p2.business_day in ($1::date - 7, $1::date - 14, $1::date - 21, $1::date - 28)) avg_total, $1::date < ${BUSINESS_DAY_SQL} day_over
          from restaurants r left join payments p on p.restaurant_id = r.id and p.business_day = $1
-         where r.active group by r.id order by total desc, r.name`, [day]),
+         where r.active and ($2::uuid is null or r.company_id = $2) group by r.id order by total desc, r.name`, [day, req.company]),
       db.query(
         `select i.product_name name, sum(i.qty)::float8 qty, sum(i.qty * i.unit_price)::float8 total
          from order_items i join orders o on o.restaurant_id = i.restaurant_id and o.id = i.order_id
-         where o.business_day = $1 and o.status = 'paid' and i.status = 'active'
-         group by 1 order by total desc limit 10`, [day]),
+         where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and ($2::uuid is null or o.restaurant_id in (select id from restaurants where company_id = $2))
+         group by 1 order by total desc limit 10`, [day, req.company]),
     ]);
     res.json({ day, restaurants: restaurants.rows.map((r) => ({ ...r, alerts: branchAlerts(r) })), products: products.rows });
   });
@@ -169,11 +173,24 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   const branchId = (v) => { if (!UUID.test(v ?? '')) throw new HttpError(400, 'Geçersiz şube'); return v; };
   const json = express.json({ limit: '200kb' });
   app.get('/api/panel/branches', async (req, res) => res.json((await db.query(
-    `select id, name, slug, active, pilot, app_version, update_error, last_seen_at, integration_key_hash is not null has_integration, data_key_hash is not null has_data, profile from restaurants order by active desc, name`)).rows));
-  app.post('/api/panel/branches', json, async (req, res) => res.status(201).json(await addRestaurant(db, text(req.body?.name, 80))));
+    `select r.id, r.name, r.company_id, c.name company, r.slug, r.active, r.pilot, r.app_version, r.update_error, r.last_seen_at, r.integration_key_hash is not null has_integration, r.data_key_hash is not null has_data, r.profile
+     from restaurants r join companies c on c.id = r.company_id where $1::uuid is null or r.company_id = $1 order by r.active desc, c.name, r.name`, [req.company])).rows));
+  app.post('/api/panel/branches', json, async (req, res) => {
+    const name = text(req.body?.name, 80); const company = req.body.company_id ? branchId(req.body.company_id) : null;
+    if (company && !(await db.query('select 1 from companies where id = $1 and active', [company])).rowCount) throw new HttpError(404, 'Firma bulunamadı veya kapalı');
+    res.status(201).json(await addRestaurant(db, name, company));
+  });
   app.put('/api/panel/branches/:id', json, async (req, res) => {
-    const r = await db.query('update restaurants set name = $2, active = $3, pilot = $4 where id = $1', [branchId(req.params.id), text(req.body?.name, 80), req.body.active !== false, req.body.pilot === true]);
-    if (!r.rowCount) throw new HttpError(404, 'Şube bulunamadı');
+    const id = branchId(req.params.id); const f = [id, text(req.body?.name, 80), req.body.active !== false, req.body.pilot === true]; const to = req.body.company_id ? branchId(req.body.company_id) : null;
+    await withTx(db, async (c) => {
+      const old = (await c.query('select company_id from restaurants where id = $1 for update', [id])).rows[0]; if (!old) throw new HttpError(404, 'Şube bulunamadı');
+      await c.query('update restaurants set name = $2, active = $3, pilot = $4 where id = $1', f);
+      if (!to || to === old.company_id) return;
+      if (!(await c.query('select 1 from companies where id = $1 and active', [to])).rowCount) throw new HttpError(404, 'Firma bulunamadı veya kapalı');
+      await c.query('update restaurants set company_id = $2 where id = $1', [id, to]);
+      await c.query('delete from owner_restaurants where restaurant_id = $1', [id]); // eski patron yeni firmanın şubesini görmesin
+      await c.query('update companies set active = false where id = $1 and not exists (select 1 from restaurants where company_id = $1)', [old.company_id]);
+    });
     res.json({ ok: true });
   });
   // Eski anahtar anında geçersiz olur; yeni anahtar yalnızca bu yanıtta görünür.
@@ -187,9 +204,9 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   app.get('/api/panel/menu', async (req, res) => {
     const [products, waiting] = await Promise.all([
-      db.query(`select p.name, json_agg(json_build_object('restaurant_id', r.id, 'restaurant', r.name, 'price', p.price, 'active', p.active) order by r.name) branches
-        from products p join restaurants r on r.id = p.restaurant_id where r.active group by p.name order by p.name`),
-      db.query('select count(*)::int n from commands where done_at is null')]);
+      db.query(`select p.name, c.name company, json_agg(json_build_object('restaurant_id', r.id, 'restaurant', r.name, 'price', p.price, 'active', p.active) order by r.name) branches
+        from products p join restaurants r on r.id = p.restaurant_id join companies c on c.id = r.company_id where r.active and ($1::uuid is null or r.company_id = $1) group by c.id, p.name order by p.name, c.name`, [req.company]),
+      db.query('select count(*)::int n from commands k join restaurants r on r.id = k.restaurant_id where k.done_at is null and ($1::uuid is null or r.company_id = $1)', [req.company])]);
     res.json({ products: products.rows, waiting: waiting.rows[0].n });
   });
   app.post('/api/panel/menu', json, async (req, res) => {
@@ -199,17 +216,17 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
     if (!Array.isArray(req.body.restaurant_ids) || !req.body.restaurant_ids.length) throw new HttpError(400, 'Şube seçin');
     const r = await db.query(`insert into commands(restaurant_id, type, payload)
       select restaurant_id, 'product_update', jsonb_build_object('product_id', id, 'price', $2::int, 'active', $3::boolean) from products where name = $1 and restaurant_id = any($4::uuid[])`,
-    [name, price, active, req.body.restaurant_ids.map(branchId)]);
+    [name, price, active, await ownBranches(db, req, req.body.restaurant_ids)]);
     res.json({ sent: r.rowCount });
   });
   // Yeni ürün menü kopyası olarak gider: şube kategoriyi bulur, yoksa açar. Aynı adlı ürünün üstüne yazılmaz.
-  app.get('/api/panel/categories', async (req, res) => res.json((await db.query('select distinct name from categories order by name')).rows.map((r) => r.name)));
+  app.get('/api/panel/categories', async (req, res) => res.json((await db.query('select distinct k.name from categories k join restaurants r on r.id = k.restaurant_id where $1::uuid is null or r.company_id = $1 order by 1', [req.company])).rows.map((r) => r.name)));
   app.post('/api/panel/products', json, async (req, res) => {
     const b = req.body ?? {}; const name = text(b.name, 80); const category = text(b.category, 60);
     if (!Number.isInteger(b.price) || b.price < 0 || b.price > 10_000_000) throw new HttpError(400, 'Fiyat hatalı');
     if (![0, 1, 10, 20].includes(b.vat_rate)) throw new HttpError(400, 'KDV oranı hatalı');
     if (!Array.isArray(b.restaurant_ids) || !b.restaurant_ids.length) throw new HttpError(400, 'Şube seçin');
-    const ids = [...new Set(b.restaurant_ids.map(branchId))];
+    const ids = await ownBranches(db, req, b.restaurant_ids);
     const has = (await db.query('select r.name from products p join restaurants r on r.id = p.restaurant_id where lower(p.name) = lower($1) and r.id = any($2::uuid[])', [name, ids])).rows.map((r) => r.name);
     if (has.length) throw new HttpError(409, `Bu ürün zaten var: ${has.join(', ')}. Listeden düzenleyin.`);
     const product = { name, price: b.price, vat_rate: b.vat_rate, description: typeof b.description === 'string' ? b.description.trim().slice(0, 300) : '' };
@@ -217,6 +234,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
     res.status(201).json({ sent: r.rowCount });
   });
   platforms.mountPanel(app);
+  mountCompanies(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);
   mountManagement(app, db);

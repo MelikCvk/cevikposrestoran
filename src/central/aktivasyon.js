@@ -21,8 +21,8 @@ export function mountActivation(app, db) {
         await c.query('update activations set used_at = now(), key_hash = $2 where code_hash = $1', [a.code_hash, hash]);
         await c.query('update restaurants set api_key_hash = $2, paid_until = coalesce(paid_until, current_date + $3::int) where id = $1', [a.restaurant_id, hash, a.trial_days]);
       }
-      const r = (await c.query('select name, paid_until::text from restaurants where id = $1', [a.restaurant_id])).rows[0];
-      return { restaurant: r.name, paid_until: r.paid_until };
+      const r = (await c.query('select r.name, c.name company, r.paid_until::text from restaurants r join companies c on c.id = r.company_id where r.id = $1', [a.restaurant_id])).rows[0];
+      return { restaurant: r.name, company: r.company, paid_until: r.paid_until };
     }));
   });
 }

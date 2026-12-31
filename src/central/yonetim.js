@@ -3,6 +3,7 @@ import express from 'express';
 import { randomInt } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
 import { hashPin } from '../shared/pin.js';
+import { ownBranches } from './firma.js';
 import { parseImage, sendImage } from '../shared/image.js';
 
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -14,16 +15,19 @@ export const grade = (score) => (score >= 90 ? 'A' : score >= 75 ? 'B' : score >
 
 export function mountManagement(app, db) {
   const json = express.json({ limit: '500kb' });
-  const ids = (b) => { if (!Array.isArray(b?.restaurant_ids) || !b.restaurant_ids.length) throw new HttpError(400, 'Şube seçin'); return b.restaurant_ids.map(id); };
+  const ids = async (req, mixed) => { const b = req.body; if (!Array.isArray(b?.restaurant_ids) || !b.restaurant_ids.length) throw new HttpError(400, 'Şube seçin'); return ownBranches(db, req, b.restaurant_ids, mixed); };
+  // Kaynak ve hedef aynı firmada olmalı.
+  const fromTo = async (req) => { const from = id(req.body?.from); const to = (await ids(req)).filter((x) => x !== from); if (!to.length) throw new HttpError(400, 'Hedef şube seçin'); await ownBranches(db, req, [from, ...to]); return [from, to]; };
+  const OF = '($1::uuid is null or r.company_id = $1)';
   const send = async (c, to, type, payload) => (await c.query('insert into commands(restaurant_id, type, payload) select id, $2, $3 from restaurants where id = any($1::uuid[]) and active', [to, type, JSON.stringify(payload)])).rowCount;
 
   app.get('/api/panel/sent', async (req, res) => res.json((await db.query(`select c.id, c.type, r.name restaurant, coalesce(c.payload->>'title', nullif(c.payload->>'name', ''), c.payload->>'code', '') title, c.created_at, c.done_at, c.error
-    from commands c join restaurants r on r.id = c.restaurant_id where c.type in ('message', 'campaign', 'voucher', 'menu_copy', 'roles', 'staff', 'printer', 'branch_settings') order by c.created_at desc limit 100`)).rows));
-  app.post('/api/panel/messages', json, async (req, res) => res.json({ sent: await send(db, ids(req.body), 'message', { title: str(req.body.title, 200), body: str(req.body.body, 4000, false) }) }));
+    from commands c join restaurants r on r.id = c.restaurant_id where c.type in ('message', 'campaign', 'voucher', 'menu_copy', 'roles', 'staff', 'printer', 'branch_settings') and ${OF} order by c.created_at desc limit 100`, [req.company])).rows));
+  app.post('/api/panel/messages', json, async (req, res) => res.json({ sent: await send(db, await ids(req, true), 'message', { title: str(req.body.title, 200), body: str(req.body.body, 4000, false) }) }));
   app.post('/api/panel/campaigns', json, async (req, res) => {
     const b = req.body ?? {}; const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 14:30 gibi olmalı'); return v; };
     if (!Array.isArray(b.days) || !b.days.length || b.days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new HttpError(400, 'En az bir gün seçin');
-    res.json({ sent: await send(db, ids(b), 'campaign', { name: str(b.name, 60), percent: num(b.percent, 1, 100, 'indirim'), category: str(b.category, 60, false), days: b.days, start_time: time(b.start_time), end_time: time(b.end_time), active: b.active !== false }) });
+    res.json({ sent: await send(db, await ids(req), 'campaign', { name: str(b.name, 60), percent: num(b.percent, 1, 100, 'indirim'), category: str(b.category, 60, false), days: b.days, start_time: time(b.start_time), end_time: time(b.end_time), active: b.active !== false }) });
   });
   // Aynı kod her şubede açılır. Kullanım hakkı şube başınadır: şubeler birbirinin kullanımını görmez.
   app.post('/api/panel/vouchers', json, async (req, res) => {
@@ -31,23 +35,23 @@ export function mountManagement(app, db) {
     const code = str(b.code, 40, false).toUpperCase() || Array.from({ length: 8 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
     if (b.expires_on && !/^\d{4}-\d{2}-\d{2}$/.test(b.expires_on)) throw new HttpError(400, 'Geçersiz tarih');
     const v = { code, name: str(b.name, 60, false), kind: b.kind, value: num(b.value, 1, b.kind === 'percent' ? 100 : 100_000_000, 'indirim'), min_total: num(b.min_total ?? 0, 0, 100_000_000, 'en az tutar'), max_uses: num(b.max_uses ?? 1, 1, 100_000, 'kullanım hakkı'), expires_on: b.expires_on || null };
-    res.json({ code, sent: await send(db, ids(b), 'voucher', v) });
+    res.json({ code, sent: await send(db, await ids(req), 'voucher', v) });
   });
   // Personel, yetki, yazıcı ve ayar. Şube, Ayarlar > Genel bölümünden izin vermediyse uygulamaz ve hata döner.
-  app.get('/api/panel/push/roles/:id', async (req, res) => res.json((await db.query('select name from roles where restaurant_id = $1 and not is_owner order by name', [id(req.params.id)])).rows));
+  app.get('/api/panel/push/roles/:id', async (req, res) => { const [branch] = await ownBranches(db, req, [req.params.id]); res.json((await db.query('select name from roles where restaurant_id = $1 and not is_owner order by name', [branch])).rows); });
   app.post('/api/panel/push/roles', json, async (req, res) => {
-    const from = id(req.body?.from); const to = ids(req.body).filter((x) => x !== from); if (!to.length) throw new HttpError(400, 'Hedef şube seçin');
+    const [from, to] = await fromTo(req);
     const roles = (await db.query('select name, permissions, discount_limit from roles where restaurant_id = $1 and not is_owner order by name', [from])).rows; if (!roles.length) throw new HttpError(409, 'Kaynak şubede rol yok');
     res.json({ sent: await send(db, to, 'roles', { title: roles.map((r) => r.name).join(', ').slice(0, 200), roles }) });
   });
   app.post('/api/panel/push/staff', json, async (req, res) => {
     const b = req.body ?? {};
-    res.json({ sent: await send(db, ids(b), 'staff', { name: str(b.name, 60), role: str(b.role, 40), active: b.active !== false, is_courier: b.is_courier === true, ...(b.pin && { pin_hash: await hashPin(b.pin) }) }) });
+    res.json({ sent: await send(db, await ids(req), 'staff', { name: str(b.name, 60), role: str(b.role, 40), active: b.active !== false, is_courier: b.is_courier === true, ...(b.pin && { pin_hash: await hashPin(b.pin) }) }) });
   });
   app.post('/api/panel/push/printer', json, async (req, res) => {
     const b = req.body ?? {}; const host = str(b.host, 100); if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new HttpError(400, 'Yazıcı adresi 192.168.1.50 gibi olmalı');
     if (![32, 42, 48].includes(b.width)) throw new HttpError(400, 'Geçersiz kağıt genişliği');
-    res.json({ sent: await send(db, ids(b), 'printer', { name: str(b.name, 40), host, port: num(b.port, 1, 65535, 'port'), width: b.width, active: b.active !== false, per_item: b.per_item === true, kitchen: b.kitchen === true, receipt: b.receipt === true, categories: Array.isArray(b.categories) ? b.categories.slice(0, 50).map((k) => str(k, 60)) : [] }) });
+    res.json({ sent: await send(db, await ids(req), 'printer', { name: str(b.name, 40), host, port: num(b.port, 1, 65535, 'port'), width: b.width, active: b.active !== false, per_item: b.per_item === true, kitchen: b.kitchen === true, receipt: b.receipt === true, categories: Array.isArray(b.categories) ? b.categories.slice(0, 50).map((k) => str(k, 60)) : [] }) });
   });
   app.post('/api/panel/push/settings', json, async (req, res) => {
     const b = req.body ?? {}; const p = {};
@@ -55,10 +59,10 @@ export function mountManagement(app, db) {
     if (Array.isArray(b.void_reasons) && b.void_reasons.length) p.void_reasons = b.void_reasons.slice(0, 12).map((x) => str(x, 60));
     for (const k of ['require_shift', 'ask_guests', 'serve_tracking']) if (typeof b[k] === 'boolean') p[k] = b[k];
     if (!Object.keys(p).length) throw new HttpError(400, 'Değiştirilecek en az bir ayar seçin');
-    res.json({ sent: await send(db, ids(b), 'branch_settings', { title: `${Object.keys(p).length} ayar`, ...p }) });
+    res.json({ sent: await send(db, await ids(req), 'branch_settings', { title: `${Object.keys(p).length} ayar`, ...p }) });
   });
   app.post('/api/panel/menu/copy', json, async (req, res) => {
-    const from = id(req.body?.from); const to = ids(req.body).filter((x) => x !== from); if (!to.length) throw new HttpError(400, 'Hedef şube seçin');
+    const [from, to] = await fromTo(req);
     const [cats, products] = await Promise.all([db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [from]),
       db.query('select id, category_id, name, price, vat_rate, options, name_en, description, description_en, active from products where restaurant_id = $1 order by name', [from])]);
     const names = new Map(products.rows.map((p) => [p.id, p.name]));
@@ -71,7 +75,7 @@ export function mountManagement(app, db) {
   // Denetim -------------------------------------------------------------------------
   app.get('/api/panel/audits', async (req, res) => {
     const [forms, audits] = await Promise.all([db.query('select id, name, items, active from audit_forms order by active desc, name'),
-      db.query(`select a.id, (select coalesce(json_agg(json_build_object('id', f.id, 'item', f.item) order by f.item), '[]') from audit_photos f where f.audit_id = a.id) photos, a.auditor, a.answers, a.score, a.grade, a.note, a.created_at, f.name form, r.name restaurant from audits a join audit_forms f on f.id = a.form_id join restaurants r on r.id = a.restaurant_id order by a.created_at desc limit 200`)]);
+      db.query(`select a.id, (select coalesce(json_agg(json_build_object('id', f.id, 'item', f.item) order by f.item), '[]') from audit_photos f where f.audit_id = a.id) photos, a.auditor, a.answers, a.score, a.grade, a.note, a.created_at, f.name form, r.name restaurant from audits a join audit_forms f on f.id = a.form_id join restaurants r on r.id = a.restaurant_id where ${OF} order by a.created_at desc limit 200`, [req.company])]);
     res.json({ forms: forms.rows, audits: audits.rows });
   });
   const form = (b = {}) => {
@@ -111,11 +115,11 @@ export function mountManagement(app, db) {
 
   app.get('/api/panel/feedback', async (req, res) => {
     const [list, summary] = await Promise.all([
-      db.query('select f.score, f.comment, f.contact, f.created_at, r.name restaurant from feedback f join restaurants r on r.id = f.restaurant_id order by f.created_at desc limit 200'),
-      db.query(`select r.name restaurant, count(*)::int n, round(avg(f.score), 1)::float score from feedback f join restaurants r on r.id = f.restaurant_id where f.created_at > now() - interval '30 days' group by r.id order by score`)]);
+      db.query(`select f.score, f.comment, f.contact, f.created_at, r.name restaurant from feedback f join restaurants r on r.id = f.restaurant_id where ${OF} order by f.created_at desc limit 200`, [req.company]),
+      db.query(`select r.name restaurant, count(*)::int n, round(avg(f.score), 1)::float score from feedback f join restaurants r on r.id = f.restaurant_id where f.created_at > now() - interval '30 days' and ${OF} group by r.id order by score`, [req.company])]);
     res.json({ list: list.rows, summary: summary.rows });
   });
-  app.get('/api/panel/tickets', async (req, res) => res.json((await db.query('select t.id, t.user_name, t.body, t.reply, t.closed_at, t.created_at, r.name restaurant from tickets t join restaurants r on r.id = t.restaurant_id order by t.closed_at is not null, t.created_at desc limit 200')).rows));
+  app.get('/api/panel/tickets', async (req, res) => res.json((await db.query(`select t.id, t.user_name, t.body, t.reply, t.closed_at, t.created_at, r.name restaurant from tickets t join restaurants r on r.id = t.restaurant_id where ${OF} order by t.closed_at is not null, t.created_at desc limit 200`, [req.company])).rows));
   app.post('/api/panel/tickets/:id/reply', json, async (req, res) => {
     const reply = str(req.body?.reply, 4000);
     await withTx(db, async (c) => {
@@ -130,7 +134,7 @@ export function mountManagement(app, db) {
     const m = req.query.month || new Date(Date.now() - 2 * 3600_000).toISOString().slice(0, 7); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new HttpError(400, 'Geçersiz ay');
     const { rows } = await db.query(`select r.id, r.name, r.royalty_percent::float, r.ad_percent::float, coalesce(x.net, 0)::float8 net from restaurants r left join lateral (
         select sum(i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)) * 100 / (100 + i.vat_rate)) net from orders o join order_items i on i.restaurant_id = o.restaurant_id and i.order_id = o.id and i.status = 'active'
-        where o.restaurant_id = r.id and o.status = 'paid' and o.business_day >= $1::date and o.business_day < $1::date + interval '1 month') x on true where r.active order by r.name`, [`${m}-01`]);
+        where o.restaurant_id = r.id and o.status = 'paid' and o.business_day >= $1::date and o.business_day < $1::date + interval '1 month') x on true where r.active and ($2::uuid is null or r.company_id = $2) order by r.name`, [`${m}-01`, req.company]);
     res.json({ month: m, list: rows.map((r) => ({ ...r, royalty: Math.round((r.net * r.royalty_percent) / 100), ad: Math.round((r.net * r.ad_percent) / 100) })) });
   });
   app.put('/api/panel/royalty/:id', json, async (req, res) => {

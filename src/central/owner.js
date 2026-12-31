@@ -52,7 +52,7 @@ export function mountOwner(app, db) {
     const today = (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     const day = req.query.day || today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');
-    const mine = (await db.query('select r.id, r.name, r.last_seen_at, coalesce(r.last_seen_at < now() - interval \'15 minutes\', true) stale from restaurants r join owner_restaurants x on x.restaurant_id = r.id where x.owner_id = $1 and r.active order by r.name', [req.owner.id])).rows;
+    const mine = (await db.query('select r.id, r.name, r.last_seen_at, coalesce(r.last_seen_at < now() - interval \'15 minutes\', true) stale from restaurants r join owner_branches x on x.restaurant_id = r.id where x.owner_id = $1 and r.active order by r.name', [req.owner.id])).rows;
     const ids = mine.map((r) => r.id);
     if (req.query.branch && !ids.includes(req.query.branch)) throw new HttpError(404, 'Şube bulunamadı');
     const scope = req.query.branch ? [req.query.branch] : ids;
@@ -89,13 +89,15 @@ export function mountOwnerAdmin(app, db) {
   const str = (v, max, required = true) => { const s = typeof v === 'string' ? v.trim() : ''; if ((required && !s) || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };
   const num = (v, min, max) => { if (!Number.isInteger(v) || v < min || v > max) throw new HttpError(400, 'Tutar veya süre hatalı'); return v; };
 
-  app.get('/api/panel/owners', async (req, res) => res.json((await db.query(`select o.id, o.username, o.name, o.active, coalesce(array_agg(x.restaurant_id) filter (where x.restaurant_id is not null), '{}') restaurant_ids
-    from owners o left join owner_restaurants x on x.owner_id = o.id group by o.id order by o.active desc, o.name`)).rows));
-  const link = async (c, owner, ids) => {
+  app.get('/api/panel/owners', async (req, res) => res.json((await db.query(`select o.id, o.username, o.name, o.active, array(select restaurant_id from owner_restaurants where owner_id = o.id) restaurant_ids, array(select company_id from owner_companies where owner_id = o.id) company_ids
+    from owners o where $1::uuid is null or exists (select 1 from owner_companies x where x.owner_id = o.id and x.company_id = $1) or exists (select 1 from owner_branches x join restaurants r on r.id = x.restaurant_id where x.owner_id = o.id and r.company_id = $1) order by o.active desc, o.name`, [req.company])).rows));
+  const link = async (c, owner, { ids, companies }) => {
+    await c.query('delete from owner_companies where owner_id = $1', [owner]);
+    await c.query('insert into owner_companies select $1, id from companies where id = any($2::uuid[])', [owner, companies]);
     await c.query('delete from owner_restaurants where owner_id = $1', [owner]);
     await c.query('insert into owner_restaurants select $1, id from restaurants where id = any($2::uuid[])', [owner, ids]);
   };
-  const branches = (b) => { if (!Array.isArray(b?.restaurant_ids) || !b.restaurant_ids.length) throw new HttpError(400, 'Şube seçin'); return b.restaurant_ids.map(id); };
+  const branches = (b) => { const list = (v) => (Array.isArray(v) ? v.map(id) : []); const r = { ids: list(b?.restaurant_ids), companies: list(b?.company_ids) }; if (!r.ids.length && !r.companies.length) throw new HttpError(400, 'Firma veya şube seçin'); return r; };
   app.post('/api/panel/owners', json, async (req, res) => {
     const username = str(req.body?.username, 40).toLowerCase();
     if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw new HttpError(400, 'Kullanıcı adı en az 3 karakter olmalı; harf (Türkçe karaktersiz), rakam, nokta ve tire kullanın');
@@ -131,8 +133,8 @@ export function mountOwnerAdmin(app, db) {
 
   app.get('/api/panel/subscriptions', async (req, res) => {
     const [list, payments] = await Promise.all([
-      db.query(`select id, name, active, contact, monthly_fee, paid_until::text, paid_until - current_date as days_left from restaurants order by active desc, paid_until nulls last, name`),
-      db.query(`select p.created_at, r.name, p.amount, p.months, p.paid_until::text, p.note from subscription_payments p join restaurants r on r.id = p.restaurant_id order by p.created_at desc limit 50`)]);
+      db.query(`select r.id, r.name, r.company_id, c.name company, r.active, r.contact, r.monthly_fee, r.paid_until::text, r.paid_until - current_date as days_left from restaurants r join companies c on c.id = r.company_id where $1::uuid is null or r.company_id = $1 order by r.active desc, r.paid_until nulls last, r.name`, [req.company]),
+      db.query(`select p.created_at, r.name, p.amount, p.months, p.paid_until::text, p.note from subscription_payments p join restaurants r on r.id = p.restaurant_id where $1::uuid is null or r.company_id = $1 order by p.created_at desc limit 50`, [req.company])]);
     res.json({ list: list.rows, payments: payments.rows });
   });
   app.put('/api/panel/subscriptions/:id', json, async (req, res) => {

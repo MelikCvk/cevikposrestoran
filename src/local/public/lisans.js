@@ -16,7 +16,7 @@ export const license = {
     const send = guard(async () => { button.disabled = true; try { const r = await api('/license/activate', { code: code.value }); toast(`${r.restaurant} aktive edildi`); ui.reload(); } finally { button.disabled = false; } });
     const entry = h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); send(); } }, field('Aktivasyon kodu', code), h('p', { class: 'muted' }, 'Kodu satıcınız verir. Tek kullanımlıktır ve 14 gün geçerlidir. Aktivasyon için internet gerekir.'), h('div', {}, button));
     return [h('h1', { class: 'head' }, 'Lisans'),
-      h('section', { class: 'panel' }, h('h2', { class: cls }, title), h('p', {}, text), l.linked ? h('p', { class: 'muted' }, [l.restaurant, l.address?.replace('https://', '')].filter(Boolean).join(', ')) : null),
+      h('section', { class: 'panel' }, h('h2', { class: cls }, title), h('p', {}, text), l.linked ? h('p', { class: 'muted' }, [l.company !== l.restaurant && l.company, l.restaurant, l.address?.replace('https://', '')].filter(Boolean).join(', ')) : null),
       !l.can_activate ? h('section', { class: 'panel' }, h('p', {}, 'Bu kasada kod girmek için son kurulum dosyasını programın üstüne kurun. Verileriniz kalır.'))
         : l.linked ? h('details', { class: 'panel' }, h('summary', {}, 'Yeni kod gir'), entry) : h('section', { class: 'panel' }, h('h2', {}, 'Aktivasyon'), entry)];
   },

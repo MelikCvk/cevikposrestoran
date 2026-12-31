@@ -10,7 +10,7 @@ Tablet, mutfak ekranı, kiosk ──yerel ağ──► kasa            Müşteri
 ## Restorana kurulum (Windows 10/11, 64 bit)
 
 1. GitHub'da **Releases** bölümünden `CevikPOS-Kurulum-x.y.z.exe` dosyasını indirin.
-2. Merkez panelinde **Şubeler > Şube ekle** deyin ve çıkan aktivasyon kodunu kopyalayın (tek kullanımlık, 14 gün geçerli).
+2. Merkez panelinde **Firmalar > Firma ekle** deyin (firma ve ilk şubesi birlikte açılır; sonraki şubeler **Şubeler > Şube ekle** ile eklenir) ve çıkan aktivasyon kodunu kopyalayın (tek kullanımlık, 14 gün geçerli).
 3. Kurulumu çalıştırın, merkez alanlarını boş bırakın. Tablet bağlanacaksa ağ seçeneğini işaretleyin.
 4. Masaüstündeki **CevikPOS Kasa** kısayolunu açın, işletme sahibini oluşturun, **Lisans** ekranına kodu yazın; menü, masa ve personeli girin.
 
@@ -74,7 +74,8 @@ RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastir
 
 ### Satış ve destek için
 
-- **Patron sayfası (`/patron/`):** Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
+- **Firmalar:** Her şube bir firmaya bağlıdır. Soldaki firma seçimi bütün ekranları o firmaya süzer. Fiyat, kampanya, kupon, menü ve ayar gönderimi iki firmaya birden yapılamaz; duyuru yapılabilir. Çok şubeli firma aboneliğini tek seferde ödeyebilir. Firmanın kendi merkez ofisi için **Kullanıcılar** bölümünde firmaya bağlı kullanıcı açılır; kişi yalnız kendi şubelerini görür.
+- **Patron sayfası (`/patron/`):** Patron firmaya bağlanırsa sonradan açılan şubeleri de görür. Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
 - **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Masalar ve tablet** bağlantı kodu kasadadır.
 - **Toplu ve ileri tarihli fiyat değişikliği** Menü ekranında, **müşteri grupları** Müşteriler ekranında, şubelere **yeni ürün** gönderme merkez panelinde Menü ve fiyat altındadır.

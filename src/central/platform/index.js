@@ -149,7 +149,7 @@ export function createPlatforms(db, { key = process.env.PLATFORM_KEY, adapters =
             (select count(*)::int from platform_products x where x.restaurant_id = l.restaurant_id and x.platform = l.platform and x.product_id is null) unmatched,
             (select count(*)::int from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.created_at > now() - interval '1 day') orders,
             (select w.platform_error from web_orders w where w.restaurant_id = l.restaurant_id and w.source = l.platform and w.platform_error is not null and w.created_at > now() - interval '1 day' order by w.created_at desc limit 1) order_error
-          from platform_links l join restaurants r on r.id = l.restaurant_id order by r.name, l.platform`);
+          from platform_links l join restaurants r on r.id = l.restaurant_id where $1::uuid is null or r.company_id = $1 order by r.name, l.platform`, [req.company]);
         res.json({ ready, links: rows, platforms: Object.entries(adapters).map(([id, a]) => ({ id, name: a.name, fields: a.fields, hint: a.hint ?? '', setup: (ready && a.setup?.(getirKey(key))) || [] })) });
       });
       app.put('/api/panel/platforms/:branch/:platform', json, async (req, res) => {

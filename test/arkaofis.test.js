@@ -80,6 +80,8 @@ test('personel: plan, avans, hakediş, zimmet, kontrol listesi', async () => {
 });
 
 test('merkez: duyuru, kampanya, kupon, menü kopyası', async () => {
+  assert.equal((await s.panel('/menu/copy', { from: s.branchId, restaurant_ids: [idB], prices: true })).status, 409, 'başka firmaya menü kopyalanmaz');
+  const { company_id: firm } = await one(s.central, 'select company_id from restaurants where id = $1', [s.branchId]); assert.equal((await s.panel(`/branches/${idB}`, { name: 'B Şubesi', company_id: firm }, 'PUT')).status, 200);
   const to = [idB]; assert.equal((await s.panel('/messages', { restaurant_ids: to, title: 'Duyuru', body: 'Yarın denetim' })).data.sent, 1);
   await s.panel('/campaigns', { restaurant_ids: to, name: 'Öğle', percent: 10, category: 'içecekler', days: [1, 2], start_time: '11:00', end_time: '14:00' });
   await s.panel('/vouchers', { restaurant_ids: to, code: 'merkez5', kind: 'percent', value: 5 });

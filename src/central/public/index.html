@@ -9,6 +9,8 @@
   <style>
     body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100dvh; }
     .yan { position: sticky; top: 0; height: 100dvh; } .yan .logo { padding: 0 6px 8px; }
+    details { display: block; } details summary { cursor: pointer; min-height: 42px; display: list-item; align-content: center; } details .f, details label.row { margin-top: 10px; }
+    #firma { padding: 0 6px 10px; color: #fff; } #firma select { width: 100%; background: #fff; color: var(--ink); }
     main { max-width: 1400px; width: 100%; padding: 24px 28px 60px; }
     h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 8px; } p { margin: 0; }
     textarea { font: inherit; width: 100%; padding: 8px 14px; border: 1px solid var(--field); border-radius: 10px; }
@@ -23,7 +25,7 @@
   </style>
 </head>
 <body>
-  <aside class="yan"><div id="brand"></div><nav id="nav" aria-label="Bölümler"></nav></aside>
+  <aside class="yan"><div id="brand"></div><div id="firma" hidden></div><nav id="nav" aria-label="Bölümler"></nav></aside>
   <main><p id="error" class="stale" role="alert"></p><div id="view"></div></main>
   <script type="module" src="panel.js"></script>
 </body>
