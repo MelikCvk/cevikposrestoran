@@ -78,7 +78,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
     const { days, locked, lock_in: lockIn } = req.user.is_owner ? await licenseState(db, settings, license.central) : { days: null };
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, modules: settings.modules ?? null, license_due: req.user.is_owner && settings.license_due?.days_left <= 3 ? settings.license_due : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

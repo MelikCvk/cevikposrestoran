@@ -86,6 +86,7 @@ export const ownerOnly = (req, res, next) => {
 
 const publicUser = (u) => ({
   id: u.id, name: u.name, role: u.role, is_owner: u.is_owner, discount_limit: u.is_owner ? 100 : u.discount_limit,
+  device_kind: u.device_kind ?? null,
   permissions: Object.fromEntries(Object.keys(PERMISSIONS).map((k) => [k, levelOf(u, k)])),
 });
 const tokenOf = (req) => /(?:^|;\s*)pos_session=([\w-]+)/.exec(req.get('cookie') ?? '')?.[1];
@@ -96,9 +97,10 @@ async function startSession(db, req, res, user) {
   const token = randomBytes(32).toString('base64url');
   await db.query('delete from sessions where expires_at < now()');
   await db.query(`insert into sessions(token_hash, user_id, expires_at, device_id) values ($1, $2, now() + make_interval(hours => $3), $4)`,
-    [sha(token), user.id, SESSION_HOURS, device.id ?? device]);
+    [sha(token), user.id, SESSION_HOURS, device.id]);
   res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 }); device.cookie?.();
-  res.json({ user: publicUser(user) });
+  const kind = (await db.query('select kind from devices where id = $1', [device.id])).rows[0].kind;
+  res.json({ user: publicUser({ ...user, device_kind: kind }) });
 }
 
 // Girişten önce erişilebilen uçlar + oturum kontrolü. Bundan sonra eklenen her uç giriş ister.
@@ -149,5 +151,5 @@ async function findSession(db, req) {
   const token = tokenOf(req);
   if (!token) return null;
   return (await db.query(
-    `${USER_SQL} join sessions s on s.user_id = u.id where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha(token)])).rows[0] ?? null;
+    `${USER_SQL.replace('r.discount_limit', 'r.discount_limit, (select kind from devices d where d.id = s.device_id) device_kind')} join sessions s on s.user_id = u.id where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha(token)])).rows[0] ?? null;
 }

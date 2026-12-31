@@ -82,8 +82,8 @@ const views = {
     const edit = (c) => { const i = inputs(c); const on = check('Müşterimiz', c.active);
       form(c.name, [...fields(i, !!(c.legal_name || c.tax_no)), on.el, h('p', { class: 'muted' }, 'İşareti kaldırırsanız firmanın bütün şubelerinin merkez bağlantısı kapanır. Kasalar satışa devam eder. Yeniden açarsanız şubeleri Şubeler ekranından tek tek açın.')], async () => { await api(`/companies/${c.id}`, { ...values(i), active: on.value }, 'PUT'); show('companies'); }); };
     const open = (c) => { company = c.id; show('branches'); }; const visit = (c) => window.open(`/?firma=${c.id}`, '_blank');
-    const state = (c) => (c.days_left == null ? 'Takip edilmiyor' : c.days_left < 0 ? `${-c.days_left} gün gecikti` : `${c.days_left} gün kaldı`);
-    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Firmalar'), h('button', { class: 'primary', onclick: guard(add) }, 'Firma ekle')), h('section', {}, table([['Firma'], ['Yetkili'], ['Şube', 1], ['Bağlantısız', 1], ['Aylık toplam', 1], ['En yakın ödeme'], ['']], list.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), [c.contact, c.phone].filter(Boolean).join(', ') || '–', c.branches, h('span', { class: c.offline ? 'stale' : '' }, c.offline || '–'), tl(c.monthly),
+    const state = (c) => (c.days_left == null ? 'Süre sınırı yok' : c.days_left < 0 ? `${-c.days_left} gün önce bitti` : `${c.days_left} gün kaldı`);
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Firmalar'), h('button', { class: 'primary', onclick: guard(add) }, 'Firma ekle')), h('section', {}, table([['Firma'], ['Yetkili'], ['Şube', 1], ['Bağlantısız', 1], ['Aylık (KDV hariç)', 1], ['Deneme'], ['']], list.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), [c.contact, c.phone].filter(Boolean).join(', ') || '–', c.branches, h('span', { class: c.offline ? 'stale' : '' }, c.offline || '–'), tl(c.monthly),
       h('span', { class: c.days_left != null && c.days_left <= 7 ? 'stale' : '' }, state(c)), h('span', { class: 'row' }, h('button', { 'aria-label': `${c.name} şubeleri`, onclick: () => open(c) }, 'Şubeleri'), c.active && h('button', { 'aria-label': `${c.name} panelini aç`, onclick: () => visit(c) }, 'Panelini aç'), h('button', { 'aria-label': `${c.name} düzenle`, onclick: () => edit(c) }, 'Düzenle'))]), 'İlk müşterinizi ekleyin.')));
   }],
   menu: ['Menü ve fiyat', async (el) => {
@@ -163,25 +163,6 @@ const views = {
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Patronlar'), h('button', { class: 'primary', onclick: () => edit() }, 'Patron ekle')), h('p', { class: 'muted' }, 'Restoran sahibi cirosunu telefondan /patron/ adresinde görür. Hiçbir şeyi değiştiremez.'),
       h('section', {}, table([['Ad'], ['Kullanıcı adı'], ['Şubeler'], ['']], list.map((o) => [o.name + (o.active ? '' : ' (kapalı)'), o.username, h('span', { style: 'white-space:normal' }, [...firms.filter(([id]) => o.company_ids.includes(id)).map(([, n]) => `${n} (bütün şubeler)`), ...all.filter((b) => o.restaurant_ids.includes(b.id)).map((b) => branchLabel(b, all))].join(', ')), h('span', { class: 'row' }, h('button', { onclick: () => edit(o) }, 'Düzenle'), h('button', { onclick: () => reset(o) }, 'Yeni şifre'))]), 'Henüz patron hesabı yok.')));
   }],
-  subscriptions: ['Abonelikler', async (el) => {
-    const { list, payments } = await api('/subscriptions');
-    const kurus = (v) => { const n = Math.round(Number(v.trim().replace(/\.(?=\d{3})/g, '').replace(',', '.')) * 100); if (!v.trim() || !Number.isInteger(n) || n < 0) throw new Error('Tutarı 1.500,00 gibi yazın'); return n; };
-    const plain = (k) => (k / 100).toFixed(2).replace('.', ','); const date = (d) => (d ? new Date(`${d}T12:00`).toLocaleDateString('tr-TR') : '–');
-    const edit = (r) => { const contact = h('input', { value: r.contact, maxlength: 200, placeholder: 'Ad, telefon' }); const fee = h('input', { value: plain(r.monthly_fee), inputmode: 'decimal' }); const until = h('input', { type: 'date', value: r.paid_until ?? '' });
-      form(`${r.name}: abonelik`, [field('Yetkili ve telefon', contact), field('Aylık ücret (TL)', fee), field('Ödenen son gün (boş = takip edilmez)', until)], async () => { await api(`/subscriptions/${r.id}`, { contact: contact.value, monthly_fee: kurus(fee.value), paid_until: until.value || null }, 'PUT'); show('subscriptions'); }); };
-    const pay = (r) => { const months = h('input', { type: 'number', min: 1, max: 36, value: '1', required: true }); const amount = h('input', { value: plain(r.monthly_fee), inputmode: 'decimal', required: true }); const note = h('input', { maxlength: 200, placeholder: 'Havale, fatura no' });
-      months.addEventListener('input', () => { amount.value = plain(r.monthly_fee * (Number(months.value) || 1)); });
-      form(`${r.name}: ödeme`, [field('Kaç ay', months), field('Alınan tutar (TL)', amount), field('Not', note)], async () => { await api(`/subscriptions/${r.id}/payments`, { months: Number(months.value), amount: kurus(amount.value), note: note.value }); show('subscriptions'); }, 'Ödemeyi işle'); };
-    const firms = [...Map.groupBy(list.filter((r) => r.active), (r) => r.company_id)].filter(([, l]) => l.length > 1).map(([id, l]) => ({ id, name: l[0].company, n: l.length, fee: l.reduce((a, r) => a + r.monthly_fee, 0) }));
-    const payAll = (f) => { const months = h('input', { type: 'number', min: 1, max: 36, value: '1', required: true }); const amount = h('input', { value: plain(f.fee), inputmode: 'decimal', required: true }); const note = h('input', { maxlength: 200, placeholder: 'Havale, fatura no' }); months.addEventListener('input', () => { amount.value = plain(f.fee * (Number(months.value) || 1)); });
-      form(`${f.name}: ${f.n} şube için ödeme`, [field('Kaç ay', months), field('Alınan toplam (TL)', amount), field('Not', note), h('p', { class: 'muted' }, 'Bütün açık şubelerin süresi uzar. Tutar şubelere aylık ücretleri oranında yazılır.')], async () => { await api(`/subscriptions/company/${f.id}/payments`, { months: Number(months.value), amount: kurus(amount.value), note: note.value }); show('subscriptions'); }, 'Ödemeyi işle'); };
-    const state = (r) => (r.days_left == null ? 'Takip edilmiyor' : r.days_left < 0 ? `${-r.days_left} gün gecikti` : `${r.days_left} gün kaldı`);
-    el.replaceChildren(h('h1', {}, 'Abonelikler'), h('p', { class: 'muted' }, 'Son 7 gün kala kasada restoran sahibine uyarı çıkar. Süre dolunca satış durmaz; 15 gün sonra menü ve masa düzenleme kapanır.'),
-      firms.length ? h('section', {}, h('h2', {}, 'Çok şubeli firmalar'), table([['Firma'], ['Şube', 1], ['Aylık toplam', 1], ['']], firms.map((f) => [f.name, f.n, tl(f.fee), h('button', { 'aria-label': `${f.name} firma ödemesi al`, onclick: () => payAll(f) }, 'Firma ödemesi al')]))) : '',
-      h('section', {}, table([['Firma'], ['Şube'], ['Yetkili'], ['Aylık', 1], ['Ödenen son gün'], ['Durum'], ['']], list.map((r) => [r.company, r.name + (r.active ? '' : ' (kapalı)'), r.contact || '–', tl(r.monthly_fee), date(r.paid_until), h('span', { class: r.days_left != null && r.days_left <= 7 ? 'stale' : '' }, state(r)),
-        h('span', { class: 'row' }, h('button', { 'aria-label': `${r.name} ödeme al`, onclick: () => pay(r) }, 'Ödeme al'), h('button', { 'aria-label': `${r.name} aboneliğini düzenle`, onclick: () => edit(r) }, 'Düzenle'))]), 'Henüz şube yok.')),
-      h('section', {}, h('h2', {}, 'Son ödemeler'), table([['Tarih'], ['Şube'], ['Ay', 1], ['Tutar', 1], ['Geçerlilik'], ['Not']], payments.map((p) => [when(p.created_at), p.name, p.months, tl(p.amount), date(p.paid_until), p.note]), 'Henüz ödeme yok.')));
-  }],
   releases: ['Güncellemeler', async (el) => {
     const list = await api('/releases');
     const STAGE = { pilot: 'Yalnızca pilot şubeler', all: 'Tüm şubeler', stopped: 'Durduruldu' };
@@ -190,7 +171,7 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
-const GROUPS = FOUNDER ? [['Takip', ['home', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['subscriptions']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
+const GROUPS = FOUNDER ? [['Takip', ['home', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
   : [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
@@ -219,6 +200,6 @@ if (!FOUNDER && !me.company) {
   const firm = visiting && (await api('/companies?company=')).find((c) => c.id === visiting); if (!firm) location.replace('/kurucu/');
   else document.body.prepend(h('div', { class: 'bant' }, h('b', {}, `${firm.name} panelini görüyorsunuz.`), 'Yaptığınız değişiklik müşterinin şubelerine gider.', h('a', { href: '/kurucu/' }, 'Kurucu paneline dön')));
 }
-if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k)) delete views[k];
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k)) delete views[k];
 const first = GROUPS.flatMap(([, k]) => k).find((k) => views[k]); if (first) show(first);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

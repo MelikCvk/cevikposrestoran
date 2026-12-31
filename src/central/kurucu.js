@@ -2,6 +2,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
+import { OPEN_MODULES } from './satis.js';
 import { readCode, hashOf } from '../shared/aktivasyon.js';
 
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -10,13 +11,6 @@ const str = (v, max, required = false) => { const s = typeof v === 'string' ? v.
 const NAME = 'r.id, r.name, c.name company'; const FROM = 'restaurants r join companies c on c.id = r.company_id';
 const STATE = `case when a.used_at is not null then 'used' when a.expires_at < now() then 'expired' else 'waiting' end state`;
 
-// Türün ücreti yazılmışsa şubenin aylık ücreti de o olur. device_limit null = sınırsız.
-export async function setLicense(c, branch, b) {
-  const limit = b.device_limit ?? null; if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 500)) throw new HttpError(400, 'Cihaz sayısı 1 ile 500 arasında olmalı');
-  const p = (await c.query('select id, monthly_fee from license_plans where id = $1', [id(b.plan_id)])).rows[0]; if (!p) throw new HttpError(404, 'Lisans türü bulunamadı');
-  if (!(await c.query('update restaurants set monthly_fee = case when plan_id is distinct from $2 and $4::int > 0 then $4 else monthly_fee end, plan_id = $2, device_limit = $3 where id = $1', [branch, p.id, limit, p.monthly_fee])).rowCount) throw new HttpError(404, 'Şube bulunamadı');
-}
-
 export function mountFounder(app, db) {
   const json = express.json({ limit: '20kb' }); const who = (req) => req.panelUser?.name ?? 'Kurucu';
   const note = (c, branch, by, body) => c.query('insert into branch_notes(restaurant_id, who, body) values ($1, $2, $3)', [branch, by, body]);
@@ -24,43 +18,35 @@ export function mountFounder(app, db) {
   // Ana ekran: bugün ilgilenilmesi gerekenler.
   app.get('/api/panel/home', async (req, res) => {
     const q = async (sql) => (await db.query(sql)).rows;
-    const [[n], setup, offline, ending, tickets, failed] = await Promise.all([
+    const [[n], setup, offline, ending, tickets, failed, late] = await Promise.all([
       q(`select (select count(*)::int from companies where active) companies, count(*)::int branches, coalesce(sum(monthly_fee), 0)::float8 monthly, count(*) filter (where last_seen_at > now() - interval '15 minutes')::int online,
-           (select coalesce(sum(amount), 0)::float8 from subscription_payments where created_at >= date_trunc('month', now() at time zone 'Europe/Istanbul') at time zone 'Europe/Istanbul') collected from restaurants where active`),
+           (select coalesce(sum(amount), 0)::float8 from subscription_payments where created_at >= date_trunc('month', now() at time zone 'Europe/Istanbul') at time zone 'Europe/Istanbul') + (select coalesce(sum(total), 0)::float8 from invoices where cancelled_at is null and paid_at >= date_trunc('month', now() at time zone 'Europe/Istanbul') at time zone 'Europe/Istanbul') collected from restaurants where active`),
       q(`select ${NAME}, r.created_at, exists (select 1 from activations a where a.restaurant_id = r.id and a.used_at is null and a.expires_at > now()) has_code from ${FROM} where r.active and r.last_seen_at is null order by r.created_at limit 50`),
       q(`select ${NAME}, r.last_seen_at from ${FROM} where r.active and r.last_seen_at < now() - interval '24 hours' order by r.last_seen_at limit 50`),
       q(`select ${NAME}, r.paid_until - current_date days_left from ${FROM} where r.active and r.paid_until <= current_date + 7 order by r.paid_until limit 50`),
       q(`select ${NAME}, t.user_name, t.body, t.created_at from tickets t join ${FROM} on r.id = t.restaurant_id where t.closed_at is null order by t.created_at limit 50`),
-      q(`select ${NAME}, r.update_error from ${FROM} where r.active and r.update_error is not null order by r.name limit 50`)]);
-    res.json({ ...n, setup, offline, ending, tickets, failed });
+      q(`select ${NAME}, r.update_error from ${FROM} where r.active and r.update_error is not null order by r.name limit 50`),
+      q(`select ${NAME}, sum(i.total)::float8 total, max(current_date - i.due_date) days from invoices i join ${FROM} on r.id = i.restaurant_id where i.paid_at is null and i.cancelled_at is null and i.due_date < current_date group by r.id, r.name, c.name order by days desc limit 50`)]);
+    res.json({ ...n, setup, offline, ending, tickets, failed, late });
   });
 
   // Kodun kendisi saklanmaz; yalnız durumu görünür.
-  // Lisanslı şube: kapalı değil ve kasası merkeze bağlanmış. Kullanılan cihaz sayısını kasa bildirir.
+  // Lisanslı şube: kapalı değil ve kasası merkeze bağlanmış. Kullanılan cihazları kasa bildirir.
   app.get('/api/panel/licenses', async (req, res) => {
-    const q = async (sql) => (await db.query(sql, [req.company])).rows; const MINE = '($1::uuid is null or r.company_id = $1)'; const LIVE = 'r.active and r.last_seen_at is not null';
-    const COUNTS = `count(r.id) filter (where ${LIVE})::int branches, count(r.id) filter (where r.active and r.last_seen_at is null)::int pending, coalesce(sum(r.device_limit) filter (where ${LIVE}), 0)::int rights, count(r.id) filter (where ${LIVE} and r.device_limit is null)::int unlimited, coalesce(sum(jsonb_array_length(r.devices)) filter (where ${LIVE}), 0)::int devices`;
-    const [codes, plans, companies, [none]] = await Promise.all([
-      q(`select a.restaurant_id, r.name, c.name company, p.name plan, r.device_limit, a.trial_days, a.created_at, a.expires_at, a.used_at, r.paid_until::text, ${STATE}, a.key_hash = r.api_key_hash linked
-        from activations a join ${FROM} on r.id = a.restaurant_id left join license_plans p on p.id = r.plan_id where ${MINE} order by a.created_at desc limit 300`),
-      q(`select p.id, p.name, p.device_limit, p.monthly_fee, p.active, count(distinct r.company_id) filter (where ${LIVE})::int companies, ${COUNTS} from license_plans p left join restaurants r on r.plan_id = p.id and ${MINE} group by p.id order by p.active desc, p.device_limit nulls last, p.name`),
-      q(`select c.id, c.name, ${COUNTS}, count(r.id) filter (where ${LIVE} and jsonb_array_length(r.devices) > r.device_limit)::int as "over", coalesce(json_agg(distinct p.name) filter (where p.name is not null and r.active), '[]') plans from companies c join restaurants r on r.company_id = c.id left join license_plans p on p.id = r.plan_id where c.active and ${MINE} group by c.id order by c.name`),
-      q(`select count(distinct r.company_id) filter (where ${LIVE})::int companies, ${COUNTS} from restaurants r where r.plan_id is null and ${MINE}`)]);
-    res.json({ codes, plans, companies, none });
+    const q = async (sql) => (await db.query(sql, [req.company])).rows; const MINE = '($1::uuid is null or r.company_id = $1)';
+    const right = (k) => `coalesce(sum(case when r.device_rights is null then 0 else ${k === 'main' ? '1' : `(r.device_rights->>'${k}')::int`} end), 0)::int`;
+    const used = (k) => `coalesce(sum((select count(*) from jsonb_array_elements(r.devices) d where coalesce(d->>'kind', case when d->>'main' = 'true' then 'main' else 'till' end) = '${k}')), 0)::int`;
+    const KINDS = ['main', 'till', 'mobile', 'kitchen']; const DEV = `json_build_object(${KINDS.map((k) => `'${k}', json_build_object('rights', ${right(k)}, 'used', ${used(k)})`).join(', ')}) devices`;
+    const [codes, prices, companies, [total], sold, modules] = await Promise.all([
+      q(`select a.restaurant_id, r.name, c.name company, r.device_rights, a.trial_days, a.created_at, a.expires_at, a.used_at, r.paid_until::text, ${STATE}, a.key_hash = r.api_key_hash linked
+        from activations a join ${FROM} on r.id = a.restaurant_id where ${MINE} order by a.created_at desc limit 300`),
+      q('select key, kind, name, price from price_items where $1::uuid is null or true order by sort'),
+      q(`select c.id, c.name, count(r.id) filter (where r.last_seen_at is not null)::int branches, count(r.id) filter (where r.last_seen_at is null)::int pending, count(r.id) filter (where r.device_rights is null)::int unsold, ${DEV} from companies c join restaurants r on r.company_id = c.id and r.active where c.active and ${MINE} group by c.id order by c.name`),
+      q(`select count(distinct r.company_id) filter (where r.last_seen_at is not null)::int companies, count(*) filter (where r.last_seen_at is not null)::int branches, count(*) filter (where r.last_seen_at is null)::int pending, ${DEV} from restaurants r where r.active and ${MINE}`),
+      q(`select l->>'key' key, sum((l->>'qty')::int)::int qty from invoices i join restaurants r on r.id = i.restaurant_id, jsonb_array_elements(i.lines) l where i.kind = 'license' and i.cancelled_at is null and ${MINE} group by 1`),
+      q(`select m.key, count(*)::int branches, count(distinct r.company_id)::int companies, sum(m.price)::float8 monthly from branch_modules m join restaurants r on r.id = m.restaurant_id and r.active where ${MINE} group by 1`)]);
+    res.json({ codes, prices, companies, total, sold, modules });
   });
-  const plan = (b = {}) => { const limit = b.device_limit ?? null; if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 500)) throw new HttpError(400, 'Cihaz sayısı 1 ile 500 arasında olmalı'); if (!Number.isInteger(b.monthly_fee) || b.monthly_fee < 0 || b.monthly_fee > 100_000_000) throw new HttpError(400, 'Ücret hatalı'); return [str(b.name, 40, true), limit, b.monthly_fee]; };
-  const taken = (e) => { throw e.code === '23505' ? new HttpError(409, 'Bu adda bir lisans türü var') : e; };
-  app.get('/api/panel/plans', async (req, res) => res.json((await db.query('select id, name, device_limit, monthly_fee from license_plans where active order by device_limit nulls last, name')).rows));
-  app.post('/api/panel/plans', json, async (req, res) => res.status(201).json((await db.query('insert into license_plans(name, device_limit, monthly_fee) values ($1, $2, $3) returning id', plan(req.body)).catch(taken)).rows[0]));
-  // apply: türün cihaz hakkı ve ücreti onu kullanan şubelere de yazılır; işaretlenmezse eski müşteriler eski şartla sürer.
-  app.put('/api/panel/plans/:id', json, async (req, res) => {
-    const f = plan(req.body); const pid = id(req.params.id);
-    res.json(await withTx(db, async (c) => {
-      if (!(await c.query('update license_plans set name = $1, device_limit = $2, monthly_fee = $3, active = $4 where id = $5', [...f, req.body.active !== false, pid]).catch(taken)).rowCount) throw new HttpError(404, 'Lisans türü bulunamadı');
-      return { updated: req.body.apply === true ? (await c.query('update restaurants set device_limit = $2, monthly_fee = case when $3::int > 0 then $3 else monthly_fee end where plan_id = $1', [pid, f[1], f[2]])).rowCount : 0 };
-    }));
-  });
-  app.put('/api/panel/branches/:id/license', json, async (req, res) => { await withTx(db, (c) => setLicense(c, id(req.params.id), req.body ?? {})); res.json({ ok: true }); });
   // Müşteri telefonda kodu okuduğunda hangi şubenin olduğunu gösterir.
   app.post('/api/panel/licenses/check', json, async (req, res) => {
     const code = readCode(req.body?.code?.split?.('/').at(-1)); if (!code) throw new HttpError(400, 'Kod 12 karakter olmalı');
@@ -77,7 +63,7 @@ export function mountFounder(app, db) {
     const b = id(req.params.id); const q = async (sql) => (await db.query(sql, [b])).rows;
     const [[r], codes, notes, payments, tickets, platforms, log, [n]] = await Promise.all([
       q(`select r.id, r.name, r.slug, r.company_id, c.name company, c.contact company_contact, c.phone company_phone, r.active, r.pilot, r.phone, r.address, r.contact, r.monthly_fee, r.paid_until::text, r.paid_until - current_date days_left, r.app_version, r.update_error, r.last_seen_at,
-           coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale, r.created_at, r.integration_key_hash is not null has_integration, r.integration_key_at, r.data_key_hash is not null has_data, r.data_key_at, r.plan_id, (select p.name from license_plans p where p.id = r.plan_id) plan, r.device_limit, r.devices, r.devices_at from ${FROM} where r.id = $1`),
+           coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale, r.created_at, r.integration_key_hash is not null has_integration, r.integration_key_at, r.data_key_hash is not null has_data, r.data_key_at, r.device_rights, ${OPEN_MODULES} open_modules, (select coalesce(json_agg(json_build_object('key', m.key, 'name', i.name, 'price', m.price, 'bill_from', m.bill_from::text) order by i.sort), '[]') from branch_modules m join price_items i on i.key = m.key where m.restaurant_id = r.id) modules, r.devices, r.devices_at from ${FROM} where r.id = $1`),
       q(`select a.trial_days, a.created_at, a.expires_at, a.used_at, ${STATE} from activations a where a.restaurant_id = $1 order by a.created_at desc limit 20`),
       q('select who, body, created_at from branch_notes where restaurant_id = $1 order by created_at desc limit 100'), q('select created_at, amount, months, paid_until::text, note from subscription_payments where restaurant_id = $1 order by created_at desc limit 24'),
       q('select user_name, body, reply, closed_at, created_at from tickets where restaurant_id = $1 order by created_at desc limit 10'), q('select platform, active, last_ok_at, last_error from platform_links where restaurant_id = $1 order by platform'),
@@ -98,7 +84,7 @@ export function mountFounder(app, db) {
   app.post('/api/panel/branches/:id/extend', json, async (req, res) => {
     const days = req.body?.days; if (!Number.isInteger(days) || days < 1 || days > 90) throw new HttpError(400, 'Süre 1 ile 90 gün arasında olmalı'); const why = str(req.body.note, 200, true);
     res.json(await withTx(db, async (c) => {
-      const r = (await c.query('update restaurants set paid_until = greatest(coalesce(paid_until, current_date), current_date) + $2::int where id = $1 returning paid_until::text', [id(req.params.id), days])).rows[0]; if (!r) throw new HttpError(404, 'Şube bulunamadı');
+      const r = (await c.query('update restaurants set paid_until = greatest(paid_until, current_date) + $2::int where id = $1 and paid_until is not null returning paid_until::text', [id(req.params.id), days])).rows[0]; if (!r) throw new HttpError(409, 'Bu şubenin süre sınırı yok');
       await note(c, req.params.id, who(req), `${days} gün ücretsiz süre verildi. ${why}`); return r;
     }));
   });

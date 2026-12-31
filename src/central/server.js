@@ -2,6 +2,7 @@ import { createPool } from '../shared/util.js';
 import { migrate, CENTRAL_MIGRATIONS } from '../shared/migrate.js';
 import { createCentralApp } from './app.js';
 import { createPlatforms } from './platform/index.js';
+import { issueMonthly } from './satis.js';
 import { dailyBackup } from '../shared/backup.js';
 
 const host = process.env.CENTRAL_HOST || '127.0.0.1';
@@ -10,6 +11,9 @@ const db = createPool(process.env.CENTRAL_DATABASE_URL);
 await migrate(db, CENTRAL_MIGRATIONS);
 const platforms = createPlatforms(db);
 platforms.start();
+// Aylık faturalar ayın 1'inde kendiliğinden çıkar; sunucu o gün kapalıysa açılınca çıkar.
+const bill = () => issueMonthly(db).catch((e) => console.error('Faturalar çıkarılamadı:', e.message));
+bill(); setInterval(bill, 3600_000);
 createCentralApp(db, { panelPassword: process.env.PANEL_PASSWORD, platforms })
   .listen(port, host, (err) => {
     if (err) throw err;

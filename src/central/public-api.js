@@ -2,6 +2,7 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
+import { OPEN_MODULES, DUE } from './satis.js';
 import { parseImage, sendImage } from '../shared/image.js';
 import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 
@@ -15,8 +16,12 @@ export function mountPublicApi(app, db) {
   app.get('/m/:slug', (req, res) => res.sendFile('index.html', { root: page }));
 
   const branch = async (slug) => {
-    const r = (await db.query('select id, name, profile, last_seen_at > now() - interval \'3 minutes\' online from restaurants where slug = $1 and active', [slug])).rows[0];
+    const r = (await db.query(`select r.id, r.name, r.profile, r.last_seen_at > now() - interval '3 minutes' online, ${OPEN_MODULES} modules from restaurants r where r.slug = $1 and r.active`, [slug])).rows[0];
     if (!r) throw new HttpError(404, 'Menü bulunamadı');
+    // Satın alınmayan veya ödemesi geciken modül burada kapanır; sipariş durumu sorgusu açık kalır.
+    const has = (k) => !r.modules || r.modules.includes(k);
+    if (!has('qr') && !has('online')) throw new HttpError(404, 'Bu menü şu an yayında değil');
+    r.profile = { ...r.profile, qr_ordering: r.profile.qr_ordering && has('qr'), web_ordering: r.profile.web_ordering && has('online'), online_reservations: r.profile.online_reservations && has('online') };
     return r;
   };
   // takeaway: true paket ve gel-al menüsü, false masa menüsü.
@@ -171,7 +176,7 @@ export function mountInbox(sync, db) {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
       JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, online_reservations: b.online_reservations === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
-    if (Array.isArray(b.devices)) await db.query('update restaurants set devices = $2, devices_at = now() where id = $1', [req.restaurant.id, JSON.stringify(b.devices.slice(0, 500).map((d) => ({ name: String(d?.name ?? '').slice(0, 40), main: d?.main === true, last_seen_at: String(d?.last_seen_at ?? '').slice(0, 30) })))]);
+    if (Array.isArray(b.devices)) await db.query('update restaurants set devices = $2, devices_at = now() where id = $1', [req.restaurant.id, JSON.stringify(b.devices.slice(0, 500).map((d) => ({ name: String(d?.name ?? '').slice(0, 40), main: d?.main === true, kind: ['main', 'till', 'mobile', 'kitchen'].includes(d?.kind) ? d.kind : undefined, last_seen_at: String(d?.last_seen_at ?? '').slice(0, 30) })))]);
     // Eski sürüm şube fotoğraf listesi göndermez; o zaman hiçbir şeye dokunulmaz.
     let missing = [];
     if (Array.isArray(b.images)) {
@@ -181,10 +186,10 @@ export function mountInbox(sync, db) {
       const keep = new Set(list.map((x) => x.id)); const gone = [...have.keys()].filter((k) => !keep.has(k));
       if (gone.length) await db.query('delete from product_images where restaurant_id = $1 and product_id = any($2::uuid[])', [req.restaurant.id, gone]);
     }
-    const sub = (await db.query('select r.paid_until::text, r.device_limit, p.name plan from restaurants r left join license_plans p on p.id = r.plan_id where r.id = $1', [req.restaurant.id])).rows[0];
+    const sub = (await db.query(`select r.paid_until::text, r.device_rights, ${OPEN_MODULES} modules, ${DUE} due from restaurants r where r.id = $1`, [req.restaurant.id])).rows[0];
     // Aynı firmanın veya aynı patronun şubeleri birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
     const peers = (await db.query(PEERS, [req.restaurant.id])).rows;
-    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, device_limit: sub.device_limit, plan: sub.plan, missing_images: missing });
+    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, device_limit: null, device_rights: sub.device_rights, modules: sub.modules, due: sub.due, missing_images: missing });
   });
   sync.post('/tickets', async (req, res) => {
     const { id, body, user_name: name } = req.body ?? {};

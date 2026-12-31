@@ -5,6 +5,7 @@ import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
+import { mountSales } from './satis.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
 import { companyScope, ownBranches, mountCompanies } from './firma.js';
@@ -244,6 +245,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   platforms.mountPanel(app);
   mountCompanies(app, db);
   mountFounder(app, db);
+  mountSales(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

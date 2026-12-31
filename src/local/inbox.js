@@ -88,11 +88,12 @@ export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
   const images = (await db.query('select product_id id, hash from product_images')).rows;
-  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_limit: deviceLimit, plan } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, last_seen_at }) => ({ name, main, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
+  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_rights: rights, modules, due } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, kind, last_seen_at }) => ({ name, main, kind, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations, web_ordering: s.web_ordering, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
   await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
-  if (deviceLimit !== undefined) for (const [k, v] of [['device_limit', deviceLimit], ['license_plan', plan ?? null]]) await db.query(`insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [k, JSON.stringify(v)]);
+  // Eski sürümdeki merkez bunları göndermez.
+  if (rights !== undefined) for (const [k, v] of [['device_rights', rights], ['modules', modules ?? null], ['license_due', due ?? null]]) await db.query(`insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [k, JSON.stringify(v)]);
   if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
   // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
   if (peers) for (const push of [pushOutgoing, pushBalances]) await push(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));

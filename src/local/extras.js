@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { moduleOpen } from './cihaz.js';
 import { networkInterfaces } from 'node:os';
 import { sendImage } from '../shared/image.js';
 import { HttpError, withTx } from '../shared/util.js';
@@ -21,7 +22,7 @@ export function incomingCall(raw) {
   return true;
 }
 export function mountPublic(app, db) {
-  const kioskOn = async (req, res, next) => { if (!(await getSettings(db)).kiosk_enabled) throw new HttpError(404, 'Kiosk kapalı'); next(); };
+  const kioskOn = async (req, res, next) => { const s = await getSettings(db); if (!s.kiosk_enabled || !moduleOpen(s, 'kiosk')) throw new HttpError(404, 'Kiosk kapalı'); next(); };
   app.get('/api/public/menu', kioskOn, async (req, res) => res.json({ ...(await publicMenu(db)), modes: ['takeaway'], kiosk: true }));
   app.get('/api/public/images/:id', async (req, res) => sendImage(res, (await db.query('select data from product_images where product_id = $1', [uuid(req.params.id)])).rows[0]));
   app.post('/api/public/orders', kioskOn, rateLimit(20, 60_000), async (req, res) => {

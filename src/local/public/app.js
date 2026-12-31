@@ -17,7 +17,7 @@ const VIEWS = {
   cash: { label: 'Kasa', load: cash.load, render: cash.render, ok: () => can('payment') },
   customers: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
   reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') },
-  stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') },
+  stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') && (!state.modules || state.modules.includes('stock')) },
   office: { label: 'Alış ve gider', ...office, ok: () => can('finance') },
   staff: { label: 'Personel', ...staff, ok: () => true },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
@@ -35,11 +35,12 @@ const AREAS = [
   { id: 'config', label: 'Ayarlar', icon: 'settings', views: ['general', 'people', 'layout', 'printers', 'links', 'backup', 'license'] },
 ];
 const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', links: 'link', license: 'shield' };
+for (const [k, v] of Object.entries(VIEWS)) if (k !== 'kitchen') { const ok = v.ok; v.ok = () => state.user?.device_kind !== 'kitchen' && ok(); }
 const allowed = (a) => a.views.filter((k) => VIEWS[k].ok());
 const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
 VIEWS.home = {
-  label: 'Ana Sayfa', ok: () => true,
+  label: 'Ana Sayfa', ok: () => state.user?.device_kind !== 'kitchen',
   load: async () => { const [t, kitchen, today] = await Promise.all([api('/tables'), api('/kitchen'), can('reports') ? api('/reports/today') : null]); return { ...t, today, kitchen: kitchen.length, counts }; },
   render({ tables, takeaway, kitchen, today }) {
     const open = [...tables.filter((t) => t.order_id), ...takeaway]; const [sales, ...rest] = AREAS.map((a) => ({ ...a, keys: allowed(a) }));
@@ -62,7 +63,7 @@ function drawNav() {
   const area = AREAS.find((a) => a.views.includes(view));
   const item = (k, label, name, n, current) => h('button', { 'aria-current': current && 'page', onclick: () => go(k) }, icon(name), label, badge(n));
   const others = Object.keys(counts).filter((k) => !area?.views.includes(k) && VIEWS[k]?.ok());
-  $('#nav').replaceChildren(item('home', 'Ana Sayfa', 'home', area ? sum(others) : 0, view === 'home'),
+  $('#nav').replaceChildren(...(VIEWS.home.ok() ? [item('home', 'Ana Sayfa', 'home', area ? sum(others) : 0, view === 'home')] : []),
     ...(area ? [h('span', { class: 'alan' }, area.label), ...allowed(area).map((k) => item(k, VIEWS[k].label, ICONS[k] ?? k, counts[k], k === view))]
       : [h('span', { class: 'alan' }, 'Bölümler'), ...AREAS.filter((a) => allowed(a).length).map((a) => item(allowed(a)[0], a.label, a.icon, sum(allowed(a)), false))]));
 }
@@ -108,8 +109,12 @@ async function showLogin() {
   if (s.user) return enter(s.user);
   if (!s.users.length) return main.replaceChildren(setupForm());
   const pick = (u) => dialog(u.name, (close) => h('div', { class: 'stack' }, pinPad(u.name, async (pin) => {
-    const r = await api('/login', { user_id: u.id, pin });
-    close(); await enter(r.user);
+    const login = async (kind) => { const r = await api('/login', { user_id: u.id, pin, device_kind: kind }); close(); await enter(r.user); };
+    try { await login(); } catch (err) {
+      if (!err.data?.device_choices) throw err;
+      close(); dialog('Bu cihaz ne için kullanılacak?', (shut) => h('div', { class: 'stack' }, h('h2', {}, 'Bu cihaz ne için kullanılacak?'), h('p', {}, 'Bir kez sorulur ve lisansınızdan bir cihaz hakkı kullanır.'),
+        err.data.device_choices.map((x) => h('button', { disabled: !x.free, onclick: guard(async () => { await login(x.kind); shut(); }) }, x.free ? `${x.label} (${x.free} boş)` : `${x.label} (dolu)`)), h('button', { class: 'quiet', onclick: shut }, 'Vazgeç')));
+    }
   }, `pin-${u.id}`), h('button', { class: 'quiet', onclick: close }, 'Vazgeç')));
   main.replaceChildren(h('div', { class: 'karsila' }, h('aside', { class: 'tanitim' }, logo(), h('p', { class: 'soz' }, 'Hoş geldiniz, ', h('em', {}, 'hızlıca devam edin.')),
     h('ul', { class: 'maddeler' }, [['shield', 'Yetkili', 'Herkes kendi PIN\'iyle girer, işlemler kaydedilir.'], ['wifi', 'Kesintisiz', 'İnternet gitse de satış sürer.'], ['analysis', 'Tek ekranda', 'Masa, mutfak, kasa ve rapor bir arada.']].map(([i, t, x]) => h('li', {}, icon(i), h('div', {}, h('b', {}, t), h('span', {}, x)))))),
@@ -146,7 +151,7 @@ async function enter(user) {
   document.body.classList.remove('locked');
   lastActive = Date.now();
   // Yönetici Ana Sayfa'dan başlar, satış personeli doğrudan masalardan. Kilit açılınca aynı kişi kaldığı ekrana döner.
-  const first = can('reports') ? 'home' : 'tables';
+  const first = user.device_kind === 'kitchen' ? 'kitchen' : can('reports') ? 'home' : 'tables';
   go(last.user === user.id && VIEWS[last.view]?.ok() ? last.view : first);
   refreshStatus();
 }
@@ -187,9 +192,10 @@ async function refreshStatus() {
     el.title = s.last_error ?? '';
     el.textContent = s.last_error ? `Merkeze aktarılamıyor, ${s.pending} kayıt sırada` : s.pending ? `${s.pending} kayıt sırada` : s.last_success_at ? `Merkezle eşit, ${clock(s.last_success_at)}` : 'Henüz aktarım yok';
     if (s.update_urgent && !$('#toast').dataset.urgent && state.user.is_owner) { $('#toast').dataset.urgent = 1; toast('Önemli bir güncelleme hazır: Ayarlar > Yedek ve güncelleme'); }
-    const days = s.subscription_days;
-    $('#subscription').hidden = days == null;
-    $('#subscription').textContent = days == null ? '' : s.subscription_locked ? 'Süre doldu. Satış sürer; menü ve masa düzenleme kapalı. Yenilemek için satıcınızı arayın.' : days < 0 ? `Süre doldu. Satış sürer; ${s.subscription_lock_in} gün sonra menü ve masa düzenleme kapanır. Yenilemek için satıcınızı arayın.` : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
+    if (JSON.stringify(state.modules ?? null) !== JSON.stringify(s.modules)) { state.modules = s.modules; drawNav(); }
+    const days = s.subscription_days; const due = s.license_due;
+    $('#subscription').hidden = days == null && !due;
+    $('#subscription').textContent = due ? `Ödenmemiş fatura: ${tl(due.total)}. ${due.days_left < 0 ? 'Son ödeme günü geçti.' : 'Son ödeme günü yaklaşıyor.'} Ayrıntı Ayarlar > Lisans ekranında.` : days == null ? '' : s.subscription_locked ? 'Süre doldu. Satış sürer; menü ve masa düzenleme kapalı. Yenilemek için satıcınızı arayın.' : days < 0 ? `Süre doldu. Satış sürer; ${s.subscription_lock_in} gün sonra menü ve masa düzenleme kapanır. Yenilemek için satıcınızı arayın.` : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
     const waiting = s.incoming + s.platform_cancels + s.platform_notices;
     $('#incoming').hidden = !waiting || !can('order');

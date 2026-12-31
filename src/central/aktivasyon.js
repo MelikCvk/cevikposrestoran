@@ -2,7 +2,7 @@
 import express from 'express';
 import { HttpError, withTx } from '../shared/util.js';
 import { rateLimit } from '../shared/incoming.js';
-import { setLicense } from './kurucu.js';
+import { setSale } from './satis.js';
 import { newCode, readCode, hashOf } from '../shared/aktivasyon.js';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -36,9 +36,11 @@ export function mountActivationAdmin(app, db) {
     const code = newCode();
     const expires = await withTx(db, async (c) => {
       if (!(await c.query('select 1 from restaurants where id = $1 and active for update', [id])).rowCount) throw new HttpError(404, 'Şube bulunamadı veya kapalı');
-      if (req.body?.plan_id !== undefined) await setLicense(c, id, req.body);
+      if (req.body?.sale) await setSale(c, id, req.body.sale);
+      // Lisansı ödenmiş şubeye deneme süresi konmaz.
+      const paid = (await c.query(`select 1 from invoices i join restaurants r on r.id = i.restaurant_id where r.id = $1 and r.device_rights is not null and i.kind = 'license' and i.cancelled_at is null having bool_and(i.paid_at is not null)`, [id])).rowCount > 0;
       await c.query('delete from activations where restaurant_id = $1 and used_at is null', [id]); // tek geçerli kod kalsın
-      return (await c.query('insert into activations(code_hash, restaurant_id, trial_days) values ($1, $2, $3) returning expires_at', [hashOf(code), id, days])).rows[0].expires_at;
+      return (await c.query('insert into activations(code_hash, restaurant_id, trial_days) values ($1, $2, $3) returning expires_at', [hashOf(code), id, paid ? null : days])).rows[0].expires_at;
     });
     res.status(201).json({ code, expires_at: expires });
   });
