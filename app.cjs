@@ -11,10 +11,14 @@ function show(title, text) {
   server.listen(process.env.PORT || 3000);
 }
 if (Number(process.versions.node.split('.')[0]) < 20) show('Node.js sürümü eski', `Sunucuda ${process.version} var. En az Node.js 20 gerekir.`);
-else import('./src/plesk/server.js').catch((e) => {
+else {
+  // node_modules içinde bulunmayan parçalar depodaki onizleme/parcalar klasöründen alınır.
+  require('module').register(require('url').pathToFileURL(join(__dirname, 'onizleme', 'cozucu.mjs')));
+  import('./src/plesk/server.js').catch((e) => {
   console.error(e);
   try { const dir = join(__dirname, 'App_Data'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(join(dir, 'hata.txt'), `${new Date().toISOString()}\n${e.stack}\n`); } catch { /* yazma izni yoksa yalnız ekranda görünür */ }
   const missing = e.code === 'ERR_MODULE_NOT_FOUND' && /Cannot find package '([^']+)'/.exec(e.message);
   if (missing) show('NPM install gerekiyor', `Programın parçaları henüz inmemiş (eksik: ${missing[1]}). Plesk’te Node.js ekranında “NPM install” düğmesine basın, bitince uygulamayı yeniden başlatıp bu sayfayı yenileyin.`);
   else show('Merkez açılamadı', `${e.code ?? e.name}: ${String(e.message).split('\n')[0].split(__dirname).join('')}`);
 });
+}

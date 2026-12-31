@@ -10,9 +10,9 @@ export class HttpError extends Error {
   }
 }
 
-export function createPool(connectionString) {
+export function createPool(connectionString, max = 10) {
   if (!connectionString) throw new Error('Veritabanı adresi tanımlı değil. Önce "npm run setup" çalıştırın.');
-  const pool = new pg.Pool({ connectionString, max: 10 });
+  const pool = new pg.Pool({ connectionString, max });
   // Boştaki bağlantı koparsa süreç çökmesin; sonraki sorgu yeni bağlantı açar.
   pool.on('error', (err) => console.error('Veritabanı bağlantısı koptu:', err.message));
   return pool;

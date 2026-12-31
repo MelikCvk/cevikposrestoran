@@ -1,4 +1,5 @@
 node_modules/
+!onizleme/parcalar/node_modules/
 .env
 *.zip
 yedek/

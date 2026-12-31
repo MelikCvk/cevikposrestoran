@@ -8,6 +8,7 @@ import express from 'express';
 import { createPool } from '../shared/util.js';
 import { rateLimit } from '../shared/incoming.js';
 import { startCentral } from '../central/baslat.js';
+import { previewHandler } from './onizleme.js';
 
 // App_Data klasörünü IIS dışarıya kapatır; ayrıca web.config her isteği programa yollar.
 const DIR = process.env.CEVIKPOS_AYAR || fileURLToPath(new URL('../../App_Data', import.meta.url)); const FILE = join(DIR, 'ayar.json'); const CODE = join(DIR, 'kurulum-kodu.txt');
@@ -73,10 +74,13 @@ setup.post('/', express.urlencoded({ extended: false, limit: '10kb' }), async (r
 });
 setup.use((req, res) => send(res, req.path.startsWith('/api') ? 503 : 200, form()));
 
+const preview = previewHandler({ send: (res, status, body) => send(Object.setPrototypeOf(res, setup.response), status, body) });
 const server = createServer((req, res) => {
   // iisnode https bilgisini kendi başlığında verir; dışarıdan gelen x-forwarded-proto'ya güvenilmez.
   const https = req.headers['x-iisnode-https']; if (https) req.headers['x-forwarded-proto'] = https === 'on' ? 'https' : 'http';
   if (main && /^deneme\./i.test(req.headers.host ?? '')) return demo ? demo(req, res) : send(Object.setPrototypeOf(res, setup.response), 503, '<h1>Deneme kasası hazırlanıyor</h1><p>Birazdan yenileyin.</p>');
+  // Kurulum yapılana kadar, bağlantıyı bilen kişi ekranları örnek verilerle gezebilir.
+  if (!main && !failed && preview(req, res)) return;
   (main ?? setup)(req, res);
 });
 const boot = async () => {
