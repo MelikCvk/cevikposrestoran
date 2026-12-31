@@ -6,6 +6,7 @@ import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
+import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
 import { companyScope, ownBranches, mountCompanies } from './firma.js';
@@ -55,7 +56,7 @@ export async function addRestaurant(db, name, companyId = null) {
   return { id: rows[0].id, company_id: rows[0].company_id, apiKey };
 }
 
-export function createCentralApp(db, { panelPassword, platforms = createPlatforms(db) }) {
+export function createCentralApp(db, { panelPassword, platforms = createPlatforms(db), demo = {} }) {
   if (!panelPassword || panelPassword.length < 12) throw new Error('PANEL_PASSWORD en az 12 karakter olmalı');
   const passwordHash = sha256(panelPassword);
   const app = express();
@@ -122,6 +123,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountReportFiles(app);
   mountOwner(app, db);
   mountActivation(app, db);
+  mountDownload(app, db);
 
   // --- Yönetim paneli ---
   const failures = rateLimit(10, 60_000, true);
@@ -150,6 +152,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
 
   app.use('/api/panel', companyScope);
+  mountDemo(app, db, demo);
   app.get('/api/panel/summary', async (req, res) => {
     const day = req.query.day || (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');

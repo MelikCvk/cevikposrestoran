@@ -70,6 +70,23 @@ export const founder = ({ h, tl, when, api, guard, table, form, field, check, sh
   }
 
   const views = {
+    setup: ['Deneme ve kurulum', async (el) => {
+      const [demo, { list, path }] = await Promise.all([api('/demo'), api('/installers')]); const link = path && location.origin + path;
+      const file = h('input', { type: 'file', accept: '.exe,.zip', 'aria-label': 'Kurulum dosyası' }); const status = h('p', { class: 'muted', role: 'status' });
+      const upload = guard(async () => {
+        const f = file.files[0]; if (!f) throw new Error('Önce dosyayı seçin'); up.disabled = true; status.textContent = 'Yükleniyor, sayfayı kapatmayın...';
+        try { const r = await fetch('/api/panel/installers', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-panel': '1', 'x-file-name': f.name.replace(/ \(\d+\)(?=\.)/, '').replace(/[^\w.-]/g, '_') }, body: f }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? 'Dosya yüklenemedi'); await show('setup'); } finally { up.disabled = false; status.textContent = ''; }
+      });
+      const up = h('button', { type: 'button', onclick: upload }, 'Yükle'); const copy = h('button', { type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(link); copy.textContent = 'Kopyalandı'; }) }, 'Bağlantıyı kopyala');
+      el.replaceChildren(h('h1', {}, 'Deneme ve kurulum'),
+        h('section', { class: 'kurulum' }, h('h2', {}, 'Deneme kasası'), h('p', { class: 'muted' }, 'Kasanın aynısı, sunucuda örnek verilerle çalışır. Satışları panelde ÇevikPOS Deneme şubesinde görünür, müşteri verisine karışmaz.'),
+          demo.ready ? h('div', { class: 'row', style: 'gap:28px;align-items:flex-start;flex-wrap:wrap' }, h('div', { class: 'kurulum' }, h('p', {}, h('button', { class: 'primary', onclick: guard(async () => { const w = window.open('', '_blank'); try { const d = await api('/demo'); if (w) w.location = d.link; else location.href = d.link; } catch (e) { w?.close(); throw e; } }) }, 'Deneme kasasını aç')), table([['Kişi'], ['PIN']], [['Sahip', '1234'], ['Müdür', '2222'], ['Kasiyer', '3333'], ['Garson', '4444']])),
+            h('div', {}, h('img', { src: demo.qr, width: 180, height: 180, alt: 'Deneme kasası karekodu' }), h('p', { class: 'muted' }, 'Tablet veya telefondan okutun. 10 dakika geçerli.'))) : h('p', {}, 'Bu sunucuda deneme kasası kurulu değil. Sunucuda kur.sh komutunu yeniden çalıştırın.')),
+        h('section', { class: 'kurulum' }, h('h2', {}, 'Windows kurulumu'), list.length ? [h('p', {}, h('a', { class: 'button primary', href: `/api/panel/installers/${list[0].version}/file`, download: true }, `Windows için indir (${list[0].version})`)),
+          h('p', { class: 'muted' }, 'Müşteriye bu bağlantıyı verin, giriş yapmadan en yeni sürümü indirir:'), h('p', {}, h('code', {}, link)), h('div', { class: 'row' }, copy, h('button', { type: 'button', onclick: () => form('Bağlantıyı değiştir', [h('p', {}, 'Eski bağlantı artık çalışmaz.')], async () => { await api('/installers/link', {}); await show('setup'); }, 'Değiştir') }, 'Bağlantıyı değiştir')),
+          table([['Sürüm'], ['Boyut', 1], ['Yüklendi'], ['']], list.map((r) => [r.version, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('a', { href: `/api/panel/installers/${r.version}/file`, download: true }, 'İndir')]))] : h('p', {}, 'Henüz kurulum dosyası yok.'),
+          h('h3', {}, 'Yeni sürüm yükle'), h('div', { class: 'row', style: 'flex-wrap:wrap' }, file, up), status));
+    }],
     home: ['Takip', async (root) => {
       const d = await api('/home'); const box = (t, v) => h('div', {}, h('span', {}, t), h('b', {}, v));
       const list = (title, rows, text) => (rows.length ? h('section', {}, h('h2', {}, `${title} (${rows.length})`), h('div', { class: 'isler' }, rows.map((r) => h('div', {}, h('span', {}, h('b', {}, full(r)), h('span', {}, text(r))), link(r))))) : null);

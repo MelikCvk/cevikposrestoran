@@ -171,7 +171,7 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
-const GROUPS = FOUNDER ? [['Takip', ['home', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
+const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
   : [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
@@ -200,6 +200,6 @@ if (!FOUNDER && !me.company) {
   const firm = visiting && (await api('/companies?company=')).find((c) => c.id === visiting); if (!firm) location.replace('/kurucu/');
   else document.body.prepend(h('div', { class: 'bant' }, h('b', {}, `${firm.name} panelini görüyorsunuz.`), 'Yaptığınız değişiklik müşterinin şubelerine gider.', h('a', { href: '/kurucu/' }, 'Kurucu paneline dön')));
 }
-if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k)) delete views[k];
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k === 'setup' ? 'releases' : k)) delete views[k];
 const first = GROUPS.flatMap(([, k]) => k).find((k) => views[k]); if (first) show(first);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

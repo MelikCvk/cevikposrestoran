@@ -1,0 +1,6 @@
+{$ALAN_ADI} {
+	reverse_proxy merkez:4000
+}
+{$ALAN_ADI}:8443 {
+	reverse_proxy deneme:3000
+}

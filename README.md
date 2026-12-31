@@ -36,6 +36,8 @@ Betik Docker'ı kurar, şifreleri üretip `sunucu/.env` dosyasına yazar ve prog
 
 **Kurucu paneli** `https://alan-adı/kurucu/` adresindedir: firma, şube, lisans, anahtar, abonelik, destek ve sürüm (kullanıcı adı serbest, şifre `PANEL_SIFRE`). **Firma paneli** `https://alan-adı` adresidir; müşterinin ofisi, sizin **Kullanıcılar** ekranında firmasını seçerek açtığınız hesapla girer ve yalnız kendi şubelerini görür. Oturum 12 saat sürer. HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
 Yedekten dönüş: `docker compose exec merkez node scripts/yedek.js geri /yedek/DOSYA --merkez`, ardından `docker compose restart merkez`.
+**Deneme kasası ve Windows kurulumu:** Kurucu panelinde **Deneme ve kurulum** ekranındadır. Deneme kasası, kasanın aynısıdır; aynı sunucuda `https://ALAN_ADI:8443` adresinde, kendi veritabanında örnek verilerle çalışır ve yalnız panelden alınan bağlantıyla açılır. Sunucu sağlayıcınızın güvenlik duvarında 8443 numaralı kapı da açık olmalıdır. Windows kurulum dosyası (`.exe` veya `.zip`) aynı ekrandan yüklenir, müşteriye verilecek indirme bağlantısı orada görünür.
+
 Güncelleme: `git pull && sudo bash sunucu/kur.sh`. **Önce merkez, sonra şubeler güncellenir.**
 
 ## Şubelere güncelleme gönderme

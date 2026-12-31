@@ -28,19 +28,25 @@ if [ -z "$(docker compose ps -q caddy 2>/dev/null)" ]; then
   [ -z "$dolu" ] || dur "80 veya 443 numaralı kapıyı başka bir program kullanıyor (büyük ihtimalle bir web sitesi). Kapatmadım, bu çıktıyı gönderin:
 $dolu"
 fi
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 8443/tcp >/dev/null; fi
 
 echo "3/4 Program kuruluyor (ilk sefer birkaç dakika sürer)"
 if [ ! -f .env ]; then
   (umask 077; printf 'ALAN_ADI=%s\nDB_SIFRE=%s\nPANEL_SIFRE=%s\nPLATFORM_ANAHTARI=%s\n' "$alan" "$(openssl rand -hex 24)" "$(openssl rand -hex 12)" "$(openssl rand -hex 24)" > .env)
 fi
+if ! grep -q '^DENEME_ANAHTARI=' .env; then
+  [ -z "$(tail -c1 .env)" ] || echo >> .env
+  printf 'DENEME_ANAHTARI=%s\n' "$(openssl rand -hex 24)" >> .env
+fi
 docker compose up -d --build
+docker compose restart caddy >/dev/null 2>&1 || true # adres dosyası değiştiyse okunsun
 
 echo "4/4 Açılması bekleniyor"
 for _ in $(seq 1 30); do
   kod=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "https://$alan/kurucu/" || true)
   case "$kod" in 200|401)
     echo; echo "HAZIR: https://$alan/kurucu/"
+    echo "Deneme kasası ve Windows kurulumu: panelde Deneme ve kurulum ekranı"
     echo "Kullanıcı adı: yonetici"
     echo "Şifreyi görmek için: sudo grep PANEL_SIFRE $PWD/.env"
     echo "Şifreyi kimseye göndermeyin. $PWD/.env dosyasının bir kopyasını güvenli bir yerde saklayın."

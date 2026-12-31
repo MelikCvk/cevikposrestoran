@@ -17,12 +17,37 @@ services:
       TRUST_PROXY: "1"
       PLATFORM_KEY: "${PLATFORM_ANAHTARI:-}"
       BACKUP_DIR: /yedek
+      DENEME_URL: "https://${ALAN_ADI}:8443"
+      DENEME_ANAHTARI: "${DENEME_ANAHTARI:?sudo bash sunucu/kur.sh ile kurun}"
     volumes: ["yedek:/yedek"]
+  # Deneme kasası: kendi veritabanında, müşteri verisinden ayrı. Kurucu panelinden açılır.
+  deneme-veritabani:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { POSTGRES_USER: deneme, POSTGRES_DB: deneme, POSTGRES_PASSWORD: "${DENEME_ANAHTARI}" }
+    volumes: ["deneme:/var/lib/postgresql/data"]
+    networks: [deneme]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "deneme"], interval: 5s, retries: 20 }
+  deneme:
+    build: { context: .., dockerfile: sunucu/Dockerfile }
+    restart: unless-stopped
+    command: node src/deneme/server.js
+    depends_on: { deneme-veritabani: { condition: service_healthy }, merkez: { condition: service_started } }
+    environment:
+      LOCAL_DATABASE_URL: "postgres://deneme:${DENEME_ANAHTARI}@deneme-veritabani:5432/deneme"
+      CENTRAL_URL: "https://${ALAN_ADI}"
+      DENEME_ANAHTARI: "${DENEME_ANAHTARI}"
+      POS_HOST: 0.0.0.0
+      TZ: Europe/Istanbul
+    networks: [deneme]
   caddy:
     image: caddy:2
     restart: unless-stopped
     depends_on: [merkez]
-    ports: ["80:80", "443:443"]
-    command: caddy reverse-proxy --from "${ALAN_ADI:?sunucu/.env içinde ALAN_ADI yazın}" --to merkez:4000
-    volumes: ["caddy:/data"]
-volumes: { veri: {}, yedek: {}, caddy: {} }
+    ports: ["80:80", "443:443", "8443:8443"]
+    environment: { ALAN_ADI: "${ALAN_ADI:?sunucu/.env içinde ALAN_ADI yazın}" }
+    volumes: ["caddy:/data", "./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    # Deneme kasası merkeze dışarıdaki kasalar gibi https adresinden bağlanır.
+    networks: { default: {}, deneme: { aliases: ["${ALAN_ADI}"] } }
+volumes: { veri: {}, yedek: {}, caddy: {}, deneme: {} }
+networks: { default: {}, deneme: {} }
