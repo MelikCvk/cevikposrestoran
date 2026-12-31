@@ -1,6 +1,6 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
-import { editInvoicing, editCourier, editCaller } from './invoices.js';
+import { editInvoicing, editCourier, editCaller, editQrMenu } from './invoices.js';
 import { keyboardMode, setKeyboardMode } from './klavye.js';
 import { campaignPanel, voucherPanel, printQrCodes, backupPanel } from './modules.js';
 
@@ -117,7 +117,7 @@ export async function loadSettings() {
   return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system, devices };
 }
 // Ayarlar sekmeleri; her panel başlığına göre bir sekmeye düşer.
-const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'links', 'e-Fatura ve e-Arşiv': 'links', 'Kurye firması': 'links', 'Arayan numara': 'links' };
+const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'links', 'e-Fatura ve e-Arşiv': 'links', 'Kurye firması': 'links', 'QR Menü sitesi': 'links', 'Arayan numara': 'links' };
 export function renderSettings({ tables, admin, system, devices }, ui, tab, title) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
   const out = [];
@@ -203,6 +203,7 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
       h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel' }, head('e-Fatura ve e-Arşiv', edit('e-Fatura ayarları', guard(() => editInvoicing(ui)))), h('p', { class: 'muted' }, 'Nilvera üzerinden, Kasa ekranındaki “Fatura kes” düğmesiyle kesilir.')),
       h('section', { class: 'panel' }, head('Kurye firması', edit('Kurye firması ayarları', guard(() => editCourier(ui)))), h('p', { class: 'muted' }, 'Kendi kuryeniz yoksa Paket ekranından Vigo kuryesi çağırılır.')),
+      h('section', { class: 'panel' }, head('QR Menü sitesi', edit('QR Menü sitesi ayarları', guard(() => editQrMenu(ui)))), h('p', { class: 'muted' }, 'qrmenu.cevikpos.com: menü oraya gider, masadan verilen siparişler ve garson çağrıları kasaya gelir.')),
       h('section', { class: 'panel' }, head('Arayan numara', edit('Arayan numara ayarları', guard(() => editCaller(ui)))), h('p', { class: 'muted' }, s.caller_device ? 'CIDShow cihazı: telefon çalınca arayan müşteri ekrana gelir.' : 'Bağlı cihaz yok.')),
       h('section', { class: 'panel scroll' }, head('Personel', h('button', { class: 'primary', onclick: () => editUser() }, 'Personel ekle')), h('table', {}, users.map((u) => h('tr', {},
         h('td', {}, u.name, u.active ? null : h('span', { class: 'muted' }, ' (ayrıldı)')), h('td', {}, roles.find((r) => r.id === u.role_id)?.name), h('td', { class: 'num' }, edit(u.name, () => editUser(u))))))),

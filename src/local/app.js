@@ -16,6 +16,7 @@ import { createFiscal } from './okc/index.js';
 import { createInvoices } from './efatura/index.js';
 import { createCourier } from './kurye/index.js';
 import { createCaller } from './arayan/index.js';
+import { createQrMenu } from './qrmenu/index.js';
 import { mountLoyalty } from './sadakat.js';
 import { mountSupply } from './tedarik.js';
 import { mountStaff } from './personel.js';
@@ -27,7 +28,7 @@ import { mountLicense, licenseState } from './lisans.js';
 import { mountPrices } from './fiyat.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
-export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db), license = {} } = {}) {
+export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db), qrmenu = createQrMenu(db), license = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -46,6 +47,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   invoices.mount(app);
   courier.mount(app);
   caller.mount(app);
+  qrmenu.mount(app);
   mountAdmin(app, db);
   mountMenuImport(app, db);
   mountPrices(app, db);

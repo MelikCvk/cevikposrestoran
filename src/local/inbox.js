@@ -110,7 +110,7 @@ export async function pollInbox({ db, url, apiKey }) {
     commandResults.push({ id: c.id, error });
   }
   const done = (await db.query(`select i.id, i.status, i.reason, i.missing, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
-    where i.status <> 'pending' and not i.reported and i.source <> 'kiosk' limit 200`)).rows;
+    where i.status <> 'pending' and not i.reported and i.source not in ('kiosk', 'qrmenu') limit 200`)).rows;
   if (orders.length || commands.length || done.length) {
     await call('/api/sync/inbox/ack', { pulled: orders.map((o) => o.id), statuses: done, commands: commandResults });
     await db.query('update incoming_orders set reported = true where id = any($1::uuid[])', [done.map((d) => d.id)]);

@@ -1,4 +1,4 @@
-import { h, tl, toast, guard, dialog, formDialog, field, select, api, can, state } from './core.js';
+import { h, tl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
 
 const KIND = { efatura: 'e-Fatura', earsiv: 'e-Arşiv' };
 const STATUS = { queued: 'Gönderiliyor', sent: 'Kesildi', failed: 'Kesilemedi', cancelled: 'İptal edildi' };
@@ -58,6 +58,29 @@ export async function editCourier(ui) {
     s.enabled ? h('button', { type: 'button', class: 'danger', onclick: guard(async () => { await api('/courier/settings', { enabled: false }, 'PUT'); document.querySelector('dialog[open]')?.close(); ui.reload(); }) }, 'Bağlantıyı kaldır') : null].filter(Boolean), async () => {
     const r = await api('/courier/settings', { env: env.value, client_id: id.value, client_secret: secret.value, pickup_id: point.value || null }, 'PUT');
     toast(r.pickup_id ? 'Kurye firması bağlandı' : r.points.length ? 'Bağlandı. Yeniden açıp bu şubenin alım noktasını seçin.' : 'Bağlandı ama Vigo’da onaylı alım noktası yok'); ui.reload();
+  });
+}
+// QR Menü sitesi (qrmenu.cevikpos.com): menü oraya gider, masadan verilen sipariş "Yeni sipariş" kutusuna düşer.
+export async function editQrMenu(ui) {
+  const s = await api('/qrmenu/settings');
+  const key = h('input', { type: 'password', autocomplete: 'off', placeholder: s.enabled ? 'Değişmeyecekse boş bırakın' : 'qrm_…', required: !s.enabled });
+  const url = h('input', { type: 'url', autocomplete: 'off', value: s.url ?? '', required: true });
+  const hide = check('Kasada olmayan ürünleri QR menüde gizle', s.hide_missing !== false);
+  const when = (v) => (v ? new Date(v).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const m = s.menu_result;
+  const status = s.enabled ? [
+    h('p', { class: s.error ? 'bad' : '' }, s.error ? `Bağlantı sorunu: ${s.error}` : `Bağlı: ${s.name ?? ''}${s.ordering === false ? ' (QR Menü’de masadan sipariş kapalı)' : ''}`),
+    h('p', { class: s.menu_error ? 'bad' : 'muted' }, s.menu_error ? `Menü gönderilemedi: ${s.menu_error}` : m ? `Menü ${when(s.menu_at)} gönderildi: ${m.urun} ürün${m.atlanan ? `, ${m.atlanan} ürün sığmadı (en çok 500)` : ''}.` : 'Menü henüz gönderilmedi.'),
+    s.missing_tables?.length ? h('p', { class: 'bad' }, `Kasada bulunamayan QR masaları: ${s.missing_tables.join(', ')}. Bu masalardan gelen sipariş masaya bağlanmaz; masa adlarını aynı yapın.`) : null,
+    h('div', { class: 'row wrap' },
+      h('button', { type: 'button', onclick: guard(async () => { const r = await api('/qrmenu/menu', {}); toast(`Menü gönderildi: ${r.urun} ürün`); }) }, 'Menüyü şimdi gönder'),
+      h('button', { type: 'button', class: 'danger', onclick: guard(async () => { await api('/qrmenu/settings', { enabled: false }, 'PUT'); document.querySelector('dialog[open]')?.close(); toast('QR Menü bağlantısı kaldırıldı'); ui.reload(); }) }, 'Bağlantıyı kaldır')),
+  ] : [];
+  formDialog('QR Menü sitesi', [
+    h('p', { class: 'muted' }, 'QR Menü panelinde ÇevikPos sayfasından API anahtarı oluşturup buraya yapıştırın. Menü ve fiyatlar kasadan oraya gider, masadan verilen siparişler “Yeni sipariş” olarak gelir, garson çağrıları Mesajlar’a düşer.'),
+    ...status, field('API anahtarı', key), field('Adres', url), hide.el].filter(Boolean), async () => {
+    const r = await api('/qrmenu/settings', { key: key.value, url: url.value, hide_missing: hide.value }, 'PUT');
+    toast(r.menu?.error ? `Bağlandı (${r.name}) ama menü gönderilemedi: ${r.menu.error}` : `Bağlandı: ${r.name}. Menü gönderildi.`); ui.reload();
   });
 }
 export async function editCaller(ui) {

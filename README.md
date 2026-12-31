@@ -21,6 +21,7 @@ Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için
 - Program bilgisayar açılınca arka planda kendiliğinden başlar.
 - Veri `C:\ProgramData\CevikPOS` altındadır; programı kaldırmak veriyi silmez.
 - Tabletler `http://KASA-IP:3000`, kiosk `http://KASA-IP:3000/kiosk/` adresini açar. Trafik şifresizdir: misafir wifi'ından ayrı, parolalı ağ kullanın ve portu internete açmayın.
+- QR Menü sitesi (qrmenu.cevikpos.com): QR Menü panelinde **ÇevikPos** sayfasından API anahtarı alınır, **Ayarlar > Bağlantılar > QR Menü sitesi** bölümüne yapıştırılır. Menü, fiyat ve tükendi bilgisi kasadan oraya gider (dakikada bir, değiştiyse); masadan verilen sipariş birkaç saniyede **Yeni sipariş** olarak gelir, onay/hazır/ödeme misafirin telefonunda görünür; garson çağrısı **Mesaj** olarak düşer. QR Menü'deki masa adları kasadakilerle aynı olmalıdır ("7" ya da "Bahçe 7").
 - Arayan numara: CIDShow cihazında 64 bit `cid.dll` dosyasını `C:\ProgramData\CevikPOS\arayan` klasörüne kopyalayıp **Ayarlar > Bağlantılar > Arayan numara** bölümünden açın. Başka bir Caller ID programı gelen aramada `http://127.0.0.1:3000/api/caller?phone=05xxxxxxxxx` adresini çağırırsa ekranda arayan çıkar.
 
 ## Merkez sunucu

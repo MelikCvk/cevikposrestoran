@@ -11,7 +11,7 @@ const panel = (title, ...body) => h('section', { class: 'panel scroll' }, h('h2'
 const page = (title, ...buttons) => h('div', { class: 'spread head' }, h('h1', {}, title), h('div', { class: 'row wrap' }, buttons));
 const date = (d) => new Date(d).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const phone = (p) => (p ? `0${p.slice(0, 3)} ${p.slice(3, 6)} ${p.slice(6)}` : '');
-export const SOURCES = { pos: 'Kasa', qr: 'QR menü', web: 'Web', kiosk: 'Kiosk', yemeksepeti: 'Yemeksepeti', getir: 'Getir', trendyol: 'Trendyol', migros: 'Migros' };
+export const SOURCES = { pos: 'Kasa', qr: 'QR menü', web: 'Web', kiosk: 'Kiosk', qrmenu: 'QR Menü sitesi', yemeksepeti: 'Yemeksepeti', getir: 'Getir', trendyol: 'Trendyol', migros: 'Migros' };
 const number = (el, label) => { const v = Number(el.value.replace(',', '.')); if (!el.value.trim() || !Number.isFinite(v)) throw new Error(`${label} sayı olmalı`); return v; };
 
 // Müşteri ----------------------------------------------------------------------------
