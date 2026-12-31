@@ -1,4 +1,5 @@
 import { management } from './yonetim.js';
+import { founder } from './kurucu.js';
 import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -15,13 +16,25 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 // Seçili firma bütün listeleri süzer. Adresinde company= yazan istek süzgeci kendisi belirler (company= boşsa hepsi).
-let company = '';
+const FOUNDER = document.body.dataset.alan === 'kurucu';
+// Kurucu, müşteriye destek için onun panelini /?firma=... adresiyle açar.
+const visiting = FOUNDER ? null : new URLSearchParams(location.search).get('firma');
+let company = visiting ?? '';
 async function api(path, body, method = body ? 'POST' : 'GET') {
   if (method === 'GET' && company && !path.includes('company=')) path += `${path.includes('?') ? '&' : '?'}company=${company}`;
   const res = await fetch(`/api/panel${path}`, { method, headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { loginPage(); return new Promise(() => {}); }
   if (!res.ok) throw new Error(data.error ?? 'İşlem yapılamadı');
   return data;
+}
+// Oturum bitince de bu ekran açılır; açık pencereler kapanır.
+function loginPage() {
+  if (document.querySelector('.giris')) return; document.querySelectorAll('dialog').forEach((d) => d.remove());
+  const user = h('input', { autocomplete: 'username', autocapitalize: 'none', required: true, maxlength: 40 }); const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true, maxlength: 200 }); const error = h('p', { class: 'stale', role: 'alert' });
+  const go = async (e) => { e.preventDefault(); error.textContent = ''; const res = await fetch('/api/panel-giris', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify({ username: user.value, password: pass.value }) }).catch(() => null); const d = await res?.json().catch(() => ({})); if (!res?.ok) { error.textContent = d?.error ?? 'Bağlantı kurulamadı'; return; } location.replace(d.go === location.pathname ? location.href : d.go); };
+  document.body.replaceChildren(h('div', { class: 'giris' }, h('div', { class: 'tanitim' }, logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'), h('p', {}, FOUNDER ? 'Bütün firmalar, lisanslar ve abonelikler' : 'Şubelerinizin satışı, menüsü ve kampanyaları tek yerde'), h('small', {}, FOUNDER ? 'Yalnız ÇevikPOS ekibi içindir.' : 'Kullanıcı adı ve şifrenizi ÇevikPOS verir.')),
+    h('form', { onsubmit: go }, h('h1', {}, FOUNDER ? 'Kurucu girişi' : 'Firma girişi'), h('label', { class: 'f' }, 'Kullanıcı adı', user), h('label', { class: 'f' }, 'Şifre', pass), error, h('button', { class: 'primary' }, 'Giriş yap')))); user.focus();
 }
 const guard = (fn) => async (...a) => { try { $('error').textContent = ''; await fn(...a); } catch (e) { $('error').textContent = e.message; } };
 const table = (head, rows, empty) => (rows.length ? h('table', {}, h('tr', {}, head.map(([t, n]) => h('th', { class: n && 'n' }, t))), rows.map((r) => h('tr', {}, r.map((v, i) => h('td', { class: head[i][1] && 'n' }, v))))) : h('p', { class: 'muted' }, empty));
@@ -62,16 +75,16 @@ const views = {
     const list = await api('/companies?company=');
     const F = [['name', 'Firma adı', { required: true, maxlength: 80 }], ['contact', 'Yetkili', { maxlength: 80 }], ['phone', 'Telefon', { maxlength: 30, inputmode: 'tel' }], ['legal_name', 'Fatura unvanı', { maxlength: 200 }], ['tax_office', 'Vergi dairesi', { maxlength: 80 }], ['tax_no', 'Vergi veya TC kimlik no', { maxlength: 11, inputmode: 'numeric' }], ['address', 'Adres', { maxlength: 300 }]];
     const inputs = (c) => F.map(([k, t, p]) => [k, h('input', { ...p, value: c?.[k] ?? '' }), t]); const values = (i) => Object.fromEntries(i.map(([k, e]) => [k, e.value])); const fields = (i, open = false) => [...i.slice(0, 3).map(([, e, t]) => field(t, e)), h('details', { open }, h('summary', {}, 'Fatura bilgileri'), i.slice(3).map(([, e, t]) => field(t, e)))];
-    const add = () => { const i = inputs(); const b = h('input', { required: true, maxlength: 80, placeholder: 'Merkez' }); const trial = h('input', { type: 'number', min: 1, max: 365, placeholder: 'Boş = süre konmaz' });
-      const [name, who, phone, bill] = fields(i); form('Yeni firma', [name, who, phone, field('İlk şubenin adı', b), field('Ücretsiz süre (gün)', trial), bill], async () => {
-        const c = await api('/companies', values(i)); const x = await api('/branches', { name: b.value, company_id: c.id }); const r = await api(`/branches/${x.id}/activation`, { trial_days: trial.value ? Number(trial.value) : null });
+    const add = async () => { const lic = await ours.licenseFields(); const i = inputs(); const b = h('input', { required: true, maxlength: 80, placeholder: 'Merkez' }); const trial = h('input', { type: 'number', min: 1, max: 365, placeholder: 'Boş = süre konmaz' });
+      const [name, who, phone, bill] = fields(i); form('Yeni firma', [name, who, phone, field('İlk şubenin adı', b), ...lic.el, field('Ücretsiz süre (gün)', trial), bill], async () => {
+        const c = await api('/companies', values(i)); const x = await api('/branches', { name: b.value, company_id: c.id }); const r = await api(`/branches/${x.id}/activation`, { ...lic.value, trial_days: trial.value ? Number(trial.value) : null });
         await show('companies'); setTimeout(() => showCode(`${values(i).name}, ${b.value}`, r)); }, 'Ekle'); };
     const edit = (c) => { const i = inputs(c); const on = check('Müşterimiz', c.active);
       form(c.name, [...fields(i, !!(c.legal_name || c.tax_no)), on.el, h('p', { class: 'muted' }, 'İşareti kaldırırsanız firmanın bütün şubelerinin merkez bağlantısı kapanır. Kasalar satışa devam eder. Yeniden açarsanız şubeleri Şubeler ekranından tek tek açın.')], async () => { await api(`/companies/${c.id}`, { ...values(i), active: on.value }, 'PUT'); show('companies'); }); };
-    const open = (c) => { company = c.id; show('branches'); };
+    const open = (c) => { company = c.id; show('branches'); }; const visit = (c) => window.open(`/?firma=${c.id}`, '_blank');
     const state = (c) => (c.days_left == null ? 'Takip edilmiyor' : c.days_left < 0 ? `${-c.days_left} gün gecikti` : `${c.days_left} gün kaldı`);
-    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Firmalar'), h('button', { class: 'primary', onclick: add }, 'Firma ekle')), h('section', {}, table([['Firma'], ['Yetkili'], ['Şube', 1], ['Bağlantısız', 1], ['Aylık toplam', 1], ['En yakın ödeme'], ['']], list.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), [c.contact, c.phone].filter(Boolean).join(', ') || '–', c.branches, h('span', { class: c.offline ? 'stale' : '' }, c.offline || '–'), tl(c.monthly),
-      h('span', { class: c.days_left != null && c.days_left <= 7 ? 'stale' : '' }, state(c)), h('span', { class: 'row' }, h('button', { 'aria-label': `${c.name} şubeleri`, onclick: () => open(c) }, 'Şubeleri'), h('button', { 'aria-label': `${c.name} düzenle`, onclick: () => edit(c) }, 'Düzenle'))]), 'İlk müşterinizi ekleyin.')));
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Firmalar'), h('button', { class: 'primary', onclick: guard(add) }, 'Firma ekle')), h('section', {}, table([['Firma'], ['Yetkili'], ['Şube', 1], ['Bağlantısız', 1], ['Aylık toplam', 1], ['En yakın ödeme'], ['']], list.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), [c.contact, c.phone].filter(Boolean).join(', ') || '–', c.branches, h('span', { class: c.offline ? 'stale' : '' }, c.offline || '–'), tl(c.monthly),
+      h('span', { class: c.days_left != null && c.days_left <= 7 ? 'stale' : '' }, state(c)), h('span', { class: 'row' }, h('button', { 'aria-label': `${c.name} şubeleri`, onclick: () => open(c) }, 'Şubeleri'), c.active && h('button', { 'aria-label': `${c.name} panelini aç`, onclick: () => visit(c) }, 'Panelini aç'), h('button', { 'aria-label': `${c.name} düzenle`, onclick: () => edit(c) }, 'Düzenle'))]), 'İlk müşterinizi ekleyin.')));
   }],
   menu: ['Menü ve fiyat', async (el) => {
     const { products, waiting } = await api('/menu');
@@ -99,16 +112,12 @@ const views = {
   }],
   branches: ['Şubeler', async (el) => {
     const [list, firms] = await Promise.all([api('/branches'), api('/companies?company=')]); const firmPick = (v) => picker(firms.filter((f) => f.active || f.id === v).map((f) => [f.id, f.name]), v);
-    const edit = (b) => { const firm = firmPick(b.company_id); const name = h('input', { value: b.name, required: true, maxlength: 80 }); const pilot = check('Pilot şube (yeni sürümü önce alır)', b.pilot); const active = check('Etkin', b.active);
-      form('Şubeyi düzenle', [field('Firma', firm), field('Şube adı', name), h('p', { class: 'muted' }, 'Firma değişirse eski firmanın patronu bu şubeyi göremez.'), pilot.el, active.el], async () => { await api(`/branches/${b.id}`, { company_id: firm.value, name: name.value, pilot: pilot.value, active: active.value }, 'PUT'); show('branches'); }); };
-    const makeCode = (id, trial) => api(`/branches/${id}/activation`, { trial_days: trial.value ? Number(trial.value) : null });
+    const makeCode = (id, trial, lic) => api(`/branches/${id}/activation`, { ...lic.value, trial_days: trial.value ? Number(trial.value) : null });
     const trialInput = () => h('input', { type: 'number', min: 1, max: 365, placeholder: 'Boş = süre konmaz' });
-    const add = () => { const name = h('input', { required: true, maxlength: 80 }); const trial = trialInput(); const firm = firmPick(company); form('Yeni şube', [field('Firma', firm), field('Şube adı', name), field('Ücretsiz süre (gün)', trial)], async () => { const b = await api('/branches', { name: name.value, company_id: firm.value }); const r = await makeCode(b.id, trial); await show('branches'); setTimeout(() => showCode(name.value, r)); }, 'Ekle'); };
-    const activate = (b) => { const trial = trialInput(); form(`${b.name}: yeni aktivasyon kodu`, [h('p', {}, 'Kod kasada kullanılınca bu şubeye bağlı eski bilgisayarın merkez bağlantısı kesilir. Bilgisayar değişiyorsa önce yeni kasada son yedeğe dönün.'), field('Ücretsiz süre (gün, abonelik tarihi boşsa geçerli)', trial)], async () => { const r = await makeCode(b.id, trial); await show('branches'); setTimeout(() => showCode(b.name, r)); }, 'Kod oluştur'); };
-    const key = (b, kind, text) => form(text, [h('p', {}, kind === 'sync' || b[{ integration: 'has_integration', data: 'has_data' }[kind]] ? 'Eski anahtar hemen geçersiz olur.' : kind === 'data' ? 'Muhasebe veya rapor yazılımı bu anahtarla yalnızca günlük satışı okur.' : 'Yemek platformu köprüsü bu anahtarla sipariş gönderir.')], async () => { const r = await api(`/branches/${b.id}/keys/${kind}`, {}); await show('branches'); setTimeout(() => showKey(`${b.name}: ${text}`, r.key)); }, 'Anahtar oluştur');
-    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Şubeler'), firms.some((f) => f.active) ? h('button', { class: 'primary', onclick: add }, 'Şube ekle') : h('button', { class: 'primary', onclick: () => show('companies') }, 'Önce firma ekle')), h('section', {}, table([['Firma'], ['Şube'], ['Sürüm'], ['Durum'], ['QR menü'], ['']], list.map((b) => [b.company, b.name + (b.pilot ? ' (pilot)' : '') + (b.active ? '' : ' (kapalı)'), b.app_version ?? '–',
+    const add = async () => { const lic = await ours.licenseFields(); const name = h('input', { required: true, maxlength: 80 }); const trial = trialInput(); const firm = firmPick(company); form('Yeni şube', [field('Firma', firm), field('Şube adı', name), ...lic.el, field('Ücretsiz süre (gün)', trial)], async () => { const b = await api('/branches', { name: name.value, company_id: firm.value }); const r = await makeCode(b.id, trial, lic); await show('branches'); setTimeout(() => showCode(name.value, r)); }, 'Ekle'); };
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Şubeler'), firms.some((f) => f.active) ? h('button', { class: 'primary', onclick: guard(add) }, 'Şube ekle') : h('button', { class: 'primary', onclick: () => show('companies') }, 'Önce firma ekle')), h('section', {}, table([['Firma'], ['Şube'], ['Sürüm'], ['Durum'], ['QR menü'], ['']], list.map((b) => [b.company, b.name + (b.pilot ? ' (pilot)' : '') + (b.active ? '' : ' (kapalı)'), b.app_version ?? '–',
       h('span', { class: b.update_error ? 'stale' : '' }, b.update_error ?? when(b.last_seen_at)), h('a', { href: `/m/${b.slug}`, target: '_blank' }, 'Menüyü aç'),
-      h('span', { class: 'row' }, h('button', { onclick: () => edit(b) }, 'Düzenle'), b.active && h('button', { onclick: () => activate(b) }, 'Aktivasyon kodu'), h('button', { onclick: () => key(b, 'sync', 'Şube anahtarını yenile') }, 'Şube anahtarı'), h('button', { onclick: () => key(b, 'integration', 'Entegrasyon anahtarı') }, 'Entegrasyon'), h('button', { onclick: () => key(b, 'data', 'Satış verisi anahtarı') }, 'Satış verisi'))]), 'İlk şubeyi ekleyin.')));
+      h('button', { class: 'primary', 'aria-label': `${b.name} kartını aç`, onclick: guard(() => ours.card(b.id)) }, 'Aç')]), 'İlk şubeyi ekleyin.')));
   }],
   platforms: ['Yemek platformları', async (el) => {
     const [d, branches] = await Promise.all([api('/platforms'), api('/branches')]);
@@ -181,10 +190,12 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
-const GROUPS = [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['companies', 'branches', 'menu', 'send', 'audits', 'platforms']], ['Gelir', ['subscriptions', 'royalty']], ['Yönetim', ['owners', 'users', 'releases']]];
+const GROUPS = FOUNDER ? [['Takip', ['home', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['subscriptions']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
+  : [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {
+  if (visiting) return;
   const all = me.company ? [] : await api('/branches?company='); const firms = [...new Map(all.map((b) => [b.company_id, b.company]))].sort((a, b) => a[1].localeCompare(b[1], 'tr'));
   if (!firms.some(([id]) => id === company)) company = '';
   const el = $('firma'); el.hidden = firms.length < 2 && !me.company;
@@ -197,9 +208,17 @@ const show = guard(async (name) => {
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
-Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), { releases });
-$('brand').replaceWith(logo('MERKEZ'));
+const ours = founder({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker });
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : {}, { releases });
+const allowed = GROUPS.flatMap(([, k]) => k); for (const k of Object.keys(views)) if (!allowed.includes(k)) delete views[k];
+$('brand').replaceWith(logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'));
+$('cikis').addEventListener('click', async () => { await fetch('/api/panel-cikis', { method: 'POST' }).catch(() => {}); location.replace(FOUNDER ? '/kurucu/' : '/'); });
 me = await api('/me');
-if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(k === 'companies' ? 'branches' : k)) delete views[k];
-if (Object.keys(views).length) show(Object.keys(views)[0]);
+if (FOUNDER && me.company) location.replace('/'); // firma kullanıcısı kurucu paneline giremez, verisi de zaten kapalıdır
+if (!FOUNDER && !me.company) {
+  const firm = visiting && (await api('/companies?company=')).find((c) => c.id === visiting); if (!firm) location.replace('/kurucu/');
+  else document.body.prepend(h('div', { class: 'bant' }, h('b', {}, `${firm.name} panelini görüyorsunuz.`), 'Yaptığınız değişiklik müşterinin şubelerine gider.', h('a', { href: '/kurucu/' }, 'Kurucu paneline dön')));
+}
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k)) delete views[k];
+const first = GROUPS.flatMap(([, k]) => k).find((k) => views[k]); if (first) show(first);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

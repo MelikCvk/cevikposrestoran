@@ -7,6 +7,7 @@ import { mountCash } from './cash.js';
 import { mountAdmin } from './admin.js';
 import { mountCustomers } from './customers.js';
 import { mountStock } from './stock.js';
+import { mountDevices } from './cihaz.js';
 import { mountReports } from './reports.js';
 import { mountSystem, systemStatus } from './system.js';
 import { mountMenuImport } from './menu-import.js';
@@ -38,6 +39,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountDisplay(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
   mountLicense(app, db, license);
+  mountDevices(app, db);
   mountOrders(app, db);
   mountCash(app, db);
   fiscal.mount(app);

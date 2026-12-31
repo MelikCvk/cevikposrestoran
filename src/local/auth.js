@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { HttpError, withTx } from '../shared/util.js';
 import { hashPin } from '../shared/pin.js';
 import { uuid, text, audit } from './lib.js';
+import { useDevice } from './cihaz.js';
 
 export { hashPin };
 
@@ -90,12 +91,13 @@ const publicUser = (u) => ({
 const tokenOf = (req) => /(?:^|;\s*)pos_session=([\w-]+)/.exec(req.get('cookie') ?? '')?.[1];
 const cookieOptions = { httpOnly: true, sameSite: 'strict', path: '/' };
 
-async function startSession(db, res, user) {
+async function startSession(db, req, res, user) {
+  const device = await useDevice(db, req, res);
   const token = randomBytes(32).toString('base64url');
   await db.query('delete from sessions where expires_at < now()');
-  await db.query(`insert into sessions(token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(hours => $3))`,
-    [sha(token), user.id, SESSION_HOURS]);
-  res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 });
+  await db.query(`insert into sessions(token_hash, user_id, expires_at, device_id) values ($1, $2, now() + make_interval(hours => $3), $4)`,
+    [sha(token), user.id, SESSION_HOURS, device.id ?? device]);
+  res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 }); device.cookie?.();
   res.json({ user: publicUser(user) });
 }
 
@@ -125,11 +127,11 @@ export function mountAuth(app, db) {
       await audit(c, { user: u }, 'setup');
       return u.id;
     });
-    await startSession(db, res, (await db.query(`${USER_SQL} where u.id = $1`, [id])).rows[0]);
+    await startSession(db, req, res, (await db.query(`${USER_SQL} where u.id = $1`, [id])).rows[0]);
   });
 
   app.post('/api/login', async (req, res) => {
-    await startSession(db, res, await verifyPin(db, req.body?.user_id, req.body?.pin));
+    await startSession(db, req, res, await verifyPin(db, req.body?.user_id, req.body?.pin));
   });
   app.post('/api/logout', async (req, res) => {
     const token = tokenOf(req);

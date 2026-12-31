@@ -125,7 +125,7 @@ test('panel kullanıcısı yalnız kendi bölümünü açar', async () => {
   const u = ok(await s.panel('/users')).users[0]; ok(await s.panel(`/users/${u.id}`, { name: 'Ayşe', sections: ['summary'], active: true }, 'PUT')); assert.equal((await as('/api/panel/menu')).status, 403); ok(await as('/api/panel/summary'));
   const again = ok(await s.panel(`/users/${u.id}/password`, {})).password; assert.equal((await as('/api/panel/me')).status, 401, 'eski şifre hemen geçersiz'); ok(await as('/api/panel/me', {}, again));
   ok(await s.panel(`/users/${u.id}`, { name: 'Ayşe', sections: ['summary'], active: false }, 'PUT')); assert.equal((await as('/api/panel/me', {}, again)).status, 401);
-  const { log } = ok(await s.panel('/users')); assert.ok(log.some((l) => l.who === 'Ana hesap' && l.path === '/api/panel/users')); assert.equal(JSON.stringify(log).includes(again), false);
+  const { log } = ok(await s.panel('/users')); assert.ok(log.some((l) => l.who === 'Kurucu' && l.path === '/api/panel/users')); assert.equal(JSON.stringify(log).includes(again), false);
 });
 
 test('telefondan bakiye: kişisel veri merkeze gitmez, silinince kapanır', async () => {

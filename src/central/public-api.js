@@ -171,6 +171,7 @@ export function mountInbox(sync, db) {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
       JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, online_reservations: b.online_reservations === true, privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
+    if (Array.isArray(b.devices)) await db.query('update restaurants set devices = $2, devices_at = now() where id = $1', [req.restaurant.id, JSON.stringify(b.devices.slice(0, 500).map((d) => ({ name: String(d?.name ?? '').slice(0, 40), main: d?.main === true, last_seen_at: String(d?.last_seen_at ?? '').slice(0, 30) })))]);
     // Eski sürüm şube fotoğraf listesi göndermez; o zaman hiçbir şeye dokunulmaz.
     let missing = [];
     if (Array.isArray(b.images)) {
@@ -180,10 +181,10 @@ export function mountInbox(sync, db) {
       const keep = new Set(list.map((x) => x.id)); const gone = [...have.keys()].filter((k) => !keep.has(k));
       if (gone.length) await db.query('delete from product_images where restaurant_id = $1 and product_id = any($2::uuid[])', [req.restaurant.id, gone]);
     }
-    const sub = (await db.query('select paid_until::text from restaurants where id = $1', [req.restaurant.id])).rows[0];
+    const sub = (await db.query('select r.paid_until::text, r.device_limit, p.name plan from restaurants r left join license_plans p on p.id = r.plan_id where r.id = $1', [req.restaurant.id])).rows[0];
     // Aynı firmanın veya aynı patronun şubeleri birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
     const peers = (await db.query(PEERS, [req.restaurant.id])).rows;
-    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, missing_images: missing });
+    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, device_limit: sub.device_limit, plan: sub.plan, missing_images: missing });
   });
   sync.post('/tickets', async (req, res) => {
     const { id, body, user_name: name } = req.body ?? {};

@@ -2,6 +2,7 @@
 import express from 'express';
 import { HttpError, withTx } from '../shared/util.js';
 import { rateLimit } from '../shared/incoming.js';
+import { setLicense } from './kurucu.js';
 import { newCode, readCode, hashOf } from '../shared/aktivasyon.js';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -35,6 +36,7 @@ export function mountActivationAdmin(app, db) {
     const code = newCode();
     const expires = await withTx(db, async (c) => {
       if (!(await c.query('select 1 from restaurants where id = $1 and active for update', [id])).rowCount) throw new HttpError(404, 'Şube bulunamadı veya kapalı');
+      if (req.body?.plan_id !== undefined) await setLicense(c, id, req.body);
       await c.query('delete from activations where restaurant_id = $1 and used_at is null', [id]); // tek geçerli kod kalsın
       return (await c.query('insert into activations(code_hash, restaurant_id, trial_days) values ($1, $2, $3) returning expires_at', [hashOf(code), id, days])).rows[0].expires_at;
     });

@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { createSessions } from './oturum.js';
+import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
 import { companyScope, ownBranches, mountCompanies } from './firma.js';
 import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
@@ -122,25 +124,29 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
 
   // --- Yönetim paneli ---
   const failures = rateLimit(10, 60_000, true);
-  const users = createPanelUsers(db);
+  const users = createPanelUsers(db); const sessions = createSessions(db, passwordHash, users);
+  sessions.mount(app, failures);
+  // Sayfaların kendisi gizli değildir; veri yalnızca girişten sonra gelir.
+  app.use('/kurucu', express.static(fileURLToPath(new URL('./kurucu', import.meta.url))));
+  app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
   app.use(failures, async (req, res, next) => {
     const encoded = /^Basic (\S+)$/.exec(req.get('authorization') ?? '')?.[1] ?? '';
     const given = Buffer.from(encoded, 'base64').toString();
     const password = given.slice(given.indexOf(':') + 1);
-    const master = timingSafeEqual(sha256(password), passwordHash);
+    const session = encoded ? null : await sessions.read(req); if (session?.user) req.panelUser = session.user;
+    const master = session ? !session.user : timingSafeEqual(sha256(password), passwordHash);
     if (encoded && !master) req.panelUser = await users.verify(given.slice(0, Math.max(0, given.indexOf(':'))), password);
     if (master || req.panelUser) {
       // Tarayıcı şifreyi başka sitelerin isteklerine de ekler; değişiklikler özel başlık ister (CSRF).
       if (req.method !== 'GET' && req.get('x-panel') !== '1') throw new HttpError(403, 'Geçersiz istek');
       if (req.panelUser && !users.allowed(req.panelUser, req)) throw new HttpError(403, 'Bu bölüm için yetkiniz yok');
       // Kim neyi değiştirdi: gövde kaydedilmez, içinde şifre veya anahtar olabilir.
-      if (req.method !== 'GET') { const [who, path] = [req.panelUser?.name ?? 'Ana hesap', req.path.slice(0, 200)]; res.on('finish', () => { db.query('insert into panel_log(who, method, path, status) values ($1, $2, $3, $4)', [who, req.method, path, res.statusCode]).catch(() => {}); }); }
+      if (req.method !== 'GET') { const [who, path] = [req.panelUser?.name ?? 'Kurucu', req.path.slice(0, 200)]; res.on('finish', () => { db.query('insert into panel_log(who, method, path, status) values ($1, $2, $3, $4)', [who, req.method, path, res.statusCode]).catch(() => {}); }); }
       return next();
     }
     if (encoded) failures.hit(req.ip);
-    res.set('WWW-Authenticate', 'Basic realm="Merkez Panel", charset="UTF-8"').status(401).send('Giriş gerekli');
+    res.status(401).json({ error: 'Giriş yapın' });
   });
-  app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
 
   app.use('/api/panel', companyScope);
   app.get('/api/panel/summary', async (req, res) => {
@@ -200,7 +206,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
     const column = { sync: 'api_key_hash', integration: 'integration_key_hash', data: 'data_key_hash' }[req.params.kind];
     if (!column) throw new HttpError(404, 'Bulunamadı');
     const key = `${{ sync: 'rp', integration: 'ri', data: 'rd' }[req.params.kind]}_${randomBytes(32).toString('base64url')}`;
-    const r = await db.query(`update restaurants set ${column} = $2 where id = $1`, [branchId(req.params.id), sha256(key).toString('hex')]);
+    const r = await db.query(`update restaurants set ${column} = $2${req.params.kind === 'sync' ? '' : `, ${req.params.kind}_key_at = now()`} where id = $1`, [branchId(req.params.id), sha256(key).toString('hex')]);
     if (!r.rowCount) throw new HttpError(404, 'Şube bulunamadı');
     res.json({ key });
   });
@@ -237,6 +243,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   platforms.mountPanel(app);
   mountCompanies(app, db);
+  mountFounder(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

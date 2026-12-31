@@ -8,6 +8,7 @@ const P = {
   summary: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z', branches: 'M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5', platforms: 'M7 3h10v18H7zM11 18h2', owners: 'M4 8l4 4 4-7 4 7 4-4-2 11H6z', subscriptions: 'M3 6h18v12H3zM3 10h18M6 15h4', users: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.5 3.5-7 8-7s8 2.5 8 7',
   send: 'M21 3L10 14M21 3l-7 18-4-7-7-4z', audits: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M9 14l2 2 4-4', feedback: 'M4 4h16v12H9l-5 4zM8 9h8M8 12h5', royalty: 'M6 18L18 6M8 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM16 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', releases: 'M12 3v12M7 10l5 5 5-5M4 20h16',
   reports: 'M4 20h16M6 16v-5M11 16V6M16 16v-8',
+  home: 'M4 12l8-8 8 8M6 10v10h12V10M10 20v-6h4v6', licenses: 'M14 10a4 4 0 1 0-3.5 4L13 16h2v2h2v2h3v-3l-6-6zM9.5 9.5h.01',
   companies: 'M5 21V4h9v17M14 9h5v12M3 21h18M8 8h3M8 12h3M8 16h3',
   shop: 'M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5', shield: 'M12 3l8 3v6c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5', wifi: 'M3 9a14 14 0 0 1 18 0M6 13a9 9 0 0 1 12 0M9 16.5a4.5 4.5 0 0 1 6 0M12 20v.01', next: 'M9 5l7 7-7 7', done: 'M5 12l5 5 9-10',
 };

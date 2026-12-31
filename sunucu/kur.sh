@@ -38,9 +38,9 @@ docker compose up -d --build
 
 echo "4/4 Açılması bekleniyor"
 for _ in $(seq 1 30); do
-  kod=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "https://$alan/" || true)
+  kod=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "https://$alan/kurucu/" || true)
   case "$kod" in 200|401)
-    echo; echo "HAZIR: https://$alan"
+    echo; echo "HAZIR: https://$alan/kurucu/"
     echo "Kullanıcı adı: yonetici"
     echo "Şifreyi görmek için: sudo grep PANEL_SIFRE $PWD/.env"
     echo "Şifreyi kimseye göndermeyin. $PWD/.env dosyasının bir kopyasını güvenli bir yerde saklayın."

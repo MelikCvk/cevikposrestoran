@@ -34,7 +34,7 @@ sudo bash sunucu/kur.sh merkez.alanadi.com
 
 Betik Docker'ı kurar, şifreleri üretip `sunucu/.env` dosyasına yazar ve programı açar.
 
-Panel `https://alan-adı` adresinde açılır (kullanıcı adı serbest, şifre `PANEL_SIFRE`). HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
+**Kurucu paneli** `https://alan-adı/kurucu/` adresindedir: firma, şube, lisans, anahtar, abonelik, destek ve sürüm (kullanıcı adı serbest, şifre `PANEL_SIFRE`). **Firma paneli** `https://alan-adı` adresidir; müşterinin ofisi, sizin **Kullanıcılar** ekranında firmasını seçerek açtığınız hesapla girer ve yalnız kendi şubelerini görür. Oturum 12 saat sürer. HTTPS sertifikası kendiliğinden alınır. Günlük yedekler `yedek` biriminde tutulur; sunucu bozulmasına karşı düzenli olarak başka yere kopyalayın.
 Yedekten dönüş: `docker compose exec merkez node scripts/yedek.js geri /yedek/DOSYA --merkez`, ardından `docker compose restart merkez`.
 Güncelleme: `git pull && sudo bash sunucu/kur.sh`. **Önce merkez, sonra şubeler güncellenir.**
 
@@ -78,7 +78,9 @@ RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastir
 - **Firmalar:** Her şube bir firmaya bağlıdır. Soldaki firma seçimi bütün ekranları o firmaya süzer. Fiyat, kampanya, kupon, menü ve ayar gönderimi iki firmaya birden yapılamaz; duyuru yapılabilir. Çok şubeli firma aboneliğini tek seferde ödeyebilir. Firmanın kendi merkez ofisi için **Kullanıcılar** bölümünde firmaya bağlı kullanıcı açılır; kişi yalnız kendi şubelerini görür.
 - **Raporlar:** Panelde **Raporlar**, patronun telefonunda **Rapor** sekmesi. Tarih aralığı ve şube seçilir; ciro, şube, saat, ürün, kategori, ödeme, kanal, personel, iptal ve KDV dökümü önceki dönemle karşılaştırılır (aynı haftanın günleri). Excel ve yazdır/PDF çıktısı vardır. Rakamlar kasadaki rapor ile aynı tanımı kullanır.
 - **Patron sayfası (`/patron/`):** Patron firmaya bağlanırsa sonradan açılan şubeleri de görür. Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
-- **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
+- **Lisanslar:** Kurucu panelinde **Lisanslar > Lisans üret** firma, şube, tür ve cihaz hakkı seçip kod verir. Aynı ekran her türün kaç firmada, kaç şubede olduğunu ve kaç cihazın kullanıldığını gösterir. PIN ile girilen her bilgisayar, tablet ve telefon bir cihazdır; 30 gün girmeyen düşer. Hak dolunca yalnız yeni cihaz eklenemez, kasa bilgisayarı ve kayıtlı cihazlar durmaz. Sahibi kasada **Ayarlar > Lisans** ekranından cihaz kaldırabilir.
+- **Şube kartı:** **Şubeler > Aç** lisans, cihaz, anahtar (yenile, iptal et), iç not, destek, ödeme ve yapılan işlemleri tek yerde gösterir.
+- **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Aç > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Masalar ve tablet** bağlantı kodu kasadadır.
 - **Toplu ve ileri tarihli fiyat değişikliği** Menü ekranında, **müşteri grupları** Müşteriler ekranında, şubelere **yeni ürün** gönderme merkez panelinde Menü ve fiyat altındadır.
 - **Kılavuz:** Kasada sağ üstteki **Yardım**. Kurulum günü için `belgeler/restorana-kurulum-listesi.md`, satış için `belgeler/fiyat-onerisi.md`, destek için `belgeler/destek-duzeni.md`, tanıtım sayfası için `tanitim/` (iletişim bilgisi eklenmeli).
