@@ -1,3 +1,4 @@
+import { reportView } from '/ortak/rapor.js';
 const main = document.getElementById('main'); const logout = document.getElementById('logout');
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
 const dayName = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', o);
@@ -19,6 +20,7 @@ async function api(path, body) {
   if (!res.ok) throw Object.assign(new Error(data.error ?? 'İşlem yapılamadı'), { status: res.status });
   return data;
 }
+const reportState = {}; let view = 'day';
 let day = ''; let branch = ''; let signedIn = false; let request = 0;
 function login() {
   signedIn = false; logout.hidden = true;
@@ -44,8 +46,16 @@ const eventText = (e) => {
   const amount = ['price_change', 'item_price'].includes(e.action) ? `${tl(d.from)} → ${tl(d.to)}` : Number.isFinite(d.amount) ? tl(Math.abs(d.amount)) : '';
   return [[h('span', {}, `${ACTION[e.action]}${what ? `: ${what}` : ''}`, h('br'), h('span', { class: 'muted' }, [time(e.at), e.user_name, e.approver_name && `onay: ${e.approver_name}`, d.reason, e.branch].filter(Boolean).join(' · ')))], amount];
 };
+const tabs = () => h('nav', { class: 'filters', 'aria-label': 'Görünüm' }, [['day', 'Günlük'], ['report', 'Rapor']].map(([k, t]) => h('button', { 'aria-current': view === k && 'page', onclick: () => { if (view === k) return; view = k; load().catch((e) => document.getElementById('error')?.replaceChildren(e.message)); } }, t)));
+async function loadReport(mine) {
+  const box = h('div'); const fetchReport = async (q) => { try { return await api(`/report?${q}`); } catch (e) { if (e.status === 401) { login(); return new Promise(() => {}); } throw e; } };
+  await reportView(box, reportState, { load: fetchReport, href: (q) => `/api/patron/report?${q}`, title: 'Rapor' });
+  if (mine === request && view === 'report') { signedIn = true; logout.hidden = false; main.classList.add('genis'); main.replaceChildren(tabs(), h('p', { id: 'error', class: 'bad', role: 'alert' }), box); }
+}
 async function load() {
   const mine = ++request;
+  if (view === 'report') return loadReport(mine);
+  main.classList.remove('genis');
   const d = await api(`/summary?${new URLSearchParams({ ...(day && { day }), ...(branch && { branch }) })}`).catch((e) => {
     if (e.status === 401) { login(); return null; }
     if (!signedIn) throw e;
@@ -58,7 +68,7 @@ async function load() {
   const date = h('input', { type: 'date', 'aria-label': 'Gün', max: d.today, value: d.day, onchange: (e) => { if (e.target.value) { day = e.target.value === d.today ? '' : e.target.value; load(); } } });
   const stale = d.branches.filter((b) => b.stale && (!branch || b.id === branch));
   const open = main.querySelector('details')?.open;
-  main.replaceChildren(...[h('div', { class: 'filters' }, d.branches.length > 1 ? pick : null, date, day ? h('button', { onclick: () => { day = ''; load(); } }, 'Bugün') : null), h('p', { id: 'error', class: 'bad', role: 'alert' }),
+  main.replaceChildren(...[tabs(), h('div', { class: 'filters' }, d.branches.length > 1 ? pick : null, date, day ? h('button', { onclick: () => { day = ''; load(); } }, 'Bugün') : null), h('p', { id: 'error', class: 'bad', role: 'alert' }),
     h('section', {}, h('p', { class: 'muted' }, d.day === d.today ? 'Bugünkü tahsilat' : `${dayName(d.day)} tahsilatı`), h('p', { class: 'hero' }, tl(d.total)),
       h('p', { class: 'muted' }, change === null ? 'Geçen hafta aynı gün satış yok' : `Geçen hafta aynı gün ${d.day === d.today ? 'toplam ' : ''}${tl(d.last_week)}${d.day === d.today ? '' : ` (${change > 0 ? '+' : ''}${change}%)`}`),
       h('div', { class: 'stats' }, h('span', { class: 'muted' }, h('b', {}, String(d.orders)), 'kapanan adisyon'), h('span', { class: 'muted' }, h('b', {}, d.orders ? tl(d.total / d.orders) : '–'), 'adisyon başına'),
@@ -72,6 +82,6 @@ async function load() {
     rows('İptal, ikram, indirim ve iadeler', d.events.map(eventText), 'Bu gün kayıt yok.')].filter(Boolean));
   if (open) main.querySelector('details').open = true;
 }
-logout.addEventListener('click', async () => { await api('/logout', {}).catch(() => {}); day = branch = ''; login(); });
+logout.addEventListener('click', async () => { await api('/logout', {}).catch(() => {}); day = branch = ''; view = 'day'; for (const k of Object.keys(reportState)) delete reportState[k]; login(); });
 load().catch((e) => { login(); main.querySelector('[role=alert]').textContent = e.message; });
-setInterval(() => { if (signedIn && !document.hidden && !['SELECT', 'INPUT'].includes(document.activeElement?.tagName)) load(); }, 60_000);
+setInterval(() => { if (signedIn && view === 'day' && !document.hidden && !['SELECT', 'INPUT'].includes(document.activeElement?.tagName)) load(); }, 60_000);

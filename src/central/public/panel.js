@@ -1,4 +1,5 @@
 import { management } from './yonetim.js';
+import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +41,7 @@ const many = (list) => new Set(list.map((x) => x.company)).size > 1; // birden �
 const branchLabel = (b, list) => (many(list) ? `${b.company}: ${b.name}` : b.name);
 const picker = (options, value) => h('select', {}, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
 let me = {};
+const reportState = {};
 const views = {
   summary: ['Özet', async (el, day = '') => {
     const d = await api(`/summary${day && `?day=${day}`}`);
@@ -50,6 +52,11 @@ const views = {
         d.restaurants.map((r) => [branchLabel(r, d.restaurants), tl(r.total), tl(r.cash), tl(r.card), r.orders, tl(r.voids), tl(r.comps), tl(r.discounts), h('span', { class: r.cash_diff ? 'stale' : '' }, r.cash_diff == null ? '–' : tl(r.cash_diff)), r.low_stock || '–',
           h('span', { class: r.stale ? 'stale' : '' }, when(r.last_seen_at) + (r.stale && r.last_seen_at ? ' (bağlantı yok)' : ''))]), 'Henüz şube yok.')),
       h('section', {}, h('h2', {}, 'En çok kazandıran ürünler'), table([['Ürün'], ['Adet', 1], ['Tutar', 1]], d.products.map((p) => [p.name, p.qty, tl(p.total)]), 'Bu gün satış yok.')));
+  }],
+  reports: ['Raporlar', async (el) => {
+    if (reportState.company !== company) Object.assign(reportState, { company, branch: '' });
+    const path = (q) => `/reports?${q}`;
+    await reportView(el, reportState, { load: (q) => api(path(q)), href: (q) => `/api/panel${path(q)}${company && `&company=${company}`}` });
   }],
   companies: ['Firmalar', async (el) => {
     const list = await api('/companies?company=');
@@ -174,7 +181,7 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
-const GROUPS = [['Günlük', ['summary', 'feedback']], ['Şubeler', ['companies', 'branches', 'menu', 'send', 'audits', 'platforms']], ['Gelir', ['subscriptions', 'royalty']], ['Yönetim', ['owners', 'users', 'releases']]];
+const GROUPS = [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['companies', 'branches', 'menu', 'send', 'audits', 'platforms']], ['Gelir', ['subscriptions', 'royalty']], ['Yönetim', ['owners', 'users', 'releases']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {

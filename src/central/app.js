@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { mountPanelReport, mountReportFiles } from './rapor.js';
 import { companyScope, ownBranches, mountCompanies } from './firma.js';
 import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
@@ -115,6 +116,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
   platforms.mountHooks(app);
+  mountReportFiles(app);
   mountOwner(app, db);
   mountActivation(app, db);
 
@@ -235,6 +237,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   platforms.mountPanel(app);
   mountCompanies(app, db);
+  mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);
   mountManagement(app, db);

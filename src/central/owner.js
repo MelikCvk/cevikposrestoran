@@ -3,6 +3,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
+import { ownerBranches, sendReport } from './rapor.js';
 import { rateLimit } from '../shared/incoming.js';
 
 const scrypt = promisify(scryptCb);
@@ -48,6 +49,7 @@ export function mountOwner(app, db) {
     await db.query('delete from owner_sessions where token_hash = $1', [sha(tokenOf(req))]);
     res.set('set-cookie', cookie(req, '', 0)).json({ ok: true });
   });
+  api.get('/report', async (req, res) => sendReport(db, req, res, await ownerBranches(db, req.owner.id)));
   api.get('/summary', async (req, res) => {
     const today = (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     const day = req.query.day || today;

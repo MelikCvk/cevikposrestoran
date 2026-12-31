@@ -76,6 +76,7 @@ RobotPOS ile karşılaştırma ve eksik kalanlar: `belgeler/robotpos-karsilastir
 ### Satış ve destek için
 
 - **Firmalar:** Her şube bir firmaya bağlıdır. Soldaki firma seçimi bütün ekranları o firmaya süzer. Fiyat, kampanya, kupon, menü ve ayar gönderimi iki firmaya birden yapılamaz; duyuru yapılabilir. Çok şubeli firma aboneliğini tek seferde ödeyebilir. Firmanın kendi merkez ofisi için **Kullanıcılar** bölümünde firmaya bağlı kullanıcı açılır; kişi yalnız kendi şubelerini görür.
+- **Raporlar:** Panelde **Raporlar**, patronun telefonunda **Rapor** sekmesi. Tarih aralığı ve şube seçilir; ciro, şube, saat, ürün, kategori, ödeme, kanal, personel, iptal ve KDV dökümü önceki dönemle karşılaştırılır (aynı haftanın günleri). Excel ve yazdır/PDF çıktısı vardır. Rakamlar kasadaki rapor ile aynı tanımı kullanır.
 - **Patron sayfası (`/patron/`):** Patron firmaya bağlanırsa sonradan açılan şubeleri de görür. Restoran sahibi cirosunu telefondan görür, hiçbir şeyi değiştiremez. Hesap panelde **Patronlar** bölümünden açılır.
 - **Abonelik:** Panelde **Abonelikler** ücreti, ödenen son günü ve alınan ödemeleri tutar. Son 7 günde kasada yalnızca sahibine uyarı çıkar. Süre dolunca satış durmaz; **Şubeler > Düzenle > Etkin** kapatılırsa merkez aktarımı ve QR menü kesilir, kasa çalışmayı sürdürür.
 - **Menüyü Excel'den yükleme**, ürün fotoğrafı ve **Ayarlar > Masalar ve tablet** bağlantı kodu kasadadır.
