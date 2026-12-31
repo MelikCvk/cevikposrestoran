@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mountPublicApi, mountInbox } from './public-api.js';
 import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
+import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
 import { createPanelUsers, mountPanelUsers } from './kullanici.js';
 import { createPlatforms } from './platform/index.js';
@@ -112,6 +113,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountPublicApi(app, db);
   platforms.mountHooks(app);
   mountOwner(app, db);
+  mountActivation(app, db);
 
   // --- Yönetim paneli ---
   const failures = rateLimit(10, 60_000, true);
@@ -216,6 +218,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   platforms.mountPanel(app);
   mountOwnerAdmin(app, db);
+  mountActivationAdmin(app, db);
   mountManagement(app, db);
   mountReleaseAdmin(app, db);
   mountPanelUsers(app, db);

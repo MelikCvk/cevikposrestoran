@@ -59,16 +59,21 @@ try {
   await admin.query('create database merkez_deneme');
   const central = createPool(`${pg}/merkez_deneme`);
   await migrate(central, CENTRAL_MIGRATIONS);
-  const { apiKey, id } = await addRestaurant(central, 'Deneme');
+  const { id } = await addRestaurant(central, 'Deneme');
   let hub = await new Promise((r) => { const s = createCentralApp(central, { panelPassword: 'deneme-sifresi' }).listen(0, '127.0.0.1', () => r(s)); });
   const hubUrl = `http://127.0.0.1:${hub.address().port}`;
   const panel = (path, opt) => fetch(`${hubUrl}/api/panel${path}`, { ...opt, headers: { authorization: `Basic ${Buffer.from('a:deneme-sifresi').toString('base64')}`, 'x-panel': '1', ...opt?.headers } });
-  config = { ...config, central_url: hubUrl, api_key: apiKey, sync_sec: 5 };
+  config = { ...config, sync_sec: 5 };
   // Merkez bağlantıları kapanışı geciktirmesin diye havuzlar boşaltılır; pg yeniden bağlanır.
   await halt(); writeFileSync(configFile, JSON.stringify(config)); boot();
   await until('yeniden açılış', version, 120);
+  // Kasa çalışırken aktivasyon koduyla bağlanır; başlatıcı ayarı yazar ve aktarımı başlatır.
+  const { code } = await (await panel(`/branches/${id}/activation`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json();
+  await login();
+  assert.equal((await api('/license/activate', { code: `127.0.0.1:${hub.address().port}/${code}` })).restaurant, 'Deneme');
+  await until('bağlantı ayara yazıldı', () => readConfig().central_url === hubUrl);
   await until('veri aktarımı', async () => (await central.query('select 1 from payments where restaurant_id = $1', [id])).rowCount === 1);
-  step('Kapatıldı, açıldı, satış merkeze ulaştı');
+  step('Aktivasyon koduyla bağlandı, satış merkeze ulaştı');
 
   const keys = generateKeyPairSync('ed25519');
   const original = JSON.parse(gunzipSync(await buildPackage(join(home ?? join(process.env.ProgramFiles, 'CevikPOS'), 'app'))));

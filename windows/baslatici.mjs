@@ -24,11 +24,11 @@ function log(text) {
 const readJson = (file, fallback) => { try { return JSON.parse(readFileSync(file, 'utf8').replace(/^\ufeff/, '')); } catch { return fallback; } };
 const writeJson = (file, value) => { writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2), { flush: true }); renameSync(`${file}.tmp`, file); };
 
-const config = readJson(p('ayar.json'));
+let config = readJson(p('ayar.json'));
 if (!config) { log('ayar.json okunamadı'); process.exit(1); }
 const dbUrl = `postgres://cevikpos:${config.db_password}@127.0.0.1:${config.db_port}/cevikpos`;
 const env = (extra) => ({ ...process.env, LOCAL_DATABASE_URL: dbUrl, POS_DATA_DIR: data, POS_HOST: config.lan ? '0.0.0.0' : '127.0.0.1', POS_PORT: String(config.port),
-  CENTRAL_URL: config.central_url ?? '', SYNC_API_KEY: config.api_key ?? '', SYNC_INTERVAL_SEC: String(config.sync_sec ?? 60), ...extra });
+  POS_BAGLAN: '1', CENTRAL_URL: config.central_url ?? '', SYNC_API_KEY: config.api_key ?? '', SYNC_INTERVAL_SEC: String(config.sync_sec ?? 60), ...extra });
 
 let stopping = false;
 const children = new Map();
@@ -111,7 +111,20 @@ async function stopPostgres() {
 function startApp() {
   const dir = appDir(state.version);
   start('pos', process.execPath, [join(dir, 'src', 'local', 'server.js')], { env: env(), cwd: data });
-  if (config.central_url && config.api_key) start('sync', process.execPath, [join(dir, 'src', 'local', 'sync-client.js')], { env: env(), cwd: data });
+  startSync();
+}
+function startSync() {
+  if (config.central_url && config.api_key) start('sync', process.execPath, [join(appDir(state.version), 'src', 'local', 'sync-client.js')], { env: env(), cwd: data });
+}
+// Aktivasyon: kasa çalışırken merkez bağlantısı değişir, satış kesilmez.
+async function connect({ central_url: url, api_key: key }) {
+  if (!/^https?:\/\/[^\s"]+$/.test(url ?? '') || !/^rp_[A-Za-z0-9_-]+$/.test(key ?? '')) return log('Bağlantı isteği geçersiz');
+  const next = { ...config, central_url: url, api_key: key };
+  writeJson(p('ayar.json'), next);
+  config = next;
+  await stop('sync');
+  startSync();
+  log(`Merkeze bağlandı: ${url}`);
 }
 const stopApp = () => Promise.all([stop('sync'), stop('pos')]);
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
@@ -185,13 +198,14 @@ try {
 } catch (e) { log(`Başlatılamadı: ${e.stack}`); await stopPostgres(); process.exit(1); }
 
 for (;;) {
-  for (const name of ['kapat', 'guncelle', 'geri-yukle']) {
+  for (const name of ['kapat', 'guncelle', 'geri-yukle', 'baglan']) {
     const file = p('istek', `${name}.json`);
     if (!existsSync(file)) continue;
     const body = readJson(file, {});
     rmSync(file, { force: true });
     if (name === 'kapat') await shutdown();
     else if (name === 'guncelle') await update(body.version).catch((e) => log(e.stack));
+    else if (name === 'baglan') await connect(body).catch((e) => log(e.stack));
     else await restore(body.file).catch((e) => log(e.stack));
   }
   await sleep(1000);

@@ -51,7 +51,7 @@ var
 procedure InitializeWizard;
 begin
   MerkezSayfa := CreateInputQueryPage(wpWelcome, 'Merkez bağlantısı', 'Şube bilgilerini girin.',
-    'Bu bilgiler merkez panelinde şube eklenince verilir. Merkez yoksa veya güncelleme yapıyorsanız boş bırakın.');
+    'Bu bilgiler merkez panelinde şube eklenince verilir. Boş bırakabilirsiniz: aktivasyon kodu sonradan Ayarlar > Lisans ekranından girilir.');
   MerkezSayfa.Add('Merkez adresi (https://...):', False);
   MerkezSayfa.Add('Şube anahtarı (rp_...):', False);
   MerkezSayfa.Values[0] := ExpandConstant('{param:MERKEZ|}');

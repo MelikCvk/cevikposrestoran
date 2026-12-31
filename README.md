@@ -10,9 +10,11 @@ Tablet, mutfak ekranı, kiosk ──yerel ağ──► kasa            Müşteri
 ## Restorana kurulum (Windows 10/11, 64 bit)
 
 1. GitHub'da **Releases** bölümünden `CevikPOS-Kurulum-x.y.z.exe` dosyasını indirin.
-2. Merkez panelinde **Şubeler > Şube ekle** deyin ve çıkan şube anahtarını kopyalayın.
-3. Kurulumu çalıştırın, merkez adresini ve şube anahtarını girin. Tablet bağlanacaksa ağ seçeneğini işaretleyin.
-4. Masaüstündeki **CevikPOS Kasa** kısayolunu açın, işletme sahibini oluşturun; menü, masa ve personeli girin.
+2. Merkez panelinde **Şubeler > Şube ekle** deyin ve çıkan aktivasyon kodunu kopyalayın (tek kullanımlık, 14 gün geçerli).
+3. Kurulumu çalıştırın, merkez alanlarını boş bırakın. Tablet bağlanacaksa ağ seçeneğini işaretleyin.
+4. Masaüstündeki **CevikPOS Kasa** kısayolunu açın, işletme sahibini oluşturun, **Lisans** ekranına kodu yazın; menü, masa ve personeli girin.
+
+**Lisans kuralı:** Süre dolunca sahibi uyarılır. 15 gün sonra yalnız menü, fiyat, kampanya ve masa düzenleme kapanır; satış, ödeme, kasa, rapor ve yedek hiçbir zaman durmaz. Ödeme panele girilince kendiliğinden açılır. Merkez alan adı belli olunca `src/local/lisans.js` içindeki `CENTRAL` doldurulur: müşteri adres yazmaz, aktive edilmeyen kurulum da 30 gün deneme süresine tabi olur.
 
 Node.js veya PostgreSQL kurmak gerekmez. Dosya dijital imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gösterir. Kod imzalama sertifikası alınınca uyarı kalkar.
 

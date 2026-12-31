@@ -37,7 +37,8 @@ export function centralClient(url, apiKey, headers = {}) {
 // Yerel veritabanı yedekten dönmüşse sıra numaraları geriye gider ve merkez yeni kayıtları
 // "eski" sanıp yok sayar. Merkezin gördüğü son kayıt burada yoksa her şeyi yeniden sıraya koyar.
 async function recoverIfRestored(db, last) {
-  if (last.seq === 0) return false;
+  // Merkez hiç kayıt görmemiş ama buradan gönderilmişse başka bir şube kaydına bağlanılmıştır; geçmiş yeniden gider.
+  if (last.seq === 0 && !(await db.query('select 1 from outbox where sent_at is not null limit 1')).rowCount) return false;
   const known = await db.query('select 1 from outbox where seq = $1 and entity_id = $2', [last.seq, last.entity_id]);
   if (known.rowCount) return false;
   await withTx(db, async (c) => {

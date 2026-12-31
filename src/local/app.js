@@ -22,10 +22,11 @@ import { mountPayroll } from './bordro.js';
 import { mountDepots } from './depo.js';
 import { mountCentralLink } from './merkez.js';
 import { mountDisplay } from './ekran.js';
+import { mountLicense, licenseState } from './lisans.js';
 import { mountPrices } from './fiyat.js';
 import { mountPublic, mountExtras, recentCall } from './extras.js';
 
-export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db) } = {}) {
+export function createLocalApp(db, { fiscal = createFiscal(db), invoices = createInvoices(db), courier = createCourier(db), caller = createCaller(db), license = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -36,6 +37,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountPublic(app, db);
   mountDisplay(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
+  mountLicense(app, db, license);
   mountOrders(app, db);
   mountCash(app, db);
   fiscal.mount(app);
@@ -72,10 +74,9 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
       (select count(*)::int from reservations where status = 'requested') reservation_requests,
       (select count(*)::int from order_items i join orders o on o.id = i.order_id where $1 and i.kitchen_status = 'ready' and i.served_at is null and i.status in ('active', 'comp') and i.ready_at > now() - interval '3 hours' and o.type = 'table' and o.status in ('open', 'paid')) ready`, [settings.serve_tracking])).rows[0];
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
-    const until = req.user.is_owner ? settings.paid_until : null;
-    const days = until ? Math.ceil((Date.parse(`${until}T23:59:59+03:00`) - Date.now()) / 864e5) - 1 : null;
+    const { days, locked, lock_in: lockIn } = req.user.is_owner ? await licenseState(db, settings, license.central) : { days: null };
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

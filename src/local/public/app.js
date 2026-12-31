@@ -5,6 +5,7 @@ import * as cash from './cash.js';
 import * as admin from './admin.js';
 import * as modules from './modules.js';
 import { office } from './ofis.js';
+import { license } from './lisans.js';
 import { staff } from './personel.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -20,6 +21,7 @@ const VIEWS = {
   office: { label: 'Alış ve gider', ...office, ok: () => can('finance') },
   staff: { label: 'Personel', ...staff, ok: () => true },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
+  license: { label: 'Lisans', ...license, ok: () => state.user.is_owner },
   report: { label: 'Gün Sonu', ok: () => can('reports') },
   analysis: { label: 'Ayrıntılı raporlar', ok: () => can('reports') },
   ...Object.fromEntries([['general', 'Genel'], ['people', 'Personel ve yetki'], ['layout', 'Masalar ve tablet'], ['printers', 'Yazıcılar'], ['links', 'Bağlantılar'], ['backup', 'Yedek ve güncelleme']].map(([tab, label]) => [tab,
@@ -30,9 +32,9 @@ const AREAS = [
   { id: 'sales', label: 'Satış', icon: 'cash', views: ['tables', 'delivery', 'kitchen', 'cash', 'reservations', 'customers'] },
   { id: 'manage', label: 'İşletme', icon: 'shop', views: ['menu', 'stock', 'office', 'staff'] },
   { id: 'reports', label: 'Raporlar', icon: 'analysis', views: ['report', 'analysis'] },
-  { id: 'config', label: 'Ayarlar', icon: 'settings', views: ['general', 'people', 'layout', 'printers', 'links', 'backup'] },
+  { id: 'config', label: 'Ayarlar', icon: 'settings', views: ['general', 'people', 'layout', 'printers', 'links', 'backup', 'license'] },
 ];
-const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', links: 'link' };
+const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', links: 'link', license: 'shield' };
 const allowed = (a) => a.views.filter((k) => VIEWS[k].ok());
 const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
@@ -124,7 +126,7 @@ function setupForm() {
   const root = h('div', { class: 'karsila' }); let step = 0; let user = null;
   const next = guard(async () => {
     if (step === 1) { if (f.pin.value !== f.pin2.value) throw new Error('PIN\'ler aynı değil'); ({ user } = await api('/setup', { restaurant_name: f.restaurant.value, name: f.name.value, pin: f.pin.value })); }
-    if (step === 2) { await api('/settings', Object.fromEntries(opts.map(([k, c]) => [k, c.value])), 'PUT'); return enter(user); }
+    if (step === 2) { await api('/settings', Object.fromEntries(opts.map(([k, c]) => [k, c.value])), 'PUT'); await enter(user); const l = await api('/license'); if (l.can_activate && !l.linked) go('license'); return; }
     step++; draw();
   });
   const draw = () => {
@@ -187,7 +189,7 @@ async function refreshStatus() {
     if (s.update_urgent && !$('#toast').dataset.urgent && state.user.is_owner) { $('#toast').dataset.urgent = 1; toast('Önemli bir güncelleme hazır: Ayarlar > Yedek ve güncelleme'); }
     const days = s.subscription_days;
     $('#subscription').hidden = days == null;
-    $('#subscription').textContent = days == null ? '' : days < 0 ? 'Abonelik süresi doldu. Satış yapmaya devam edebilirsiniz; hizmetin kesilmemesi için satıcınızı arayın.' : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
+    $('#subscription').textContent = days == null ? '' : s.subscription_locked ? 'Süre doldu. Satış sürer; menü ve masa düzenleme kapalı. Yenilemek için satıcınızı arayın.' : days < 0 ? `Süre doldu. Satış sürer; ${s.subscription_lock_in} gün sonra menü ve masa düzenleme kapanır. Yenilemek için satıcınızı arayın.` : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
     const waiting = s.incoming + s.platform_cancels + s.platform_notices;
     $('#incoming').hidden = !waiting || !can('order');

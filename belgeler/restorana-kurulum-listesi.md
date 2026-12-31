@@ -1,7 +1,7 @@
 # Restorana kurulum listesi
 
 Gitmeden önce:
-- [ ] Merkez panelinde şube açıldı, şube anahtarı alındı
+- [ ] Merkez panelinde şube açıldı, aktivasyon kodu alındı
 - [ ] Menü Excel tablosu hazır: Kategori, Ürün, Fiyat, KDV, Açıklama
 - [ ] Abonelik ücreti ve ödenen son gün girildi (**Abonelikler**)
 - [ ] Sahibi için hesap açıldı (**Patronlar**)
@@ -28,5 +28,6 @@ Teslim:
 - [ ] Kasa açma, satış, iptal, ödeme ve kasa kapama birlikte yapıldı
 - [ ] Yazarkasa bağlı değilse fişin ayrıca kesileceği, bağlıysa cihaz arızasında ne yapılacağı anlatıldı
 - [ ] Deneme satışları açılıştan önceki bir günde yapıldı (raporlar gün bazlıdır, açılış gününe karışmaz)
-- [ ] Veri işleme sözleşmesi imzalandı
+- [ ] Ayarlar > Lisans ekranında **Aktif** yazıyor
+- [ ] Abonelik (veya pilot) ve veri işleme sözleşmeleri imzalandı
 - [ ] İlk yoğun akşam restoranda durulacak gün belirlendi
