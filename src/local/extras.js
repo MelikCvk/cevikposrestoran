@@ -5,7 +5,7 @@ import { sendImage } from '../shared/image.js';
 import { HttpError, withTx } from '../shared/util.js';
 import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 import { uuid, optUuid, int, text, audit, getSettings } from './lib.js';
-import { need, ownerOnly, levelOf } from './auth.js';
+import { need, needHere, ownerOnly, levelOf } from './auth.js';
 import { acceptIncoming, eventToOrder } from './orders.js';
 import { randomUUID } from 'node:crypto';
 
@@ -128,7 +128,7 @@ export function mountExtras(app, db) {
     const old = id && (await db.query('select kind from reservations where id = $1', [id])).rows[0];
     if ((req.body?.kind === 'event' || old?.kind === 'event') && levelOf(req.user, 'menu') !== 'allow') throw new HttpError(403, 'Etkinlik kaydı için fiyat değiştirme yetkisi gerekir');
   };
-  app.post('/api/reservations/:id/order', need('menu'), async (req, res) => res.status(201).json(await eventToOrder(db, uuid(req.params.id), uuid(req.body?.product_id), req)));
+  app.post('/api/reservations/:id/order', needHere('menu'), async (req, res) => res.status(201).json(await eventToOrder(db, uuid(req.params.id), uuid(req.body?.product_id), req)));
   const noClash = async (f, id = null) => {
     if (!f[4] || f[6] === 'wait') return;
     const r = await db.query(`select name from reservations where table_id = $1 and status = 'booked' and at > $2::timestamptz - interval '2 hours' and at < $2::timestamptz + interval '2 hours' and id is distinct from $3`, [f[4], f[2], id]);

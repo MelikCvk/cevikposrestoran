@@ -1,14 +1,14 @@
 // Merkezle konuşan ekranlar: mesajlar, destek talebi, şubeler arası istek ve sevkiyat.
 import { HttpError, withTx } from '../shared/util.js';
 import { uuid, text, audit, getSettings } from './lib.js';
-import { need, ownerOnly } from './auth.js';
+import { need, ownerHere } from './auth.js';
 import { moveStock, num } from './stock.js';
 
 export function mountCentralLink(app, db) {
   app.get('/api/messages', async (req, res) => res.json((await db.query('select id, title, body, seen_at, created_at from messages order by created_at desc limit 50')).rows));
   app.post('/api/messages/seen', async (req, res) => { await db.query('update messages set seen_at = now() where seen_at is null'); res.json({ ok: true }); });
-  app.get('/api/support', ownerOnly, async (req, res) => res.json((await db.query('select body, user_name, sent, created_at from support_requests order by created_at desc limit 20')).rows));
-  app.post('/api/support', ownerOnly, async (req, res) => {
+  app.get('/api/support', ownerHere, async (req, res) => res.json((await db.query('select body, user_name, sent, created_at from support_requests order by created_at desc limit 20')).rows));
+  app.post('/api/support', ownerHere, async (req, res) => {
     await db.query('insert into support_requests(body, user_name) values ($1, $2)', [text(req.body?.body, 2000, 'mesaj'), req.user.name]);
     res.status(201).json({ ok: true });
   });

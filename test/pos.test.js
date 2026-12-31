@@ -54,6 +54,7 @@ before(async () => {
 
   assert.equal((await as(null, '/tables')).status, 401);
   const s = await as(null, '/setup', { restaurant_name: 'Test', name: 'Sahip', pin: PINS.sahip });
+  await local.query(`insert into settings values ('office_lock', 'false')`);
   assert.equal(s.status, 200);
   cookies.sahip = s.cookie; ids.sahip = s.data.user.id;
   roles = Object.fromEntries((await api('/admin')).data.roles.map((r) => [r.name, r]));
@@ -391,7 +392,7 @@ test('0.1 sürümündeki veritabanı veri kaybetmeden güncellenir', async () =>
   await upgraded.query(`with o as (insert into orders(table_id, table_name, status) select id, 'Salon 2', 'paid' from dining_tables limit 1 returning id)
     insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty) select o.id, p.id, p.name, 500, 10, 3 from o, (select * from products limit 1) p`);
   const n = await Promise.all([migrate(upgraded, LOCAL_MIGRATIONS), migrate(upgraded, LOCAL_MIGRATIONS)]);
-  assert.equal(n.flat().length, 16, 'iki süreç aynı anda başlasa da bir kez uygulanır');
+  assert.equal(n.flat().length, 17, 'iki süreç aynı anda başlasa da bir kez uygulanır');
   assert.deepEqual(await one(upgraded, `select type, status from orders where status = 'open'`), { type: 'table', status: 'open' });
   assert.equal((await one(upgraded, `select total from orders where status = 'paid'`)).total, 1500, 'eski adisyon toplamı dolmalı');
 });

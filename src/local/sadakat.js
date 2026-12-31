@@ -2,7 +2,7 @@ import { randomInt, randomBytes, createHash } from 'node:crypto';
 import QRCode from 'qrcode';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, int, text, audit, getSettings, dayParam } from './lib.js';
-import { need, ownerOnly } from './auth.js';
+import { need, ownerHere } from './auth.js';
 import { parseTable } from './menu-import.js';
 
 // Müşterinin puan oranı (seviyeye göre), seviyesi, damga durumu ve doğum günü.
@@ -74,7 +74,7 @@ export function mountLoyalty(app, db) {
     }));
   });
   // Excel'den toplu yükleme (firma personel kartları): kasaya para girmez, bedeli firmadan ayrıca alınır.
-  app.post('/api/cards/import', ownerOnly, async (req, res) => {
+  app.post('/api/cards/import', ownerHere, async (req, res) => {
     const rows = parseTable(text(req.body?.text, 90_000, 'tablo'));
     if (/kart/i.test(rows[0]?.[0] ?? '')) rows.shift();
     if (!rows.length || rows.length > 1000) throw new HttpError(400, 'Tabloda 1 ile 1000 arası satır olmalı');

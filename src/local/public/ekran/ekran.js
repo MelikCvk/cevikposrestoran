@@ -37,5 +37,5 @@ if (mode === 'musteri') {
   run(); setInterval(run, mode === 'menu' ? 15_000 : 3_000);
 } else {
   main.append(h('div', { class: 'pick' }, h('h1', {}, 'Salon ekranı'), h('p', {}, 'Bu ekranda ne görünsün? Seçince adresi bu cihazda açılış sayfası yapın.'),
-    [['siparis', 'Sipariş durumu', 'Gel-al numaraları: hazırlanan ve teslime hazır olanlar'], ['menu', 'Menü ekranı', 'Güncel fiyatlar ve tükenen ürünler'], ['musteri', 'Müşteri ekranı', 'Kasa bilgisayarının ikinci monitöründe açık adisyon']].map(([m, t, d]) => h('a', { href: `?m=${m}` }, t, h('span', {}, d)))));
+    [['siparis', 'Sipariş durumu', 'Al götür numaraları: hazırlanan ve teslime hazır olanlar'], ['menu', 'Menü ekranı', 'Güncel fiyatlar ve tükenen ürünler'], ['musteri', 'Müşteri ekranı', 'Kasa bilgisayarının ikinci monitöründe açık adisyon']].map(([m, t, d]) => h('a', { href: `?m=${m}` }, t, h('span', {}, d)))));
 }

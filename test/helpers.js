@@ -37,6 +37,8 @@ export async function startSystem({ local: localOptions = () => ({}), central: c
   const web = (path, opt) => call(urlOf(hub), path, opt);
 
   const s = await as(null, '/setup', { restaurant_name: 'Test', name: 'Sahip', pin: PINS.sahip });
+  // Arka ofis kilidi ofis.test.js'te denenir; diğer testler yetkileri doğrudan sınar.
+  await local.query(`insert into settings values ('office_lock', 'false') on conflict (key) do update set value = excluded.value`);
   cookies.sahip = s.cookie; ids.sahip = s.data.user.id;
   const roles = Object.fromEntries((await api('/admin')).data.roles.map((r) => [r.name, r]));
   for (const [who, role] of [['mudur', 'Müdür'], ['kasiyer', 'Kasiyer'], ['garson', 'Garson']]) {

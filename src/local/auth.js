@@ -75,11 +75,24 @@ export async function authorize(db, req, key, { pct = 0 } = {}) {
   if (!can(approver)) throw new HttpError(403, `${approver.name} bu işlemi onaylayamaz`);
   return { user, approver };
 }
+// Arka ofis yetkileri: bu uçlar yalnız PIN girilip arka ofis açılmışken çalışır ve işlem PIN'i girenin adına yazılır.
+const OFFICE_KEYS = ['menu', 'tables', 'stock', 'finance', 'staff', 'reports']; const OFFICE_MIN = 10;
+export const canOffice = (u) => OFFICE_KEYS.some((k) => levelOf(u, k) === 'allow');
+function toOffice(req) {
+  if (!req.officeLock) return;
+  if (!req.office) { const e = new HttpError(403, 'Arka ofis kilitli. Yetkili PIN\'i girin.'); e.extra = { office_locked: true }; throw e; }
+  req.user = req.office;
+}
+// Satış ekranında da kullanılan uçlar arka ofis kilidine bağlı değildir.
+export const needHere = (key) => (req, res, next) => { if (levelOf(req.user, key) === 'deny') throw new HttpError(403, `Yetkiniz yok: ${PERMISSIONS[key].label}`); next(); };
 export const need = (key) => (req, res, next) => {
+  if (OFFICE_KEYS.includes(key)) toOffice(req);
   if (levelOf(req.user, key) === 'deny') throw new HttpError(403, `Yetkiniz yok: ${PERMISSIONS[key].label}`);
   next();
 };
+export const ownerHere = (req, res, next) => { if (!req.user.is_owner) throw new HttpError(403, 'Bunu yalnızca işletme sahibi yapabilir'); next(); };
 export const ownerOnly = (req, res, next) => {
+  toOffice(req);
   if (!req.user.is_owner) throw new HttpError(403, 'Bu ayarı yalnızca işletme sahibi değiştirebilir');
   next();
 };
@@ -92,12 +105,12 @@ const publicUser = (u) => ({
 const tokenOf = (req) => /(?:^|;\s*)pos_session=([\w-]+)/.exec(req.get('cookie') ?? '')?.[1];
 const cookieOptions = { httpOnly: true, sameSite: 'strict', path: '/' };
 
-async function startSession(db, req, res, user) {
+async function startSession(db, req, res, user, office = false) {
   const device = await useDevice(db, req, res);
   const token = randomBytes(32).toString('base64url');
   await db.query('delete from sessions where expires_at < now()');
-  await db.query(`insert into sessions(token_hash, user_id, expires_at, device_id) values ($1, $2, now() + make_interval(hours => $3), $4)`,
-    [sha(token), user.id, SESSION_HOURS, device.id]);
+  await db.query(`insert into sessions(token_hash, user_id, expires_at, device_id, office_user_id, office_until) values ($1, $2, now() + make_interval(hours => $3), $4, $5, now() + interval '${OFFICE_MIN} minutes')`,
+    [sha(token), user.id, SESSION_HOURS, device.id, office ? user.id : null]);
   res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 }); device.cookie?.();
   const kind = (await db.query('select kind from devices where id = $1', [device.id])).rows[0].kind;
   res.json({ user: publicUser({ ...user, device_kind: kind }) });
@@ -129,7 +142,7 @@ export function mountAuth(app, db) {
       await audit(c, { user: u }, 'setup');
       return u.id;
     });
-    await startSession(db, req, res, (await db.query(`${USER_SQL} where u.id = $1`, [id])).rows[0]);
+    await startSession(db, req, res, (await db.query(`${USER_SQL} where u.id = $1`, [id])).rows[0], true);
   });
 
   app.post('/api/login', async (req, res) => {
@@ -144,12 +157,33 @@ export function mountAuth(app, db) {
   app.use('/api', async (req, res, next) => {
     req.user = await findSession(db, req);
     if (!req.user) throw new HttpError(401, 'Giriş yapın');
+    req.officeLock = req.user.office_lock;
+    if (req.user.office_id) {
+      const o = (await db.query(`${USER_SQL} where u.id = $1 and u.active`, [req.user.office_id])).rows[0];
+      if (o && canOffice(o)) {
+        req.office = { ...o, device_kind: req.user.device_kind };
+        if (req.get('x-ofis') === '1') req.user = req.office;
+        await db.query(`update sessions set office_until = now() + interval '${OFFICE_MIN} minutes' where token_hash = $1 and office_until < now() + interval '${OFFICE_MIN - 1} minutes'`, [sha(tokenOf(req))]);
+      }
+    }
     next();
   });
+  // Kimin PIN'iyle girilebileceği; giriş yapan yetkiliyse listenin başındadır.
+  app.get('/api/office', async (req, res) => {
+    const { rows } = await db.query(`${USER_SQL} where u.active order by u.id = $1 desc, r.is_owner desc, u.name`, [req.user.id]);
+    res.json(rows.filter(canOffice).map((u) => ({ id: u.id, name: u.name, role: u.role })));
+  });
+  app.post('/api/office', async (req, res) => {
+    const u = await verifyPin(db, req.body?.user_id, req.body?.pin); if (!canOffice(u)) throw new HttpError(403, `${u.name} arka ofise giremez`);
+    await db.query(`update sessions set office_user_id = $2, office_until = now() + interval '${OFFICE_MIN} minutes' where token_hash = $1`, [sha(tokenOf(req)), u.id]);
+    if (u.id !== req.user.id) await audit(db, { user: u }, 'office_open', null, { name: req.user.name });
+    res.json({ user: publicUser({ ...u, device_kind: req.user.device_kind }) });
+  });
+  app.post('/api/office/close', async (req, res) => { await db.query('update sessions set office_user_id = null where token_hash = $1', [sha(tokenOf(req))]); res.json({ ok: true }); });
 }
 async function findSession(db, req) {
   const token = tokenOf(req);
   if (!token) return null;
   return (await db.query(
-    `${USER_SQL.replace('r.discount_limit', 'r.discount_limit, (select kind from devices d where d.id = s.device_id) device_kind')} join sessions s on s.user_id = u.id where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha(token)])).rows[0] ?? null;
+    `${USER_SQL.replace('r.discount_limit', 'r.discount_limit, (select kind from devices d where d.id = s.device_id) device_kind, case when s.office_until > now() then s.office_user_id end office_id, coalesce((select value from settings where key = \'office_lock\'), \'true\') <> \'false\' office_lock')} join sessions s on s.user_id = u.id where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha(token)])).rows[0] ?? null;
 }

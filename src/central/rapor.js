@@ -5,7 +5,7 @@ import { HttpError, BUSINESS_DAY_SQL } from '../shared/util.js';
 
 const IST = `at time zone 'Europe/Istanbul'`;
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
-const TYPE = { table: 'Masa', takeaway: 'Gel-al', delivery: 'Paket' };
+const TYPE = { table: 'Masa', takeaway: 'Al götür', delivery: 'Paket' };
 const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
 const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, (c, _, s) => (/^-?\d+(,\d+)?$/.test(s) ? c : `'${c}`)).replaceAll('"', '""')}"`;
 const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);

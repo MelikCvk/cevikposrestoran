@@ -1,6 +1,6 @@
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, int, text, audit, dayParam } from './lib.js';
-import { authorize, need, levelOf } from './auth.js';
+import { authorize, need, needHere, levelOf } from './auth.js';
 
 const summary = async (c, id) => (await c.query(
   `select s.opening_amount, p.cash, p.card, m.cash_in, m.cash_out, l.collected, s.opening_amount + p.cash + m.cash_in - m.cash_out + l.collected expected
@@ -67,7 +67,7 @@ export function mountCash(app, db) {
   });
 
   // Ana Sayfa: bugünkü tahsilat ve geçen hafta aynı günün bu saate kadarki tahsilatı.
-  app.get('/api/reports/today', need('reports'), async (req, res) => {
+  app.get('/api/reports/today', needHere('reports'), async (req, res) => {
     res.json((await db.query(`select coalesce(sum(amount) filter (where business_day = d), 0)::float8 total, coalesce(sum(amount) filter (where business_day = d - 7 and created_at <= now() - interval '7 days'), 0)::float8 last_week,
       (select count(*)::int from orders where business_day = d and status = 'paid') orders from (select ${BUSINESS_DAY_SQL} d) x left join payments on business_day in (d, d - 7) group by d`)).rows[0]);
   });

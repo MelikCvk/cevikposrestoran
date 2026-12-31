@@ -180,7 +180,7 @@ export function mountAdmin(app, db) {
       restaurant_name: text(b.restaurant_name, 80, 'restoran adı'),
       receipt_footer: text(b.receipt_footer, 120, 'fiş alt yazısı', false),
       auto_lock_minutes: int(b.auto_lock_minutes, 0, 240, 'otomatik kilit süresi'),
-      require_shift: b.require_shift === true,
+      require_shift: b.require_shift === true, office_lock: b.office_lock !== false,
       void_reasons: b.void_reasons.map((r) => text(r, 60, 'iptal sebebi')),
       kitchen_printer_id: await printerExists(optUuid(b.kitchen_printer_id)),
       receipt_printer_id: await printerExists(optUuid(b.receipt_printer_id)),

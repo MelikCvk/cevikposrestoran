@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS = {
   restaurant_name: 'Restoran',
   receipt_footer: 'Teşekkür ederiz',
   auto_lock_minutes: 5,
+  office_lock: true, // arka ofise (menü, stok, rapor, ayar...) girerken yetkili PIN'i sorulur
   require_shift: true,
   void_reasons: ['Müşteri vazgeçti', 'Yanlış girildi', 'Ürün sorunlu'],
   kitchen_printer_id: null,

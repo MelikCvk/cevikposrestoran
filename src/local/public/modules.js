@@ -296,7 +296,7 @@ export async function loadAnalysis(main, isCurrent, from, to) {
     table([['Ürün'], ['Beklenen adet', 1]], f0.products.slice(0, 10).map((p) => [p.name, p.qty]), 'Tahmin için geçen haftalarda aynı güne ait satış gerekiyor.'),
     f0.ingredients.length ? table([['Malzeme'], ['Gereken', 1], ['Stok', 1]], f0.ingredients.map((i) => [i.name, qty(i.need, i.unit), h('span', { class: i.stock < i.need ? 'bad' : '' }, qty(i.stock, i.unit))])) : ''),
   panel('Personel', table([['Ad'], ['Adisyon', 1], ['Satış', 1], ['İptal', 1], ['İkram', 1], ['Mesai', 1]], r.staff.map((s) => [s.name, s.orders, tl(s.total), tl(s.voids), tl(s.comps), r.worked.find((w) => w.name === s.name) ? `${r.worked.find((w) => w.name === s.name).hours.toLocaleString('tr-TR')} saat` : '–']), 'Satış yok.')),
-  panel('Sipariş kanalları', table([['Kanal'], ['Tür'], ['Adisyon', 1], ['Ciro', 1]], r.types.map((x) => [SOURCES[x.source] ?? x.source, { table: 'Masa', takeaway: 'Gel-al', delivery: 'Paket' }[x.type], x.orders, tl(x.total)]), 'Satış yok.')),
+  panel('Sipariş kanalları', table([['Kanal'], ['Tür'], ['Adisyon', 1], ['Ciro', 1]], r.types.map((x) => [SOURCES[x.source] ?? x.source, { table: 'Masa', takeaway: 'Al götür', delivery: 'Paket' }[x.type], x.orders, tl(x.total)]), 'Satış yok.')),
   panel('Ürünler', table([['Ürün'], ['Adet', 1], ['Tutar', 1]], r.products.map((p) => [p.name, p.qty, tl(p.total)]), 'Satış yok.')));
 }
 
@@ -322,7 +322,7 @@ export const showIncoming = guard(async (after) => {
     const act = (fn) => guard(async () => { await fn(); close(); after(); });
     return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), cancelled.map((o) => h('section', { class: 'panel flat' }, h('b', { class: 'bad' }, `${SOURCES[o.source] ?? o.source} ${o.cancelled_at ? 'siparişi iptal etti' : 'uyarısı'}`),
       h('p', {}, o.cancelled_at ? `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}. Hazırlanıyorsa durdurun, ödemesini iade edip adisyonu iptal edin.` : `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}: ${o.notice}`), h('button', { onclick: act(() => api(`/incoming/${o.id}/seen`, {})) }, 'Gördüm'))), list.map((o) => h('section', { class: 'panel flat' },
-      h('div', { class: 'spread' }, h('b', {}, o.table_name ?? `${o.type === 'delivery' ? 'Paket' : 'Gel-al'}: ${o.name}`), h('span', { class: 'muted' }, `${SOURCES[o.source] ?? o.source}, ${clock(o.created_at)}`)),
+      h('div', { class: 'spread' }, h('b', {}, o.table_name ?? `${o.type === 'delivery' ? 'Paket' : 'Al götür'}: ${o.name}`), h('span', { class: 'muted' }, `${SOURCES[o.source] ?? o.source}, ${clock(o.created_at)}`)),
       o.items.map((i) => h('div', {}, `${i.qty} × ${i.name ?? 'Silinmiş ürün'}`, h('span', { class: 'muted' }, [i.options?.filter(Boolean).join(', '), i.note].filter(Boolean).map((x) => ` · ${x}`).join('')))),
       h('p', { class: 'muted' }, [phone(o.phone), o.address, o.note].filter(Boolean).join(' · ')),
       h('div', { class: 'spread' }, h('span', {}, o.prepaid ? 'Ödendi' : 'Ödeme alınacak'), h('b', { class: 'num' }, tl(o.total))),

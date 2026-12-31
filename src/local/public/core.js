@@ -110,19 +110,20 @@ export function pinPad(label, onSubmit, remember) {
       h('button', { class: 'primary' }, 'Tamam')));
 }
 
-export const state = { user: null, settings: null, onLogout: () => {} };
+export const state = { office: false, onOffice: () => {}, user: null, settings: null, onLogout: () => {} };
 export const can = (key) => state.user?.permissions[key] !== 'deny';
 
 async function request(path, body, method) {
   let res;
   try {
-    res = await fetch(`/api${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    res = await fetch(`/api${path}`, { method, headers: { 'content-type': 'application/json', ...(state.office ? { 'x-ofis': '1' } : {}) }, body: body && JSON.stringify(body) });
   } catch {
     throw new Error('Kasa bilgisayarına ulaşılamıyor');
   }
   const data = await res.json().catch(() => null);
   if (res.ok) return data;
   if (res.status === 401 && state.user) state.onLogout();
+  if (data?.office_locked && state.office) state.onOffice();
   throw Object.assign(new Error(data?.error ?? 'İşlem yapılamadı'), { data });
 }
 // Sunucu onay isterse yetkilinin PIN'ini sorar ve aynı isteği onayla tekrarlar.

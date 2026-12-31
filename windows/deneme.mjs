@@ -36,7 +36,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(`${path}: ${d.error}`);
   return d;
 }
-const login = async () => { const { users } = await api('/session'); await api('/login', { user_id: (users ?? [])[0].id, pin: '1234' }); };
+const login = async () => { const { users } = await api('/session'); await api('/login', { user_id: (users ?? [])[0].id, pin: '1234' }); await api('/office', { user_id: (users ?? [])[0].id, pin: '1234' }); };
 
 if (!win) boot();
 try {

@@ -2,7 +2,7 @@ import { HttpError, withTx } from '../shared/util.js';
 import { normalizePhone } from '../shared/incoming.js';
 import { MAX_KURUS, uuid, int, text, audit, dayParam } from './lib.js';
 import { loyaltyOf } from './sadakat.js';
-import { need, ownerOnly, authorize } from './auth.js';
+import { need, authorize, ownerHere } from './auth.js';
 
 export const balanceOf = async (c, id) => (await c.query(
   `select (select coalesce(sum(amount), 0)::int from customer_ledger where customer_id = $1) balance,
@@ -92,7 +92,7 @@ export function mountCustomers(app, db) {
   app.put('/api/customers/:id', need('customers'), async (req, res) => res.json(await save(req, uuid(req.params.id))));
 
   // KVKK silme talebi: satış tutarları kalır, kişiyi tanıtan her alan temizlenir.
-  app.post('/api/customers/:id/erase', ownerOnly, async (req, res) => {
+  app.post('/api/customers/:id/erase', ownerHere, async (req, res) => {
     const id = uuid(req.params.id);
     await withTx(db, async (c) => {
       const cust = (await c.query('select phone from customers where id = $1 for update', [id])).rows[0];

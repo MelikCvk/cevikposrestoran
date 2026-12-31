@@ -160,7 +160,7 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
   if (!product) throw new HttpError(404, 'Ürün satışta değil');
   if (product.sold_out) throw new HttpError(409, `${product.name} tükendi`);
   const { type } = (await c.query('select type from orders where id = $1', [orderId])).rows[0];
-  if (fixedPrice === null && product.channel !== 'all' && (product.channel === 'table') !== (type === 'table')) throw new HttpError(409, `${product.name} ${type === 'table' ? 'yalnızca paket ve gel-al' : 'yalnızca masa'} siparişinde satılır`);
+  if (fixedPrice === null && product.channel !== 'all' && (product.channel === 'table') !== (type === 'table')) throw new HttpError(409, `${product.name} ${type === 'table' ? 'yalnızca paket ve al götür' : 'yalnızca masa'} siparişinde satılır`);
   const options = resolveOptions(product, body.options);
   await assertParts(c, options);
   const weight = product.unit === 'kg' ? int(body.weight, 1, 100_000, 'gram') : null;
@@ -240,7 +240,7 @@ async function createOrder(c, { type, customer, label, phone, address = '', note
   return (await c.query(
     `insert into orders(type, table_name, customer_id, customer_label, phone, address, delivery_note, source, delivery_status, opened_by)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
-    [type, type === 'delivery' ? 'Paket' : 'Gel-al', customer?.id, label ?? '', phone ?? '', address, note, source, type === 'delivery' ? 'preparing' : null, user.id])).rows[0].id;
+    [type, type === 'delivery' ? 'Paket' : 'Al götür', customer?.id, label ?? '', phone ?? '', address, note, source, type === 'delivery' ? 'preparing' : null, user.id])).rows[0].id;
 }
 
 // Onaylanırken elde olmadığı söylenen ürünleri siparişten çıkarır. Neyin çıkarılabileceğini platform belirler:

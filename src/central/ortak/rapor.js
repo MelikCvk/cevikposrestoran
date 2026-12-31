@@ -6,7 +6,7 @@ const short = (k) => (k / 100).toLocaleString('tr-TR', { notation: 'compact', ma
 const date = (d, o = { day: 'numeric', month: 'short' }) => new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', o);
 const add = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
-const TYPE = { table: 'Masa', takeaway: 'Gel-al', delivery: 'Paket' };
+const TYPE = { table: 'Masa', takeaway: 'Al götür', delivery: 'Paket' };
 const SOURCE = { pos: 'Kasa', qr: 'QR menü', web: 'Web sipariş', kiosk: 'Kiosk', phone: 'Telefon', trendyol: 'Trendyol Go', getir: 'GetirYemek', yemeksepeti: 'Yemeksepeti' };
 const DOW = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 function h(tag, props = {}, ...children) {

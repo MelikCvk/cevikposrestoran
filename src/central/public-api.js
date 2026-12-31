@@ -24,7 +24,7 @@ export function mountPublicApi(app, db) {
     r.profile = { ...r.profile, qr_ordering: r.profile.qr_ordering && has('qr'), web_ordering: r.profile.web_ordering && has('online'), online_reservations: r.profile.online_reservations && has('online') };
     return r;
   };
-  // takeaway: true paket ve gel-al menüsü, false masa menüsü.
+  // takeaway: true paket ve al götür menüsü, false masa menüsü.
   const menuOf = async (id, takeaway = true) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [id]),

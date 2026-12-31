@@ -18,8 +18,8 @@ addEventListener('keydown', (e) => {
   const now = Date.now(); if (now - lastKey > 80) keys = ''; lastKey = now;
   if (e.key === 'Enter' && keys.length >= 4) { e.preventDefault(); const code = keys; keys = ''; scan(code); } else if (e.key.length === 1) keys += e.key;
 });
-// Tezgâhta gel-al: hesap kapanınca sıradaki müşteri için aynı ekran boş açılır.
-const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Gel-al', counter: true });
+// Tezgâhta al götür: hesap kapanınca sıradaki müşteri için aynı ekran boş açılır.
+const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Al götür', counter: true });
 // Hazır notlar: dokununca nota eklenir, yeniden dokununca çıkar.
 const noteParts = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 const flip = (s, n) => { const p = noteParts(s); return (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]).join(', '); };
@@ -40,7 +40,7 @@ export async function load() {
     table.id ? api(`/tables/${table.id}/order`) : table.orderId ? api(`/orders/${table.orderId}`) : null, api('/menu')]);
   return { order: order?.status === 'open' ? order : null, menu };
 }
-// Yeni gel-al veya paket: kayıtlı müşteri seçilirse adı ve adresi hazır gelir.
+// Yeni al götür veya paket: kayıtlı müşteri seçilirse adı ve adresi hazır gelir.
 export function newOrder(type, ui, initial = '') {
   const start = (c) => {
     const label = h('input', { maxlength: 60, autocomplete: 'off', value: c?.name ?? '', placeholder: type === 'delivery' ? '' : 'İsteğe bağlı', readonly: !!c });
@@ -49,20 +49,27 @@ export function newOrder(type, ui, initial = '') {
     const other = field('Adres', address);
     if (saved) { other.hidden = true; saved.addEventListener('change', () => { other.hidden = saved.value !== ''; }); }
     const note = h('input', { maxlength: 300, autocomplete: 'off', placeholder: 'Zil, kat, tarif' });
-    formDialog(type === 'delivery' ? 'Yeni paket' : 'Yeni gel-al', [field('Müşteri', label), type === 'delivery' ? [saved ? field('Kayıtlı adres', saved) : null, other, field('Teslimat notu', note)] : null], () => {
+    formDialog(type === 'delivery' ? 'Yeni paket' : 'Yeni al götür', [field('Müşteri', label), type === 'delivery' ? [saved ? field('Kayıtlı adres', saved) : null, other, field('Teslimat notu', note)] : null], () => {
       const a = saved?.value || address.value.trim();
       if (type === 'delivery' && !a) throw new Error('Adres yazın');
-      ui.openOrder({ takeaway: true, type, label: label.value, customer_id: c?.id, address: a, delivery_note: note.value, name: label.value || (type === 'delivery' ? 'Paket' : 'Gel-al') });
+      ui.openOrder({ takeaway: true, type, label: label.value, customer_id: c?.id, address: a, delivery_note: note.value, name: label.value || (type === 'delivery' ? 'Paket' : 'Al götür') });
     }, 'Ürün seç');
   };
-  // Gel-al doğrudan ürün ekranına açılır; isim ve müşteri orada istenirse eklenir.
+  // Al götür doğrudan ürün ekranına açılır; isim ve müşteri orada istenirse eklenir.
   if (type === 'takeaway' && !initial) return ui.openOrder(counter());
   if (!can('customers')) return start(null);
   pickCustomer(start, initial, () => start(null));
 }
 export const render = (data, ui) => (table ? renderOrder(data, ui) : renderTables(data, ui));
+// Al götür: açık adisyonlar ve yeni sipariş.
+export function renderTakeaway({ takeaway }, ui) {
+  scan = null; const list = takeaway.filter((t) => t.type !== 'delivery'); const flag = (t) => (t.unsent ? h('span', { class: 'unsent' }, 'Gönderilmedi') : t.billed ? h('span', { class: 'unsent istendi' }, 'Hesap istendi') : null);
+  return [h('section', {}, h('h2', {}, 'Al götür ', h('span', { class: 'muted' }, `${list.length} açık`)), h('div', { class: 'tables' },
+    can('order') ? h('button', { class: 'table', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni al götür')) : null,
+    list.map((t) => h('button', { class: `table busy${t.billed ? ' billed' : ''}`, onclick: () => ui.openOrder({ orderId: t.order_id, name: t.name }) }, h('div', { class: 'ust' }, h('b', {}, t.name), h('span', { class: 'muted' }, age(t.opened_at))), flag(t) ?? h('span', { class: 'muted' }, `Adisyon ${t.order_no}`), h('span', { class: 'num' }, tl(t.due))))))];
+}
 
-function renderTables({ tables, takeaway }, ui) {
+function renderTables({ tables }, ui) {
   scan = null;
   const open = (t) => () => {
     const go = (guests) => { openOrder({ ...t, guests }); ui.reload(); };
@@ -81,11 +88,6 @@ function renderTables({ tables, takeaway }, ui) {
     ...[...areas].map(([area, list]) => h('section', {},
       h('h2', {}, area, ' ', h('span', { class: 'muted' }, `${list.filter((t) => t.order_id).length}/${list.length} dolu`)),
       h('div', { class: 'tables' }, list.map((t) => card(t.name, t.due, t.order_id, open(t), t.reservation, t))))),
-    h('section', {}, h('h2', {}, 'Gel-al ve paket'), h('div', { class: 'tables' },
-      takeaway.map((t) => h('button', { class: 'table busy', onclick: open({ orderId: t.order_id, name: t.name }) },
-        h('span', {}, t.name), t.unsent ? unsent.cloneNode(true) : t.billed ? billed.cloneNode(true) : h('span', { class: 'muted' }, `${t.type === 'delivery' ? 'Paket' : 'Gel-al'} ${t.order_no}`), h('span', { class: 'num' }, tl(t.due)))),
-      can('order') ? h('button', { class: 'table', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni gel-al')) : null,
-      can('order') ? h('button', { class: 'table', onclick: () => newOrder('delivery', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni paket')) : null)),
   ];
 }
 
@@ -272,7 +274,7 @@ function renderOrder({ order, menu }, ui) {
   if (document.activeElement?.id === 'search') queueMicrotask(() => search.focus());
   fill();
   showCustomer(order && { name: state.settings.restaurant_name, items: items.filter((i) => i.status !== 'void').map((i) => ({ name: itemName(i), qty: i.qty, total: i.status === 'comp' ? 0 : i.unit_price * i.qty })), discount: order.discount, paid: order.paid, due });
-  // Masa ve paket siparişi gidince masalara dönülür, gel-al ödeme için açık kalır; servis sırası bekleyen varsa adisyonda kalınır.
+  // Masa ve paket siparişi gidince masalara dönülür, al götür ödeme için açık kalır; servis sırası bekleyen varsa adisyonda kalınır.
   const sendAll = once(guard(async () => {
     const o = await api(`/orders/${order.id}/send`, {});
     if (type === 'takeaway' || o.items.some((i) => i.status !== 'void' && i.kitchen_status === 'sent' && !i.fired)) return update(o);
