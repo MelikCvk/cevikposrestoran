@@ -235,6 +235,12 @@ function renderOrder({ order, menu }, ui) {
       update(await api(`/orders/${order.id}/discount`, { kind: kind.value, value: v, reason: reason.value }));
     }, 'Uygula');
   };
+  const staffMeal = guard(async () => { const list = await api('/staff-meals'); const set = (user_id) => act(`/orders/${order.id}/staff-meal`, { user_id })();
+    dialog('Personel yemeği', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Kimin yemeği?'), h('p', { class: 'muted' }, 'Günlük hakkı kadar hesaptan düşer, üstü normal ödenir.'), list.map((u) => h('button', { class: 'pick', disabled: u.remaining <= 0, onclick: () => { close(); set(u.id); } }, h('span', {}, u.name), h('span', { class: 'num muted' }, u.remaining > 0 ? `${tl(u.remaining)} hakkı var` : 'Bugün kullandı'))),
+      /^Personel yemeği: /.test(order.discount_reason ?? '') ? h('button', { class: 'danger', onclick: () => { close(); set(null); } }, 'Personel yemeğini kaldır') : null, h('button', { class: 'quiet', onclick: close }, 'Vazgeç'))); });
+  // İndirim düğmesi: başka hesap işlemi açıksa önce seçtirir.
+  const cuts = () => [can('discount') && ['İndirim yap', discount], can('comp') && state.settings.staff_meal > 0 && ['Personel yemeği', staffMeal]].filter(Boolean);
+  const cut = () => { const list = cuts(); if (list.length === 1) return list[0][1](); dialog('Hesap işlemleri', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Hesap işlemleri'), list.map(([label, fn]) => h('button', { onclick: () => { close(); fn(); } }, label)), h('button', { class: 'quiet', onclick: close }, 'Vazgeç'))); };
   const move = guard(async () => {
     const { tables } = await api('/tables');
     const targets = tables.filter((t) => t.id !== table.id);
@@ -266,7 +272,7 @@ function renderOrder({ order, menu }, ui) {
     tool(table.id ? '‹ Masalar' : '‹ Geri', back, true, 'geri'),
     can('order') ? tool('Not', () => writeNote(fresh.find((i) => i.product_id === lastAdded) ?? fresh.at(-1)), fresh.length, 'not') : null,
     can('customers') ? tool(order?.customer?.name ?? 'Müşteri', customer, order || table.takeaway) : null,
-    can('discount') ? tool('İndirim', discount, order) : null, tool('Kupon', voucher, order && !order.discount_kind),
+    cuts().length ? tool(can('discount') ? 'İndirim' : 'Personel yemeği', cut, order) : null, tool('Kupon', voucher, order && !order.discount_kind),
     table.id ? tool('Kişi, garson', info, order) : null,
     can('table_move') ? tool(table.id ? 'Taşı, birleştir' : 'Masaya aktar', move, order) : null,
     can('refund') ? tool('Ödemeler', () => paymentsDialog(order, update), order?.payments.length) : null,
@@ -343,7 +349,7 @@ function renderOrder({ order, menu }, ui) {
         i.status === 'active' && can('order') ? h('button', { 'aria-label': `${i.product_name} 1 adet artır`, onclick: () => again(i) }, '+') : h('span')))),
       (order?.gifts ?? []).map((g) => h('button', { class: 'hediye', onclick: () => { const p = products.find((x) => x.id === g.product_id); if (!p || p.sold_out) return toast(`${g.name} ${p ? 'tükendi' : 'bu satışta yok'}`); if (p.options.length) choose(p); else add(p, {}, g.qty); } }, `Hediyeyi ekle: ${g.qty} × ${g.name}`, h('span', {}, g.campaign))),
       h('div', {},
-        order?.discount ? h('div', { class: 'spread muted' }, `İndirim${order.discount_kind === 'percent' ? ` %${order.discount_value}` : ''}`, h('span', { class: 'num' }, `−${tl(order.discount)}`)) : null,
+        order?.discount ? h('div', { class: 'spread muted' }, /^Personel yemeği: /.test(order.discount_reason ?? '') ? order.discount_reason : `İndirim${order.discount_kind === 'percent' ? ` %${order.discount_value}` : ''}`, h('span', { class: 'num' }, `−${tl(order.discount)}`)) : null,
         order?.paid ? h('div', { class: 'spread muted' }, 'Ödenen', h('span', { class: 'num' }, tl(order.paid))) : null,
         h('div', { class: 'spread total' }, order?.paid ? 'Kalan' : 'Toplam', h('span', { class: 'num' }, tl(due)))),
       h('div', { class: 'actions' },

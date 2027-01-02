@@ -10,11 +10,18 @@ const IST = `at time zone 'Europe/Istanbul'`;
 const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 09:00 gibi olmalı'); return v; };
 const month = async (db, v) => { const m = v || (await db.query(`select to_char(${BUSINESS_DAY_SQL}, 'YYYY-MM') m`)).rows[0].m; if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new HttpError(400, 'Geçersiz ay'); return `${m}-01`; };
 
+// Personelin girdiği ürünlerin, adisyon indirimi düşülmüş satışı.
+const SALES = (user, from, to) => `(select coalesce(round(sum(i.qty * i.unit_price * (1 - coalesce(o.discount_amount, 0)::numeric / nullif(o.subtotal, 0)))), 0)::float8 from order_items i join orders o on o.id = i.order_id${from === 'd.a' ? ', d' : ''} where i.created_by = ${user} and i.status = 'active' and o.status = 'paid' and o.business_day >= ${from} and o.business_day < ${to})`;
+
 export function mountStaff(app, db) {
   // Herkes kendi planını ve bugünkü listeleri görür.
   app.get('/api/my-shifts', async (req, res) => res.json((await db.query(
     `select day::text, kind, to_char(start_time, 'HH24:MI') start_time, to_char(end_time, 'HH24:MI') end_time, note from shift_plans where user_id = $1 and day between ${BUSINESS_DAY_SQL} and ${BUSINESS_DAY_SQL} + 13 order by day`, [req.user.id])).rows));
 
+  // Kendi satış hedefi: hedef verilmemişse boş döner.
+  app.get('/api/my-target', async (req, res) => {
+    const first = await month(db); res.json((await db.query(`select t.sales_target target, t.target_bonus bonus, ${SALES('t.user_id', '$2::date', "($2::date + interval '1 month')")} sales from staff_terms t where t.user_id = $1 and t.sales_target > 0`, [req.user.id, first])).rows[0] ?? null);
+  });
   app.get('/api/shifts', need('staff'), async (req, res) => {
     const start = await dayParam(db, req.query.start);
     const [plans, users] = await Promise.all([
@@ -45,7 +52,9 @@ export function mountStaff(app, db) {
   app.get('/api/payroll', need('staff'), async (req, res) => {
     const first = await month(db, req.query.month);
     const { rows } = await db.query(`with d as (select $1::date a, ($1::date + interval '1 month')::date b)
-      select u.id, u.name, t.pay_type, t.amount, coalesce(t.sales_target, 0) sales_target,
+      select u.id, u.name, t.pay_type, t.amount, coalesce(t.sales_target, 0) sales_target, coalesce(t.target_bonus, 0) target_bonus,
+        exists (select 1 from staff_payments s, d where s.user_id = u.id and s.target_month = d.a) bonus_given,
+        (select coalesce(sum(o.discount_amount), 0)::float8 from staff_meals m join orders o on o.id = m.order_id, d where m.user_id = u.id and o.status in ('paid', 'refunded') and o.business_day >= d.a and o.business_day < d.b) meals,
         (select coalesce(round((sum(extract(epoch from coalesce(e.out_at, now()) - e.in_at)) / 3600)::numeric, 2), 0)::float from time_entries e, d where e.user_id = u.id and (e.in_at ${IST})::date >= d.a and (e.in_at ${IST})::date < d.b) hours,
         (select count(distinct (e.in_at ${IST})::date)::int from time_entries e, d where e.user_id = u.id and (e.in_at ${IST})::date >= d.a and (e.in_at ${IST})::date < d.b) days,
         (select count(*) filter (where kind = 'annual')::int from shift_plans p, d where p.user_id = u.id and p.day >= d.a and p.day < d.b) annual,
@@ -54,7 +63,7 @@ export function mountStaff(app, db) {
         (select count(*)::int from shift_plans p, d where p.user_id = u.id and p.kind = 'work' and p.day >= d.a and p.day < d.b and (p.day + p.start_time) ${IST} < now() - interval '15 minutes'
           and not exists (select 1 from time_entries e where e.user_id = u.id and e.in_at between ((p.day + p.start_time) ${IST}) - interval '3 hours' and ((p.day + p.start_time) ${IST}) + interval '15 minutes')) late,
         (select coalesce(json_object_agg(kind, total), '{}') from (select kind, sum(amount)::float8 total from staff_payments s, d where s.user_id = u.id and s.day >= d.a and s.day < d.b group by 1) x) paid,
-        (select coalesce(sum(i.qty * i.unit_price), 0)::float8 from order_items i join orders o on o.id = i.order_id, d where i.created_by = u.id and i.status = 'active' and o.status = 'paid' and o.business_day >= d.a and o.business_day < d.b) sales
+        ${SALES('u.id', 'd.a', 'd.b')} sales
       from users u left join staff_terms t on t.user_id = u.id where u.active or exists (select 1 from staff_payments s, d where s.user_id = u.id and s.day >= d.a and s.day < d.b) order by u.name`, [first]);
     res.json({ month: first.slice(0, 7), staff: rows.map((r) => {
       const earned = r.pay_type === 'hourly' ? Math.round(r.hours * r.amount) : r.pay_type === 'monthly' ? r.amount : 0; const p = r.paid;
@@ -64,13 +73,24 @@ export function mountStaff(app, db) {
   app.put('/api/staff/:id/terms', need('staff'), async (req, res) => {
     const id = uuid(req.params.id); const { pay_type: type } = req.body ?? {};
     if (!['monthly', 'hourly'].includes(type)) throw new HttpError(400, 'Geçersiz ücret türü');
-    const f = [id, type, int(req.body.amount, 0, MAX_KURUS, 'ücret'), int(req.body.sales_target ?? 0, 0, 2_000_000_000, 'satış hedefi')];
+    const f = [id, type, int(req.body.amount, 0, MAX_KURUS, 'ücret'), int(req.body.sales_target ?? 0, 0, 2_000_000_000, 'satış hedefi'), int(req.body.target_bonus ?? 0, 0, MAX_KURUS, 'ödül')];
     await withTx(db, async (c) => {
       const u = (await c.query('select name from users where id = $1', [id])).rows[0]; if (!u) throw new HttpError(404, 'Personel bulunamadı');
-      await c.query('insert into staff_terms values ($1, $2, $3, $4) on conflict (user_id) do update set pay_type = excluded.pay_type, amount = excluded.amount, sales_target = excluded.sales_target', f);
+      await c.query('insert into staff_terms(user_id, pay_type, amount, sales_target, target_bonus) values ($1, $2, $3, $4, $5) on conflict (user_id) do update set pay_type = excluded.pay_type, amount = excluded.amount, sales_target = excluded.sales_target, target_bonus = excluded.target_bonus', f);
       await audit(c, req, 'staff_terms', null, { name: u.name });
     });
     res.json({ ok: true });
+  });
+  // Hedefini tutturana ödül: prim olarak o aya yazılır, aynı aya ikinci kez yazılmaz.
+  app.post('/api/staff/:id/target-bonus', need('staff'), async (req, res) => {
+    const id = uuid(req.params.id); const first = await month(db, req.body?.month);
+    await withTx(db, async (c) => {
+      const t = (await c.query(`select u.name, t.sales_target, t.target_bonus, ${SALES('u.id', '$2::date', "($2::date + interval '1 month')")} sales, least(${BUSINESS_DAY_SQL}, ($2::date + interval '1 month - 1 day')::date)::text as day, $2::date > ${BUSINESS_DAY_SQL} future from users u join staff_terms t on t.user_id = u.id where u.id = $1 for update of t`, [id, first])).rows[0];
+      if (!t?.sales_target || !t.target_bonus) throw new HttpError(409, 'Önce satış hedefi ve ödül tutarını yazın'); if (t.future || t.sales < t.sales_target) throw new HttpError(409, 'Satış hedefi henüz tutmadı'); await assertOpenDay(c, t.day);
+      const r = await c.query(`insert into staff_payments(user_id, kind, amount, day, note, by_user, target_month) values ($1, 'bonus', $2, $3, 'Satış hedefi ödülü', $4, $5) on conflict (user_id, target_month) where target_month is not null do nothing`, [id, t.target_bonus, t.day, req.user.id, first]);
+      if (!r.rowCount) throw new HttpError(409, 'Bu ayın ödülü zaten yazılmış'); await audit(c, req, 'target_bonus', null, { name: t.name });
+    });
+    res.status(201).json({ ok: true });
   });
   app.post('/api/staff/:id/payments', need('staff'), async (req, res) => {
     const id = uuid(req.params.id); const b = req.body ?? {};

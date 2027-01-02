@@ -602,6 +602,7 @@ export function mountOrders(app, db) {
     res.json(await withTx(db, async (c) => {
       const order = await lockOpenOrder(c, id);
       if (value && pctOf((await totals(c, id)).subtotal) > pct) throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
+      await c.query('delete from staff_meals where order_id = $1', [id]);
       await c.query('update orders set discount_kind = $2, discount_value = $3, discount_reason = $4, voucher_id = null where id = $1',
         [id, value ? kind : null, value, value ? reason : null]);
       await assertNotBelowPaid(c, id);
