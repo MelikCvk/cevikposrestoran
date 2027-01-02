@@ -79,7 +79,17 @@ const files = (dir) => table(['Dosya', 'Ne iş yapar', 'Satır'], list(dir).map(
   const first = read(f).find((l) => l.trim()); const note = FILES[f] ?? (/^(\/\/|\/\*)/.test(first ?? '') ? first.replace(/^\/[/*]\s*|\s*\*\/$/g, '') : '');
   if (!note) errors.push(`Açıklaması yok: ${f}`); return [`[${f.slice(dir.length + 1)}](${f})`, note, read(f).length];
 }));
+// Ekranda görünen yazılar: büyük harfle başlayan metinler, ilk geçtiği satırla.
+const texts = (...dirs) => table(['Dosya', 'Ekrandaki yazılar'], dirs.flatMap((d) => list(d)).map((f) => {
+  const seen = new Map();
+  read(f).forEach((l, i) => { if (!/^\s*\/\//.test(l)) for (const m of l.matchAll(/'([^'\\]{3,90})'|`([^`]{3,90})`/g)) {
+    const t = (m[1] ?? m[2]).replace(/\$\{[^}]*\}/g, '…').replace(/\s+/g, ' ').trim();
+    if (/^[A-ZÇĞİÖŞÜ0-9…]/.test(t) && /[a-zçğıöşü]{2}/.test(t) && !/[;{}=<>[\]*]/.test(t) && !seen.has(t)) seen.set(t, i + 1);
+  } });
+  return [at(f, 1), [...seen].map(([t, n]) => `[${t.length > 60 ? `${t.slice(0, 57)}…` : t}](${f}#L${n})`).join(' · ')];
+}).filter((r) => r[1]));
 const BLOCKS = {
+  'yazilar-kasa': () => texts('src/local/public'), 'yazilar-merkez': () => texts('src/central/public', 'src/central/patron', 'src/central/ortak', 'src/shared/menu-page'),
   yetkiler: () => table(['Anahtar', 'Ekrandaki adı', '“Onayla” seçilebilir', 'Yeri'], Object.entries(PERMISSIONS).map(([k, p]) => [`\`${k}\``, p.label, p.approvable ? 'Evet' : '', at('src/local/auth.js', read('src/local/auth.js').findIndex((l) => l.startsWith(`  ${k}: {`)) + 1)])),
   ayarlar: () => table(['Anahtar', 'Ayarlar içindeki yeri', 'Ne yapar', 'Başlangıç değeri', 'Yeri'], Object.entries(DEFAULT_SETTINGS).map(([k, v]) => {
     if (!SETTINGS[k]) errors.push(`Açıklaması yok: ayar ${k}`); const s = JSON.stringify(v);
