@@ -9,6 +9,7 @@ const EN = {
   "İşlem yapılamadı": "Something went wrong",
   "Şu an çevrimiçi sipariş alınamıyor.": "Online ordering is currently unavailable.",
   "Şu an kapalıyız. Sipariş saatlerimiz": "We are closed now. Ordering hours", "Başka şube seç": "Choose another branch", "Paket siparişinde en az tutar": "Minimum delivery order",
+  "Yanına ister misiniz?": "Would you like to add?", "Hayır, devam et": "No, continue", "Devam et": "Continue", "eklendi": "added", "Sipariş vermek için dokunun": "Tap to order",
   "Ürüne dokunarak sepete ekleyin.": "Tap an item to add it to your order.",
   " · Tükendi": " · Sold out",
   "Örn. soğansız": "e.g. no onions",
@@ -100,9 +101,33 @@ function render() {
     return menu.modes.length && !p.sold_out ? h('button', { class: `item${p.image ? ' resimli' : ''}`, onclick: () => choose(p) }, inner) : h('div', { class: `item${p.image ? ' resimli' : ''}${p.sold_out ? ' yok' : ''}` }, inner.filter(Boolean));
   })))));
   $('extra').replaceChildren(...(slug ? [menu.firm ? h('a', { class: 'tus', href: `/s/${menu.firm}` }, t('Başka şube seç')) : null, menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
-  const n = cart.reduce((a, i) => a + i.qty, 0);
+  const n = cart.reduce((a, i) => a + i.qty, 0); if (!n) offered = false;
   $('cart').hidden = !n;
   $('cart').replaceChildren(h('button', { class: 'primary', onclick: checkout }, h('span', {}, `${t('Sepet')} (${n})`), h('span', { class: 'num' }, tl(total()))));
+}
+// Sepet açılınca almadığı kategorilerden öneri; aynı sepette bir kez sorulur.
+let offered = false;
+function offers() {
+  const has = new Set(cart.map((i) => menu.products.find((p) => p.id === i.product_id)?.category_id)); const lists = (menu.suggest ?? []).filter((id) => !has.has(id)).map((id) => menu.products.filter((p) => p.category_id === id && !p.sold_out).sort((a, b) => !!b.image - !!a.image));
+  const out = []; for (let n = 0; out.length < 6 && lists.some((l) => l[n]); n++) for (const l of lists) if (l[n] && out.length < 6) out.push(l[n]); return out;
+}
+function suggest(list) {
+  offered = true;
+  dialog((close) => {
+    const next = h('button', { class: 'primary' }, t('Hayır, devam et')); next.addEventListener('click', () => { close(); checkout(); });
+    return h('div', { class: 'stack' }, h('h2', { style: 'margin:0' }, t('Yanına ister misiniz?')), h('div', { class: 'oneri' }, list.map((p) => { const mark = h('span', { class: 'num' }, `+${tl(p.price)}`);
+      return h('button', { onclick: () => { if (p.options.length) { close(); choose(p); return; } const key = JSON.stringify([p.id, [], '']); const same = cart.find((i) => i.key === key); if (same) same.qty++; else cart.push({ key, product_id: p.id, name: nameOf(p), detail: '', options: [], note: '', qty: 1, price: p.price }); mark.textContent = `${cart.find((i) => i.key === key).qty} ${t('eklendi')}`; mark.parentElement.classList.add('eklendi'); next.textContent = t('Devam et'); render(); } },
+        p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '' }) : null, h('b', {}, nameOf(p)), mark); })), next);
+  });
+}
+// Kiosk boştayken: video, yoksa ürün fotoğrafları. Dokununca menü açılır.
+let attract = null; let clip = null;
+async function rest() {
+  if (attract || !menu?.kiosk) return;
+  const photos = menu.products.filter((p) => p.image && !p.sold_out); const stage = h('div', { class: 'sahne' }); attract = h('div', { class: 'bekle', role: 'button', tabindex: 0, 'aria-label': t('Sipariş vermek için dokunun') }, stage, h('div', { class: 'bekle-yazi' }, h('b', {}, menu.name), h('span', {}, t('Sipariş vermek için dokunun'))));
+  const mine = attract; let timer; const wake = (e) => { e.preventDefault(); e.stopPropagation(); clearInterval(timer); mine.remove(); attract = null; idle = Date.now(); }; mine.addEventListener('click', wake); mine.addEventListener('keydown', wake); document.body.append(mine);
+  if (menu.video) { try { if (clip?.v !== menu.video) { if (clip) URL.revokeObjectURL(clip.url); const r = await fetch(`${base}/kiosk-video?v=${menu.video}`); if (!r.ok) throw new Error(); clip = { v: menu.video, url: URL.createObjectURL(await r.blob()) }; } const v = h('video', { src: clip.url, autoplay: true, loop: true, playsinline: true }); v.muted = true; stage.replaceChildren(v); await v.play(); return; } catch { if (!mine.isConnected) return; stage.replaceChildren(); } }
+  let n = 0; const turn = () => { const p = photos[n++ % photos.length]; stage.replaceChildren(h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '' }), h('p', {}, h('b', {}, nameOf(p)), h('span', {}, tl(p.price)))); }; if (photos.length) { turn(); if (photos.length > 1) timer = setInterval(turn, 6000); }
 }
 function choose(p) {
   dialog((close) => {
@@ -127,6 +152,7 @@ function choose(p) {
   });
 }
 function checkout() {
+  const list = offered ? [] : offers(); if (list.length) { suggest(list); return; }
   dialog((close) => {
     const lines = h('div', { class: 'stack' });
     const draw = () => {
@@ -211,6 +237,6 @@ load();
 addEventListener('pointerdown', () => { idle = Date.now(); }, true);
 // Kiosk: terk edilen sepet 90 saniyede temizlenir, menü tazelenir.
 setInterval(() => {
-  if (!menu?.kiosk || Date.now() - idle < 90_000) return;
-  idle = Date.now(); cart = []; document.querySelectorAll('dialog').forEach((d) => d.close()); load();
+  if (!menu?.kiosk || attract || Date.now() - idle < (cart.length || document.querySelector('dialog') ? 90_000 : 45_000)) { if (attract && Date.now() - idle > 600_000) { idle = Date.now(); load(); } return; }
+  idle = Date.now(); cart = []; document.querySelectorAll('dialog').forEach((d) => d.close()); load().then(rest);
 }, 5000);

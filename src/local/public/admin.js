@@ -5,6 +5,7 @@ import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select,
 import { editFiscal } from './fiscal.js';
 import { editInvoicing, editCourier, editCaller, editQrMenu } from './invoices.js';
 import { keyboardMode, setKeyboardMode } from './klavye.js';
+import { editSuggest, editScreens } from './ekranayar.js';
 import { campaignPanel, voucherPanel, printQrCodes, backupPanel } from './modules.js';
 
 const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off', required: true, ...props });
@@ -125,7 +126,7 @@ Aktarım: Siparişi taşıyan kurye, siparişi verdiğiniz yemek platformu, yaz�
 Saklama: Müşteri kaydı siz silinmesini isteyene veya [süre, örneğin 2 yıl] işlem yapılmayana kadar; fatura kayıtları kanundaki süre boyunca.
 
 Haklarınız: KVKK 11. madde kapsamında bilgi alma, düzeltme, silme, aktarılanları öğrenme, itiraz ve zararın giderilmesini isteme hakkınız vardır. Yukarıdaki adrese başvurabilirsiniz; en geç 30 gün içinde yanıt verilir.`;
-const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'cashset', 'e-Fatura ve e-Arşiv': 'cashset', 'Sadakat': 'loyalty', 'Kurye firması': 'delset', 'Arayan numara': 'delset', 'QR, web ve kiosk': 'online', 'QR Menü sitesi': 'online' };
+const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'cashset', 'e-Fatura ve e-Arşiv': 'cashset', 'Sadakat': 'loyalty', 'Kurye firması': 'delset', 'Arayan numara': 'delset', 'QR, web ve kiosk': 'online', 'Kiosk ve öneri': 'online', 'QR Menü sitesi': 'online' };
 export function renderSettings({ tables, admin, system, devices }, ui, tab, title) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
   const out = [];
@@ -187,11 +188,11 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
     };
     const onlineText = [[s.qr_ordering, 'masadan QR sipariş'], [s.web_ordering, 'web sipariş'], [s.kiosk_enabled, 'kiosk'], [s.online_reservations, 'web rezervasyon']].filter(([on]) => on).map(([, t]) => t).join(', ');
     const editService = () => {
-      const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const quick = check('Tek dokunuşla ödeme (Nakit ve Kart adisyonda durur, hesap hemen kapanır)', s.quick_pay); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
+      const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const counter = check('Tezgâh satışı: giriş yapınca ve Al Götür’e dokununca boş adisyon açılsın', s.counter_start); const quick = check('Tek dokunuşla ödeme (Nakit ve Kart adisyonda durur, hesap hemen kapanır)', s.quick_pay); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
       const notes = h('textarea', { rows: 4 }, (s.quick_notes ?? []).join('\n')); const cancel = select([['', 'Basılmasın'], ...printers.map((p) => [p.id, p.name])], s.cancel_printer_id ?? ''); const auto = text(String(s.auto_delivered_minutes), { type: 'number', min: 0, max: 600 }); const scale = text(s.scale_prefix, { maxlength: 2, pattern: '2[0-9]' });
       const money = h('textarea', { rows: 3, placeholder: 'EUR 50\nUSD 43,20' }, s.currencies.map((c) => `${c.code} ${plain(c.rate)}`).join('\n'));
-      formDialog('Servis ayarları', [quick.el, guests.el, serve.el, display.el, survey.el, field('Hazır ürün notları (her satıra bir tane)', notes), field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
-        await put({ ask_guests: guests.value, quick_pay: quick.value, quick_notes: notes.value.split('\n').map((x) => x.trim()).filter(Boolean), serve_tracking: serve.value, display_enabled: display.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
+      formDialog('Servis ayarları', [quick.el, counter.el, guests.el, serve.el, display.el, survey.el, field('Hazır ürün notları (her satıra bir tane)', notes), field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
+        await put({ counter_start: counter.value, ask_guests: guests.value, quick_pay: quick.value, quick_notes: notes.value.split('\n').map((x) => x.trim()).filter(Boolean), serve_tracking: serve.value, display_enabled: display.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
           currencies: money.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const [code, rate] = x.split(/\s+/); const k = parseTl(rate ?? ''); if (!k) throw new Error(`Kur anlaşılamadı: ${x}`); return { code: code.toUpperCase(), rate: k }; }) });
       });
     };
@@ -212,12 +213,14 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
       h('section', { class: 'panel' }, head('Genel', edit('Genel ayarlar', editGeneral)), h('p', {}, s.restaurant_name),
         h('p', { class: 'muted' }, `Otomatik kilit: ${s.auto_lock_minutes ? `${s.auto_lock_minutes} dakika` : 'kapalı'}. Mutfak yazıcısı: ${printerName(s.kitchen_printer_id, 'yok')}. Hesap fişi: ${printerName(s.receipt_printer_id, 'bilgisayarın kendi yazıcısı')}.`)),
       h('section', { class: 'panel' }, head('Servis', h('a', { class: 'button', href: '/ekran/', target: '_blank' }, 'Salon ekranları'), edit('Servis ayarları', editService)), h('p', { class: 'muted' }, 'Kişi sayısı, garson bildirimi, salon ekranları, döviz, terazi barkodu, iptal fişi.')),
+      h('section', { class: 'panel' }, head('Menü ekranı takvimi', edit('Menü ekranı takvimi', editScreens(s, put))), h('p', { class: 'muted' }, s.display_menus.length ? `${s.display_menus.length} kayıt: ${s.display_menus.map((m) => `${m.name} ${m.start}-${m.end}`).join(', ')}.` : 'Salondaki ekran her saat bütün menüyü gösterir.')),
       h('section', { class: 'panel' }, head('Sadakat', edit('Sadakat ayarları', editLoyalty)), h('p', { class: 'muted' }, 'Puan, müşteri seviyeleri ve damga kartı.')),
       h('section', { class: 'panel' }, head('Destek', h('button', { onclick: support }, 'Destek iste')), h('p', { class: 'muted' }, 'Mesajınız satıcınıza gider.')),
       h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel' }, head('e-Fatura ve e-Arşiv', edit('e-Fatura ayarları', guard(() => editInvoicing(ui)))), h('p', { class: 'muted' }, 'Nilvera üzerinden, Kasa ekranındaki “Fatura kes” düğmesiyle kesilir.')),
       h('section', { class: 'panel' }, head('Kurye firması', edit('Kurye firması ayarları', guard(() => editCourier(ui)))), h('p', { class: 'muted' }, 'Kendi kuryeniz yoksa Paket ekranından Vigo kuryesi çağırılır.')),
       h('section', { class: 'panel' }, head('QR, web ve kiosk', edit('QR, web ve kiosk ayarları', editOnline)), h('p', { class: 'muted' }, onlineText ? `Açık: ${onlineText}.` : 'Hepsi kapalı.')),
+      h('section', { class: 'panel' }, head('Kiosk ve öneri', edit('Kiosk ve öneri', editSuggest(s, put))), h('p', { class: 'muted' }, `“Yanına ister misiniz?” ${s.suggest_category_ids.length ? `${s.suggest_category_ids.length} kategoriden önerir` : 'kapalı'}. Kiosk bekleme videosu da buradan yüklenir.`)),
       h('section', { class: 'panel' }, head('QR Menü sitesi', edit('QR Menü sitesi ayarları', guard(() => editQrMenu(ui)))), h('p', { class: 'muted' }, 'qrmenu.cevikpos.com: menü oraya gider, masadan verilen siparişler ve garson çağrıları kasaya gelir.')),
       h('section', { class: 'panel' }, head('Arayan numara', edit('Arayan numara ayarları', guard(() => editCaller(ui)))), h('p', { class: 'muted' }, s.caller_device ? 'CIDShow cihazı: telefon çalınca arayan müşteri ekrana gelir.' : 'Bağlı cihaz yok.')),
       h('section', { class: 'panel scroll' }, head('Personel', h('button', { class: 'primary', onclick: () => editUser() }, 'Personel ekle')), h('table', {}, users.map((u) => h('tr', {},

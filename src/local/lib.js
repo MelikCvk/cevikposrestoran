@@ -50,6 +50,9 @@ export const DEFAULT_SETTINGS = {
   kiosk_enabled: false,
   qr_ordering: false,
   web_ordering: false,
+  counter_start: false, // satış al götür ekranından boş adisyonla başlar (tezgâh satışı)
+  suggest_category_ids: [], // kiosk, web ve QR sepetinde “Yanına ister misiniz?” kategorileri
+  display_menus: [], // [{ name, screen, days: [1..7], start, end, category_ids }] menü ekranında saate göre görünen kategoriler
   quick_pay: false, // adisyonda Nakit/Kart tek dokunuşla kapatır
   quick_notes: ['Az pişmiş', 'Çok pişmiş', 'Acısız', 'Acılı', 'Soğansız', 'Tuzsuz'], // ürün notunda dokunarak seçilir
   ask_guests: false, // masa açılırken kişi sayısı sorulur

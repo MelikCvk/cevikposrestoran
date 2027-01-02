@@ -132,7 +132,8 @@ function go(next, table = null) {
   if (inOffice(next) && !state.office && locked()) { askOffice(next); return; }
   if (!inOffice(next) && state.office) { api('/office/close', {}).catch(() => {}); setOffice(null); }
   view = next;
-  orders.openOrder(table);
+  // Tezgâh satışı: al götür, liste yerine boş adisyonla açılır; listeye “Geri” ile dönülür.
+  orders.openOrder(table ?? (next === 'takeaway' && state.settings?.counter_start && can('order') ? orders.counter() : null));
   drawNav();
   main.replaceChildren();
   ui.reload();
@@ -216,7 +217,7 @@ async function enter(user) {
   document.body.classList.remove('locked');
   lastActive = Date.now();
   // Yönetici Ana Sayfa'dan başlar, satış personeli doğrudan masalardan. Kilit açılınca aynı kişi kaldığı ekrana döner.
-  const first = user.device_kind === 'kitchen' ? 'kitchen' : can('reports') ? 'home' : 'tables';
+  const first = user.device_kind === 'kitchen' ? 'kitchen' : state.settings.counter_start && can('order') ? 'takeaway' : can('reports') ? 'home' : 'tables';
   go(last.user === user.id && VIEWS[last.view]?.ok() ? last.view : first);
   refreshStatus();
 }

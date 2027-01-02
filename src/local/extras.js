@@ -8,6 +8,7 @@ import { uuid, optUuid, int, text, audit, getSettings } from './lib.js';
 import { need, needHere, ownerOnly, levelOf } from './auth.js';
 import { acceptIncoming, eventToOrder } from './orders.js';
 import { randomUUID } from 'node:crypto';
+import { videoVersion } from './medya.js';
 
 const found = (r, what) => { if (!r.rowCount) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
 
@@ -23,7 +24,7 @@ export function incomingCall(raw) {
 }
 export function mountPublic(app, db) {
   const kioskOn = async (req, res, next) => { const s = await getSettings(db); if (!s.kiosk_enabled || !moduleOpen(s, 'kiosk')) throw new HttpError(404, 'Kiosk kapalı'); next(); };
-  app.get('/api/public/menu', kioskOn, async (req, res) => res.json({ ...(await publicMenu(db)), modes: ['takeaway'], kiosk: true }));
+  app.get('/api/public/menu', kioskOn, async (req, res) => res.json({ ...(await publicMenu(db)), modes: ['takeaway'], kiosk: true, video: videoVersion() }));
   app.get('/api/public/images/:id', async (req, res) => sendImage(res, (await db.query('select data from product_images where product_id = $1', [uuid(req.params.id)])).rows[0]));
   app.post('/api/public/orders', kioskOn, rateLimit(20, 60_000), async (req, res) => {
     const order = parseIncoming({ ...req.body, type: 'takeaway' });
@@ -47,7 +48,7 @@ export async function publicMenu(db) {
   // Tükenen kombo parçası menüde seçilemez.
   const out = new Set((await db.query('select id from products where sold_out or not active')).rows.map((p) => p.id));
   for (const p of products.rows) p.options = p.options.map((g) => ({ ...g, choices: g.choices.map((x) => (out.has(x.product_id) ? { ...x, out: true } : x)) }));
-  return { name: s.restaurant_name, privacy_text: s.privacy_text, categories: categories.rows, products: products.rows };
+  return { suggest: s.suggest_category_ids, name: s.restaurant_name, privacy_text: s.privacy_text, categories: categories.rows, products: products.rows };
 }
 export const saveIncoming = (c, o) => c.query(
   `insert into incoming_orders(id, source, external_ref, type, table_id, name, phone, address, note, prepaid, items, total, discount)

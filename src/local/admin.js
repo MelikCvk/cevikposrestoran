@@ -209,6 +209,11 @@ export function mountAdmin(app, db) {
       modules_off: CLOSABLE.filter((k) => Array.isArray(b.modules_off) && b.modules_off.includes(k)),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
       ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, quick_notes: Array.isArray(b.quick_notes) ? [...new Set(b.quick_notes.slice(0, 20).map((x) => text(x, 30, 'hazır not')))] : [], serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
+      counter_start: b.counter_start === true, suggest_category_ids: list(b.suggest_category_ids, 10).map(uuid),
+      display_menus: list(b.display_menus, 30).map((m) => {
+        const hour = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saati 08:00 gibi yazın'); return v; }; const days = [...new Set(list(m?.days, 7).map((d) => int(d, 1, 7, 'gün')))].sort();
+        const ids = list(m.category_ids, 60).map(uuid); if (!days.length || !ids.length) throw new HttpError(400, 'Gün ve kategori seçin'); return { name: text(m.name, 40, 'ad'), screen: int(m.screen, 1, 6, 'ekran'), days, start: hour(m.start), end: hour(m.end), category_ids: ids };
+      }),
       online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,
       cancel_printer_id: await printerExists(optUuid(b.cancel_printer_id)),
       auto_delivered_minutes: int(b.auto_delivered_minutes, 0, 600, 'otomatik teslim süresi'),

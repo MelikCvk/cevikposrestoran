@@ -19,9 +19,9 @@ const views = {
     return [h('h1', {}, d.name), h('div', { class: 'two' }, box('Hazırlanıyor', d.preparing), box('Teslime hazır', d.ready, 'ready'))];
   },
   menu: async () => {
-    const d = await get('/menu');
+    const d = await get(`/menu?e=${Number(new URLSearchParams(location.search).get('e')) || 1}`);
     return [h('h1', {}, d.name), h('div', { class: 'menu' }, d.categories.map((c) => [c, d.products.filter((p) => p.category_id === c.id)]).filter(([, l]) => l.length).map(([c, list]) => h('section', {}, h('h2', {}, c.name),
-      list.map((p) => h('div', { class: `item${p.sold_out ? ' out' : ''}` }, h('span', {}, p.name, p.description ? h('small', {}, p.description) : null), h('span', { class: 'num' }, p.sold_out ? 'Tükendi' : `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`))))))];
+      list.map((p) => h('div', { class: `item${p.sold_out ? ' out' : ''}` }, p.image && d.products.length <= 40 ? h('img', { src: `/api/public/images/${p.id}?v=${p.image}`, alt: '' }) : null, h('span', { class: 'ad' }, p.name, p.description ? h('small', {}, p.description) : null), h('span', { class: 'num' }, p.sold_out ? 'Tükendi' : `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`))))))];
   },
 };
 if (mode === 'musteri') {
@@ -34,6 +34,8 @@ if (mode === 'musteri') {
   const run = async () => {
     try { const els = await views[mode](); const key = els.map((e) => e.outerHTML).join(''); if (key !== last) { last = key; main.replaceChildren(...els); } } catch (e) { last = ''; main.replaceChildren(h('p', { class: 'warn', role: 'alert' }, e instanceof TypeError ? 'Kasa bilgisayarına ulaşılamıyor' : e.message)); }
   };
+  // Ekrana sığmayan menü sayfa sayfa döner.
+  if (mode === 'menu') setInterval(() => { const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 4; scrollTo({ top: end ? 0 : scrollY + innerHeight * 0.9, behavior: 'smooth' }); }, 12_000);
   run(); setInterval(run, mode === 'menu' ? 15_000 : 3_000);
 } else {
   main.append(h('div', { class: 'pick' }, h('h1', {}, 'Salon ekranı'), h('p', {}, 'Bu ekranda ne görünsün? Seçince adresi bu cihazda açılış sayfası yapın.'),

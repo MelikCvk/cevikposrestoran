@@ -1,6 +1,7 @@
 import express from 'express';
 import { mountLeaves } from './izin.js';
 import { mountTasks, TASK_COUNT } from './gorev.js';
+import { mountVideo, videoVersion } from './medya.js';
 import { fileURLToPath } from 'node:url';
 import { HttpError, errorHandler, APP_VERSION } from '../shared/util.js';
 import { mountAuth } from './auth.js';
@@ -39,6 +40,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   app.use('/kiosk', express.static(fileURLToPath(new URL('../shared/menu-page', import.meta.url))));
   app.get('/healthz', async (req, res) => { await db.query('select 1'); res.json({ ok: true, version: APP_VERSION }); });
   mountPublic(app, db);
+  const video = mountVideo(app);
   mountDisplay(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
   mountLicense(app, db, license);
@@ -65,6 +67,8 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountExtras(app, db);
   mountLeaves(app, db);
   mountTasks(app, db);
+  video.admin();
+  app.get('/api/kiosk-info', (req, res) => res.json({ video: videoVersion() }));
   mountSystem(app, db);
   app.get('/api/status', async (req, res) => {
     const [sync, print, incoming, call, clock, conflicts] = await Promise.all([

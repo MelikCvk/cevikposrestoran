@@ -23,7 +23,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && keys.length >= 4) { e.preventDefault(); const code = keys; keys = ''; scan(code); } else if (e.key.length === 1) keys += e.key;
 });
 // Tezgâhta al götür: hesap kapanınca sıradaki müşteri için aynı ekran boş açılır.
-const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Al götür', counter: true });
+export const counter = () => ({ takeaway: true, type: 'takeaway', label: '', name: 'Al götür', counter: true });
 // Hazır notlar: dokununca nota eklenir, yeniden dokununca çıkar.
 const noteParts = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 const flip = (s, n) => { const p = noteParts(s); return (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]).join(', '); };
@@ -110,7 +110,7 @@ function renderOrder({ order, menu }, ui) {
     if (o.status !== 'open') {
       const p = o.payments.filter((x) => !x.refund_of && !x.refunded).pop(); const other = p?.method === 'cash' ? 'card' : 'cash';
       const fix = o.status === 'paid' && ['cash', 'card'].includes(p?.method) && !fiscalOn() && can('refund');
-      toast(o.status === 'cancelled' ? 'Adisyon boşaldı' : `Hesap kapandı${p ? `: ${METHOD[p.method]} ${tl(p.amount)}` : ''}`, fix ? [`${METHOD[other]} olarak düzelt`, guard(async () => { await api(`/payments/${p.id}/refund`, { method: other }); toast(`${METHOD[other]} olarak düzeltildi`); })] : null);
+      toast(o.status === 'cancelled' ? 'Adisyon boşaldı' : `${o.type === 'takeaway' ? `Sipariş no ${o.order_no}. ` : ''}Hesap kapandı${p ? `: ${METHOD[p.method]} ${tl(p.amount)}` : ''}`, fix ? [`${METHOD[other]} olarak düzelt`, guard(async () => { await api(`/payments/${p.id}/refund`, { method: other }); toast(`${METHOD[other]} olarak düzeltildi`); })] : null);
       openOrder(table.counter ? counter() : null); ui.reload(); return;
     }
     if (!table.id) table = { orderId: o.id, name: o.customer_label || o.table_name, counter: table.counter };

@@ -130,7 +130,7 @@ export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
   const images = (await db.query('select product_id id, hash from product_images')).rows;
-  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_rights: rights, modules, closed_modules: closed, due } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, kind, last_seen_at }) => ({ name, main, kind, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations && moduleOpen(s, 'reservations'), web_ordering: s.web_ordering, privacy_text: s.privacy_text });
+  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_rights: rights, modules, closed_modules: closed, due } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, kind, last_seen_at }) => ({ name, main, kind, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations && moduleOpen(s, 'reservations'), web_ordering: s.web_ordering, suggest: s.suggest_category_ids, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
   await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
