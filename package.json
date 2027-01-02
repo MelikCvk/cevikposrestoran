@@ -16,6 +16,7 @@
     "test": "node --env-file-if-exists=.env --test --test-concurrency=3 test/*.test.js",
     "yedekle": "node --env-file-if-exists=.env scripts/yedek.js al",
     "geri-yukle": "node --env-file-if-exists=.env scripts/yedek.js geri",
+    "rehber": "node scripts/rehber.js",
     "yayinla": "node scripts/yayinla.js"
   },
   "dependencies": {
