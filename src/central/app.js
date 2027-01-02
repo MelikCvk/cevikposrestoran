@@ -9,6 +9,7 @@ import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
 import { mountCrm, mountCrmSync } from './crm.js';
 import { mountTemplates, mountTemplateSync } from './sablon.js';
+import { mountStockAdmin } from './stok.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
@@ -258,6 +259,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountLegalAdmin(app, db);
   mountCrm(app, db);
   mountTemplates(app, db);
+  mountStockAdmin(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

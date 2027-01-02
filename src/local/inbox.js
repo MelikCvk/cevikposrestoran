@@ -96,6 +96,15 @@ async function runCommand(db, { id, type, payload }) {
     });
     return;
   }
+  if (type === 'stock_items') {
+    // Merkez boş bıraktıysa şubenin kendi kritik ve hedef seviyesi kalır.
+    await withTx(db, async (c) => { for (const i of payload.items) {
+      const own = (await c.query('select id, unit from ingredients where lower(name) = lower($1) order by active desc, id limit 1', [i.name])).rows[0];
+      if (own && own.unit !== i.unit) throw new Error(`${i.name}: birimi şubede ${own.unit}, merkezde ${i.unit}`);
+      if (own) await c.query('update ingredients set active = true, min_stock = coalesce($2, min_stock), target_stock = coalesce($3, target_stock), pack_qty = case when $4::numeric = 1 then pack_qty else $4 end where id = $1', [own.id, i.min_stock, i.target_stock, i.pack_qty]);
+      else await c.query('insert into ingredients(name, unit, min_stock, target_stock, pack_qty) values ($1, $2, coalesce($3, 0), coalesce($4, 0), $5)', [i.name, i.unit, i.min_stock, i.target_stock, i.pack_qty]);
+    } }); return;
+  }
   if (type === 'menu_copy') { await copyMenu(db, payload); return; }
   if (REMOTE.includes(type)) { await applyRemote(db, type, payload); return; }
   if (type !== 'product_update') throw new Error('Bilinmeyen komut, şubeyi güncelleyin');

@@ -1,4 +1,5 @@
 import express from 'express';
+import { relay } from './stok.js';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
@@ -197,14 +198,13 @@ export function mountInbox(sync, db) {
     await db.query('insert into tickets(id, restaurant_id, user_name, body) values ($1, $2, $3, $4) on conflict (id) do nothing', [id, req.restaurant.id, String(name ?? '').slice(0, 60), body.trim()]);
     res.json({ ok: true });
   });
-  // Şubeden şubeye iletim. Komut numarası gövdeden türetilir: yeniden gönderim ikinci kayıt açmaz.
+  // Şubeden şubeye iletim (istek, sevkiyat, teslim sonucu).
   sync.post('/relay', async (req, res) => {
     const { to, type, payload } = req.body ?? {};
     if (!['transfer', 'transfer_result'].includes(type) || !UUID.test(payload?.id ?? '') || JSON.stringify(payload).length > 100_000) throw new HttpError(400, 'Geçersiz ileti');
     if (type === 'transfer' ? !['request', 'shipment'].includes(payload.kind) || !Array.isArray(payload.items) : !['done', 'rejected'].includes(payload.status)) throw new HttpError(400, 'Geçersiz ileti');
     if (!(await db.query(PEERS, [req.restaurant.id])).rows.some((p) => p.id === to)) throw new HttpError(403, 'Bu şubeye gönderilemez');
-    const h = hash(`${req.restaurant.id}|${type}|${payload.id}`); const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
-    await db.query('insert into commands(id, restaurant_id, type, payload) values ($1, $2, $3, $4) on conflict (id) do nothing', [id, to, type, JSON.stringify({ ...payload, from: { id: req.restaurant.id, name: req.restaurant.name } })]);
+    await relay(db, req.restaurant, { to, type, payload });
     res.json({ ok: true });
   });
   sync.post('/balances', async (req, res) => {

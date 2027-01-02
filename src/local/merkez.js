@@ -30,7 +30,7 @@ export function mountCentralLink(app, db) {
     if (!peer) throw new HttpError(400, 'Şube bulunamadı');
     const list = lines(b.items); const note = text(b.note, 300, 'not', false); const answers = b.request_id ? uuid(b.request_id) : null;
     res.status(201).json(await withTx(db, async (c) => {
-      if (answers && !(await c.query(`update transfers set status = 'done', done_at = now() where id = $1 and kind = 'request' and direction = 'in' and status = 'pending'`, [answers])).rowCount) throw new HttpError(409, 'Bu istek zaten yanıtlanmış');
+      if (answers && !(await c.query(`update transfers set status = 'done', done_at = now(), reported = false where id = $1 and kind = 'request' and direction = 'in' and status = 'pending'`, [answers])).rowCount) throw new HttpError(409, 'Bu istek zaten yanıtlanmış');
       const items = [];
       for (const i of list) {
         if (kind === 'shipment') { const m = await moveStock(c, i.id, { kind: 'transfer', qty: -i.qty, note: `Sevkiyat: ${peer.name}`, user: req.user.id }); items.push({ name: m.name, unit: m.unit, qty: i.qty, cost: m.cost }); } else {

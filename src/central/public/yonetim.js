@@ -6,7 +6,7 @@ export const management = ({ h, tl, when, api, guard, table, form, field, check,
   // Birden çok firma listeleniyorsa hiçbiri seçili gelmez: bir müşterinin kampanyası başkasına gitmesin.
   const branchBoxes = (branches, all = true) => { const open = branches.filter((x) => x.active); const b = open.map((x) => ({ id: x.id, c: check(branchLabel(x, open), all && !many(open)) })); return { el: [h('p', { class: 'muted' }, 'Gidecek şubeler'), ...b.map((x) => x.c.el)], get ids() { return b.filter((x) => x.c.value).map((x) => x.id); } }; };
   const area = (rows, props = {}) => h('textarea', { rows, ...props });
-  const KIND = { message: 'Duyuru', campaign: 'Kampanya', voucher: 'Kupon', menu_copy: 'Menü kopyası', roles: 'Yetkiler', staff: 'Personel', printer: 'Yazıcı', branch_settings: 'Ayar', customer_limit: 'Müşteri' };
+  const KIND = { message: 'Duyuru', campaign: 'Kampanya', voucher: 'Kupon', menu_copy: 'Menü kopyası', roles: 'Yetkiler', staff: 'Personel', printer: 'Yazıcı', branch_settings: 'Ayar', customer_limit: 'Müşteri', stock_items: 'Malzeme listesi' };
   const DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
   async function shrink(file) {
     const img = await createImageBitmap(file).catch(() => { throw new Error('Fotoğraf açılamadı. JPG veya PNG seçin.'); });
