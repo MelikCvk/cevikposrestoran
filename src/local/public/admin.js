@@ -183,8 +183,8 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
     };
     const put = async (body) => { state.settings = await api('/settings', body, 'PUT'); ui.reload(); };
     const editOnline = () => {
-      const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden al götür ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled); const rez = moduleOpen(s, 'reservations') && check('Web menüden rezervasyon talebi alınsın', s.online_reservations);
-      formDialog('QR, web ve kiosk ayarları', [qr.el, web.el, kiosk.el, rez && rez.el], () => put({ qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value, ...(rez && { online_reservations: rez.value }) }));
+      const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden al götür ve paket siparişi alınsın', s.web_ordering); const later = check('Web siparişinde müşteri ileri saat seçebilsin (bugün ve yarın)', s.web_schedule); const lead = text(String(s.schedule_lead_minutes), { type: 'number', min: 5, max: 240 }); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled); const rez = moduleOpen(s, 'reservations') && check('Web menüden rezervasyon talebi alınsın', s.online_reservations);
+      formDialog('QR, web ve kiosk ayarları', [qr.el, web.el, later.el, field('İleri saatli sipariş kaç dakika önce mutfağa düşsün', lead), kiosk.el, rez && rez.el], () => put({ qr_ordering: qr.value, web_ordering: web.value, web_schedule: later.value, schedule_lead_minutes: Number(lead.value), kiosk_enabled: kiosk.value, ...(rez && { online_reservations: rez.value }) }));
     };
     const onlineText = [[s.qr_ordering, 'masadan QR sipariş'], [s.web_ordering, 'web sipariş'], [s.kiosk_enabled, 'kiosk'], [s.online_reservations, 'web rezervasyon']].filter(([on]) => on).map(([, t]) => t).join(', ');
     const editService = () => {

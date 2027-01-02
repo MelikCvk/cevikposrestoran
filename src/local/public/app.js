@@ -267,8 +267,8 @@ async function refreshStatus() {
     $('#clock').hidden = !isOn('staff') && !s.working;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
     const waiting = s.incoming + s.platform_cancels + s.platform_notices;
-    $('#incoming').hidden = !waiting || !can('order');
-    $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : s.platform_notices ? `Platform uyarısı: ${s.platform_notices}` : `Yeni sipariş: ${s.incoming}`;
+    $('#incoming').hidden = !(waiting || s.planned) || !can('order'); $('#incoming').classList.toggle('planli', !waiting);
+    $('#incoming').textContent = s.platform_cancels ? `Platform iptal etti: ${s.platform_cancels}` : s.platform_notices ? `Platform uyarısı: ${s.platform_notices}` : s.incoming ? `Yeni sipariş: ${s.incoming}` : `İleri saatli: ${s.planned}`;
     if (waiting > lastIncoming && can('order')) beep();
     lastIncoming = waiting;
     $('#ready').hidden = !s.ready; $('#ready').textContent = `Servise hazır: ${s.ready}`;

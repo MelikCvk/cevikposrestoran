@@ -326,12 +326,13 @@ export const showIncoming = guard(async (after) => {
     return h('div', { class: 'stack' }, h('h2', {}, 'Gelen siparişler'), cancelled.map((o) => h('section', { class: 'panel flat' }, h('b', { class: 'bad' }, `${SOURCES[o.source] ?? o.source} ${o.cancelled_at ? 'siparişi iptal etti' : 'uyarısı'}`),
       h('p', {}, o.cancelled_at ? `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}. Hazırlanıyorsa durdurun, ödemesini iade edip adisyonu iptal edin.` : `${o.name}${o.order_no ? `, adisyon ${o.order_no}` : ''}: ${o.notice}`), h('button', { onclick: act(() => api(`/incoming/${o.id}/seen`, {})) }, 'Gördüm'))), list.map((o) => h('section', { class: 'panel flat' },
       h('div', { class: 'spread' }, h('b', {}, o.table_name ?? `${o.type === 'delivery' ? 'Paket' : 'Al götür'}: ${o.name}`), h('span', { class: 'muted' }, `${SOURCES[o.source] ?? o.source}, ${clock(o.created_at)}`)),
+      o.due_at ? h('b', { class: 'ileri' }, `${new Date(o.due_at).toDateString() === new Date().toDateString() ? 'Bugün' : new Date(o.due_at).toLocaleDateString('tr-TR', { weekday: 'long' })} ${clock(o.due_at)} için${o.status === 'planned' ? ', onaylandı' : ''}`) : null, o.status === 'pending' && o.reason ? h('p', { class: 'bad' }, `Mutfağa gönderilemedi: ${o.reason}. Müşteriyi arayın.`) : null,
       o.items.map((i) => h('div', {}, `${i.qty} × ${i.name ?? 'Silinmiş ürün'}`, h('span', { class: 'muted' }, [i.options?.filter(Boolean).join(', '), i.note].filter(Boolean).map((x) => ` · ${x}`).join('')))),
       h('p', { class: 'muted' }, [phone(o.phone), o.address, o.note].filter(Boolean).join(' · ')),
       h('div', { class: 'spread' }, h('span', {}, o.prepaid ? 'Ödendi' : 'Ödeme alınacak'), h('b', { class: 'num' }, tl(o.total))),
       o.items.some((i) => i.removable) && [...new Set(o.items.map((i) => i.line))].length + o.items.reduce((a, i) => a + i.qty, 0) > 2 ? h('button', { class: 'quiet', onclick: () => missingDialog(o, () => { close(); after(); }) }, 'Eksik ürün var') : null,
       h('div', { class: 'actions' }, h('button', { class: 'danger', onclick: () => { const reason = select(['Restoran yoğun', 'Ürün tükendi', 'Teslimat bölgesi dışında', 'Geçersiz sipariş'].map((x) => [x, x])); formDialog('Siparişi reddet', [field('Sebep', reason)], async () => { await api(`/incoming/${o.id}/reject`, { reason: reason.value }); close(); after(); }, 'Reddet'); } }, 'Reddet'),
-        h('button', { class: 'primary', onclick: act(() => api(`/incoming/${o.id}/accept`, {})) }, 'Onayla ve mutfağa gönder')))),
+        h('button', { class: 'primary', onclick: act(async () => { const r = await api(`/incoming/${o.id}/accept`, o.status === 'planned' ? { now: true } : {}); if (r.planned) toast('Onaylandı. Saati yaklaşınca mutfağa kendiliğinden düşer.'); }) }, o.status === 'planned' ? 'Şimdi mutfağa gönder' : o.due_at ? 'Onayla' : 'Onayla ve mutfağa gönder')))),
     h('button', { class: 'quiet', onclick: close }, 'Kapat'));
   });
 });

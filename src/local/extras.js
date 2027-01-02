@@ -10,6 +10,7 @@ import { acceptIncoming, eventToOrder } from './orders.js';
 import { randomUUID } from 'node:crypto';
 import { campaignRule } from '../shared/kampanya.js';
 import { videoVersion } from './medya.js';
+import { planIncoming } from './ileri.js';
 
 const found = (r, what) => { if (!r.rowCount) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
 
@@ -52,9 +53,9 @@ export async function publicMenu(db) {
   return { suggest: s.suggest_category_ids, name: s.restaurant_name, privacy_text: s.privacy_text, categories: categories.rows, products: products.rows };
 }
 export const saveIncoming = (c, o) => c.query(
-  `insert into incoming_orders(id, source, external_ref, type, table_id, name, phone, address, note, prepaid, items, total, discount)
-   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) on conflict (id) do nothing`,
-  [o.id, o.source, o.external_ref ?? null, o.type, o.table_id, o.name, o.phone, o.address, o.note, o.prepaid === true, JSON.stringify(o.items), o.total, o.discount ?? 0]);
+  `insert into incoming_orders(id, source, external_ref, type, table_id, name, phone, address, note, prepaid, items, total, discount, due_at)
+   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) on conflict (id) do nothing`,
+  [o.id, o.source, o.external_ref ?? null, o.type, o.table_id, o.name, o.phone, o.address, o.note, o.prepaid === true, JSON.stringify(o.items), o.total, o.discount ?? 0, o.at ?? null]);
 
 export const recentCall = async (db) => {
   if (!lastCall || Date.now() - lastCall.at > 60_000) return null;
@@ -72,11 +73,11 @@ export function mountExtras(app, db) {
   // Onay bekleyen siparişler ------------------------------------------------------
   app.get('/api/incoming', need('order'), async (req, res) => {
     const { rows } = await db.query(
-      `select i.id, i.source, i.type, i.name, i.phone, i.address, i.note, i.prepaid, i.total, i.created_at, t.area || ' ' || t.name table_name,
+      `select i.id, i.source, i.type, i.name, i.phone, i.address, i.note, i.prepaid, i.total, i.created_at, i.due_at, i.status, i.reason, t.area || ' ' || t.name table_name,
          (select json_agg(json_build_object('qty', x->'qty', 'line', x->'line', 'removable', x->'removable', 'note', x->'note', 'name', coalesce(p.name, x->>'name'),
             'options', coalesce(x->'extras', (select jsonb_agg(p.options->((s->>0)::int)->'choices'->((s->>1)::int)->>'name') from jsonb_array_elements(x->'options') s))))
           from jsonb_array_elements(i.items) x left join products p on p.id = (x->>'product_id')::uuid) items
-       from incoming_orders i left join dining_tables t on t.id = i.table_id where i.status = 'pending' order by i.created_at`);
+       from incoming_orders i left join dining_tables t on t.id = i.table_id where i.status in ('pending', 'planned') order by i.status, coalesce(i.due_at, i.created_at)`);
     res.json(rows);
   });
   // Onaylandıktan sonra platformun iptal ettiği siparişler; kasiyer görene kadar uyarı kalır.
@@ -85,12 +86,14 @@ export function mountExtras(app, db) {
      where (i.cancelled_at is not null or i.notice is not null) and not i.cancel_seen order by i.created_at`)).rows));
   app.post('/api/incoming/:id/seen', need('order'), async (req, res) => res.json(found(await db.query(
     'update incoming_orders set cancel_seen = true where id = $1 and (cancelled_at is not null or notice is not null) returning id', [uuid(req.params.id)]), 'Sipariş')));
-  app.post('/api/incoming/:id/accept', need('order'), async (req, res) => res.json(await acceptIncoming(db, uuid(req.params.id), req.user, req.body?.missing)));
+  app.post('/api/incoming/:id/accept', need('order'), async (req, res) => {
+    const id = uuid(req.params.id); res.json((req.body?.now !== true && (await planIncoming(db, id, req.user))) || await acceptIncoming(db, id, req.user, req.body?.missing));
+  });
   app.post('/api/incoming/:id/reject', need('order'), async (req, res) => {
     const reason = text(req.body?.reason, 100, 'red sebebi');
     const id = uuid(req.params.id);
     await withTx(db, async (c) => {
-      const o = (await c.query(`update incoming_orders set status = 'rejected', reason = $2 where id = $1 and status = 'pending' returning source, total`, [id, reason])).rows[0];
+      const o = (await c.query(`update incoming_orders set status = 'rejected', reason = $2, reported = false where id = $1 and status in ('pending', 'planned') returning source, total`, [id, reason])).rows[0];
       if (!o) throw new HttpError(409, 'Sipariş zaten işlenmiş');
       await audit(c, req, 'incoming_reject', null, { name: o.source, amount: o.total, reason });
     });

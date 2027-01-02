@@ -274,7 +274,8 @@ export function withoutMissing(o, missing) {
 export const acceptIncoming = (db, id, user, missing) => withTx(db, async (c) => {
   const row = (await c.query('select * from incoming_orders where id = $1 for update', [id])).rows[0];
   if (!row) throw new HttpError(404, 'Sipariş bulunamadı');
-  if (row.status !== 'pending') throw new HttpError(409, 'Sipariş zaten işlenmiş');
+  if (!['pending', 'planned'].includes(row.status)) throw new HttpError(409, 'Sipariş zaten işlenmiş');
+  if (row.due_at) row.note = `${new Date(row.due_at).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' })} için. ${row.note}`.trim().slice(0, 600);
   const o = withoutMissing(row, missing);
   let orderId;
   if (o.type === 'table') {
@@ -301,7 +302,7 @@ export const acceptIncoming = (db, id, user, missing) => withTx(db, async (c) =>
     if (total > paid) await insertPayment(c, { order_id: orderId, method: 'online', detail: o.source, amount: total - paid, shift_id: (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0]?.id, user });
     await settle(c, order, user);
   }
-  await c.query(`update incoming_orders set status = 'accepted', order_id = $2, missing = $3 where id = $1`, [id, orderId, o.missing && JSON.stringify(o.missing)]);
+  await c.query(`update incoming_orders set status = 'accepted', reported = false, reason = null, order_id = $2, missing = $3 where id = $1`, [id, orderId, o.missing && JSON.stringify(o.missing)]);
   if (o.missing) await audit(c, { user }, 'incoming_missing', orderId, { table: o.name, reason: o.removed.join(', ') });
   return orderView(c, orderId);
 });

@@ -9,6 +9,7 @@ const EN = {
   "İşlem yapılamadı": "Something went wrong",
   "Şu an çevrimiçi sipariş alınamıyor.": "Online ordering is currently unavailable.",
   "Şu an kapalıyız. Sipariş saatlerimiz": "We are closed now. Ordering hours", "Başka şube seç": "Choose another branch", "Paket siparişinde en az tutar": "Minimum delivery order",
+  "Ne zaman": "When", "Hemen hazırlansın": "As soon as possible", "Bugün": "Today", "Yarın": "Tomorrow", "Siparişiniz onaylandı": "Order confirmed", "Şu an kapalıyız, ileri saat için sipariş verebilirsiniz. Saatlerimiz": "We are closed now, but you can order for later. Hours",
   "Yanına ister misiniz?": "Would you like to add?", "Hayır, devam et": "No, continue", "Devam et": "Continue", "eklendi": "added", "Sipariş vermek için dokunun": "Tap to order",
   "Ürüne dokunarak sepete ekleyin.": "Tap an item to add it to your order.",
   " · Tükendi": " · Sold out",
@@ -93,7 +94,7 @@ function render() {
   $('lang').lang = en ? 'tr' : 'en';
   $('gizlilik').hidden = !!menu.kiosk; $('gizlilik').textContent = t('Gizlilik ve çerezler'); // kiosk kasadan açılır, orada bu sayfa yoktur
   document.title = $('title').textContent = menu.name;
-  $('info').textContent = [menu.table, menu.closed ? `${t('Şu an kapalıyız. Sipariş saatlerimiz')}: ${menu.closed}` : menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
+  $('info').textContent = [menu.table, menu.later ? `${t('Şu an kapalıyız, ileri saat için sipariş verebilirsiniz. Saatlerimiz')}: ${menu.closed}` : menu.closed ? `${t('Şu an kapalıyız. Sipariş saatlerimiz')}: ${menu.closed}` : menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
   $('cats').replaceChildren(...cats.map((c, n) => h('button', { class: `renk-${(n % 7) + 1}`, onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
   $('main').replaceChildren(...cats.map((c, n) => h('section', { id: c.id, class: `renk-${(n % 7) + 1}` }, h('h2', {}, nameOf(c)), h('div', { class: 'liste' }, menu.products.filter((p) => p.category_id === c.id).map((p) => {
@@ -165,6 +166,8 @@ function checkout() {
     draw();
     const mode = menu.modes.includes('delivery') ? h('select', { style: 'min-height:46px' }, h('option', { value: 'delivery' }, t('Adrese gelsin')), h('option', { value: 'takeaway' }, t('Gelip alacağım'))) : null;
     const type = () => mode?.value ?? menu.modes[0];
+    const hour = (x) => new Date(x).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' }); const dayOf = (x) => new Date(x).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }); const today = dayOf(Date.now());
+    const when = menu.slots?.length ? h('select', { style: 'min-height:46px' }, menu.later ? null : h('option', { value: '' }, t('Hemen hazırlansın')), [['Bugün', true], ['Yarın', false]].map(([label, now]) => { const list = menu.slots.filter((x) => (dayOf(x) === today) === now); return list.length ? h('optgroup', { label: t(label) }, list.map((x) => h('option', { value: x }, `${t(label)} ${hour(x)}`))) : null; })) : null;
     const name = h('input', { maxlength: 60, autocomplete: 'name', required: true });
     const phone = h('input', { type: 'tel', maxlength: 20, autocomplete: 'tel', placeholder: '5xx xxx xx xx' });
     const address = h('textarea', { rows: 3, maxlength: 300, autocomplete: 'street-address' });
@@ -178,17 +181,17 @@ function checkout() {
     return h('form', { onsubmit: async (e) => {
       e.preventDefault(); send.disabled = true; error.textContent = '';
       try {
-        const { id } = await api('/orders', { type: type(), table_id: tableId, name: name.value, phone: phone.value, address: address.value, note: note.value, items: cart.map(({ product_id, qty, options, note: n }) => ({ product_id, qty, options, note: n })) });
-        cart = []; close(); render(); track(id);
+        const { id } = await api('/orders', { type: type(), table_id: tableId, name: name.value, phone: phone.value, address: address.value, note: note.value, at: when?.value || undefined, items: cart.map(({ product_id, qty, options, note: n }) => ({ product_id, qty, options, note: n })) });
+        cart = []; close(); render(); track(id, when?.value && when.selectedOptions[0].textContent);
       } catch (err) { error.textContent = err.message; send.disabled = false; }
     } }, h('h2', { style: 'margin:0' }, t('Siparişiniz')), lines,
-    mode, type() === 'table' ? null : [field(t('Adınız'), name), menu.kiosk ? null : field(t('Telefon'), phone), menu.kiosk ? null : addressField], field(t('Sipariş notu'), note),
+    mode, when ? field(t('Ne zaman'), when) : null, type() === 'table' ? null : [field(t('Adınız'), name), menu.kiosk ? null : field(t('Telefon'), phone), menu.kiosk ? null : addressField], field(t('Sipariş notu'), note),
     h('p', { class: 'muted' }, type() === 'table' ? t('Sipariş, personel onaylayınca mutfağa gider.') : t('Ödeme teslimatta veya kasada yapılır. Bilgileriniz yalnızca siparişi hazırlamak için kullanılır.')),
     menu.privacy_text && type() !== 'table' ? h('details', {}, h('summary', { class: 'muted' }, t('Kişisel verilerin korunması')), h('p', { class: 'muted', style: 'white-space:pre-line' }, menu.privacy_text)) : null,
     low, error, send, h('button', { type: 'button', onclick: close }, t('Menüye dön')));
   });
 }
-function track(id) {
+function track(id, at) {
   dialog((close) => {
     const text = h('p', { role: 'status' }, t('Sipariş gönderildi, onay bekleniyor.'));
     const no = h('p', { style: 'font-size:34px;font-weight:700' });
@@ -196,7 +199,7 @@ function track(id) {
       const s = await api(`/orders/${id}`).catch(() => null);
       if (!s || s.status === 'pending') return;
       clearInterval(timer);
-      text.textContent = s.status === 'accepted' ? t('Siparişiniz onaylandı, hazırlanıyor.') : `${t('Sipariş alınamadı')}: ${s.reason ?? ''}`;
+      text.textContent = s.status === 'accepted' ? at ? `${t('Siparişiniz onaylandı')}: ${at}` : t('Siparişiniz onaylandı, hazırlanıyor.') : `${t('Sipariş alınamadı')}: ${s.reason ?? ''}`;
       if (s.order_no) no.textContent = `No: ${s.order_no}`;
     }, 3000);
     return h('div', { class: 'stack' }, h('h2', { style: 'margin:0' }, t('Sipariş durumu')), text, no, h('button', { class: 'primary', onclick: close }, t('Tamam')));

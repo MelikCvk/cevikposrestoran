@@ -1,5 +1,6 @@
 import express from 'express';
 import { relay } from './stok.js';
+import { slots, slotOk } from '../shared/saat.js';
 import { mountOrderPage, WEB_CLOSED, WEB_NOW, WEB_HOURS } from './siparis.js';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ export function mountPublicApi(app, db) {
   app.get('/m/:slug', (req, res) => res.sendFile('index.html', { root: page }));
 
   const branch = async (slug) => {
-    const r = (await db.query(`select r.id, r.name, r.profile, r.last_seen_at > now() - interval '3 minutes' online, ${OPEN_MODULES} modules, r.slug, r.web_address, r.web_phone, r.web_areas, r.web_min, ${WEB_HOURS} hours, ${WEB_CLOSED} closed, (select c.web_slug from companies c where c.id = r.company_id and c.web_open and c.active and r.web_listed) firm
+    const r = (await db.query(`select r.id, r.name, r.profile, r.last_seen_at > now() - interval '3 minutes' online, ${OPEN_MODULES} modules, r.slug, r.web_address, r.web_phone, r.web_areas, r.web_min, to_char(r.web_from, 'HH24:MI') web_from, to_char(r.web_to, 'HH24:MI') web_to, ${WEB_HOURS} hours, ${WEB_CLOSED} closed, (select c.web_slug from companies c where c.id = r.company_id and c.web_open and c.active and r.web_listed) firm
       from restaurants r ${WEB_NOW} where r.slug = $1 and r.active`, [slug])).rows[0];
     if (!r) throw new HttpError(404, 'Menü bulunamadı');
     // Satın alınmayan veya ödemesi geciken modül burada kapanır; sipariş durumu sorgusu açık kalır.
@@ -45,7 +46,7 @@ export function mountPublicApi(app, db) {
     const r = await branch(req.params.slug);
     const table = await tableOf(r.id, req.query.t);
     const modes = table ? (r.profile.qr_ordering ? ['table'] : []) : r.profile.web_ordering ? ['takeaway', 'delivery'] : [];
-    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id, !table && modes.length > 0)), reservations: r.profile.online_reservations === true && r.online, table: table?.label ?? null, modes: r.online && (table || !r.closed) ? modes : [], offline: !r.online && modes.length > 0, closed: !table && modes.length > 0 && r.closed ? r.hours : null, min: r.web_min, firm: table ? null : r.firm, suggest: r.profile.suggest ?? [] });
+    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id, !table && modes.length > 0)), reservations: r.profile.online_reservations === true && r.online, table: table?.label ?? null, modes: r.online && (table || !r.closed || r.profile.web_schedule) ? modes : [], slots: !table && r.online && modes.length && r.profile.web_schedule ? slots(r.web_from, r.web_to) : [], later: !table && r.closed && r.online && r.profile.web_schedule === true, offline: !r.online && modes.length > 0, closed: !table && modes.length > 0 && r.closed ? r.hours : null, min: r.web_min, firm: table ? null : r.firm, suggest: r.profile.suggest ?? [] });
   });
   app.get('/api/public/:slug/images/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) throw new HttpError(400, 'Geçersiz ürün');
@@ -56,7 +57,10 @@ export function mountPublicApi(app, db) {
     const o = parseIncoming(req.body);
     if (!r.online) throw new HttpError(409, 'Restoran şu an çevrimiçi sipariş alamıyor');
     if (!(o.type === 'table' ? r.profile.qr_ordering : r.profile.web_ordering)) throw new HttpError(403, 'Bu restoran buradan sipariş almıyor');
-    if (o.type !== 'table' && r.closed) throw new HttpError(409, `Sipariş saatlerimiz: ${r.hours}`);
+    if (o.type !== 'table' && req.body.at != null && req.body.at !== '') {
+      if (!r.profile.web_schedule) throw new HttpError(409, 'Bu restoran ileri saatli sipariş almıyor'); if (!slotOk(req.body.at, r.web_from, r.web_to)) throw new HttpError(409, 'Seçtiğiniz saat artık uygun değil, başka saat seçin'); o.at = new Date(req.body.at).toISOString();
+    }
+    if (o.type !== 'table' && r.closed && !o.at) throw new HttpError(409, `Sipariş saatlerimiz: ${r.hours}`);
     if (o.type === 'table' && !(await tableOf(r.id, o.table_id))) throw new HttpError(404, 'Masa bulunamadı');
     o.total = estimateTotal((await menuOf(r.id, o.type !== 'table')).products, o.items);
     if (o.type === 'delivery' && o.total < r.web_min) throw new HttpError(409, `Paket siparişi en az ${(r.web_min / 100).toLocaleString('tr-TR')} TL olmalı`);
@@ -181,7 +185,7 @@ export function mountInbox(sync, db) {
   sync.post('/profile', async (req, res) => {
     const b = req.body ?? {};
     await db.query('update restaurants set profile = $2 where id = $1', [req.restaurant.id,
-      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, online_reservations: b.online_reservations === true, suggest: Array.isArray(b.suggest) ? b.suggest.filter((x) => UUID.test(x)).slice(0, 10) : [], privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
+      JSON.stringify({ name: String(b.name ?? '').slice(0, 80), qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, web_schedule: b.web_schedule === true, online_reservations: b.online_reservations === true, suggest: Array.isArray(b.suggest) ? b.suggest.filter((x) => UUID.test(x)).slice(0, 10) : [], privacy_text: String(b.privacy_text ?? '').slice(0, 5000) })]);
     if (Array.isArray(b.devices)) await db.query('update restaurants set devices = $2, devices_at = now() where id = $1', [req.restaurant.id, JSON.stringify(b.devices.slice(0, 500).map((d) => ({ name: String(d?.name ?? '').slice(0, 40), main: d?.main === true, kind: ['main', 'till', 'mobile', 'kitchen'].includes(d?.kind) ? d.kind : undefined, last_seen_at: String(d?.last_seen_at ?? '').slice(0, 30) })))]);
     // Eski sürüm şube fotoğraf listesi göndermez; o zaman hiçbir şeye dokunulmaz.
     let missing = [];

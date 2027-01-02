@@ -7,6 +7,7 @@ import { makeTicket, validTicket, demoApiKey } from '../shared/bilet.js';
 import { createLocalApp } from '../local/app.js';
 import { printLoop } from '../local/printing.js';
 import { priceLoop } from '../local/fiyat.js';
+import { plannedLoop } from '../local/ileri.js';
 import { seedDemo } from '../../scripts/seed.js';
 
 const DAY = 864e5;
@@ -42,7 +43,7 @@ export function createDemoApp(db, { secret, home = '/' }) {
   return app;
 }
 export function startDemoLoops(db, { secret, url, central }) {
-  printLoop(db); priceLoop(db); if (!central) return;
+  printLoop(db); priceLoop(db); plannedLoop(db); if (!central) return;
   Object.assign(process.env, { LOCAL_DATABASE_URL: url, CENTRAL_URL: central, SYNC_API_KEY: demoApiKey(secret) }); process.env.SYNC_INTERVAL_SEC ||= '15';
   import('../local/sync-client.js').catch((e) => console.error('Merkez aktarımı başlamadı:', e.message));
 }

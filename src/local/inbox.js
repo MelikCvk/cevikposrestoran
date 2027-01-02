@@ -133,7 +133,7 @@ export async function pollInbox({ db, url, apiKey }) {
   const call = centralClient(url, apiKey);
   const s = await getSettings(db);
   const images = (await db.query('select product_id id, hash from product_images')).rows;
-  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_rights: rights, modules, closed_modules: closed, due } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, kind, last_seen_at }) => ({ name, main, kind, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations && moduleOpen(s, 'reservations'), web_ordering: s.web_ordering, suggest: s.suggest_category_ids, privacy_text: s.privacy_text });
+  const { slug, paid_until: paidUntil = null, missing_images: missing = [], peers, device_rights: rights, modules, closed_modules: closed, due } = await call('/api/sync/profile', { devices: (await activeDevices(db)).map(({ name, main, kind, last_seen_at }) => ({ name, main, kind, last_seen_at })), images, name: s.restaurant_name, qr_ordering: s.qr_ordering, online_reservations: s.online_reservations && moduleOpen(s, 'reservations'), web_ordering: s.web_ordering, web_schedule: s.web_schedule, suggest: s.suggest_category_ids, privacy_text: s.privacy_text });
   await db.query(`insert into settings values ('public_url', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`,
     [JSON.stringify(`${checkCentralUrl(url)}/m/${slug}`)]);
   await db.query(`insert into settings values ('paid_until', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(paidUntil)]);
@@ -155,7 +155,8 @@ export async function pollInbox({ db, url, apiKey }) {
     const error = await runCommand(db, c).then(() => null, (e) => e.message);
     commandResults.push({ id: c.id, error });
   }
-  const done = (await db.query(`select i.id, i.status, i.reason, i.missing, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
+  // Bekleyen ileri saatli sipariş merkezde onaylı görünür; adisyon açılınca numarası ayrıca gider.
+  const done = (await db.query(`select i.id, case when i.status = 'planned' then 'accepted' else i.status end status, i.reason, i.missing, o.order_no::int from incoming_orders i left join orders o on o.id = i.order_id
     where i.status <> 'pending' and not i.reported and i.source not in ('kiosk', 'qrmenu') limit 200`)).rows;
   if (orders.length || commands.length || done.length) {
     await call('/api/sync/inbox/ack', { pulled: orders.map((o) => o.id), statuses: done, commands: commandResults });

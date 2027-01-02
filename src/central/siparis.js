@@ -21,7 +21,7 @@ export function mountOrderPage(app, db, branch) {
     const { rows } = await db.query('select slug from restaurants where company_id = $1 and active and web_listed order by name', [c.id]);
     // Menüsü yayında olmayan şube listeye girmez.
     const list = (await Promise.all(rows.map((r) => branch(r.slug).catch((e) => { if (e.status === 404) return null; throw e; })))).filter(Boolean);
-    res.json({ name: c.web_title || c.name, note: c.web_note, branches: list.map((r) => ({ name: r.profile.name || r.name, slug: r.slug, address: r.web_address, phone: r.web_phone, areas: r.web_areas, hours: r.hours, min: r.web_min, ordering: !!r.profile.web_ordering, open: !!r.profile.web_ordering && r.online && !r.closed, closed: r.closed, reservations: !!r.profile.online_reservations && r.online })) });
+    res.json({ name: c.web_title || c.name, note: c.web_note, branches: list.map((r) => ({ name: r.profile.name || r.name, slug: r.slug, address: r.web_address, phone: r.web_phone, areas: r.web_areas, hours: r.hours, min: r.web_min, ordering: !!r.profile.web_ordering, open: !!r.profile.web_ordering && r.online && !r.closed, closed: r.closed, later: !!r.profile.web_ordering && r.online && r.closed && r.profile.web_schedule === true, reservations: !!r.profile.online_reservations && r.online })) });
   });
 }
 

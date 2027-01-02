@@ -3,6 +3,7 @@ import { migrate, LOCAL_MIGRATIONS } from '../shared/migrate.js';
 import { createLocalApp } from './app.js';
 import { printLoop } from './printing.js';
 import { priceLoop } from './fiyat.js';
+import { plannedLoop } from './ileri.js';
 import { backupLoop } from './system.js';
 import { createFiscal } from './okc/index.js';
 import { createInvoices } from './efatura/index.js';
@@ -23,7 +24,7 @@ createLocalApp(db, { fiscal, invoices, courier, caller, qrmenu }).listen(port, h
 if (!process.env.POS_PROBE) {
   printLoop(db);
   backupLoop(db);
-  priceLoop(db);
+  priceLoop(db); plannedLoop(db);
   fiscal.start();
   invoices.start();
   courier.start();

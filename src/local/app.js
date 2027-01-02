@@ -75,7 +75,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
       db.query('select last_success_at, last_error, (select count(*)::int from outbox where sent_at is null) pending from sync_state'),
       db.query(`select j.title, p.name printer, j.status, j.last_error from print_jobs j join printers p on p.id = j.printer_id
         where j.status = 'failed' or (j.status = 'pending' and j.last_error is not null) order by j.id limit 20`),
-      db.query(`select count(*) filter (where status = 'pending')::int n, count(*) filter (where cancelled_at is not null and not cancel_seen)::int cancelled, count(*) filter (where cancelled_at is null and notice is not null and not cancel_seen)::int notices from incoming_orders where status = 'pending' or cancelled_at is not null or notice is not null`), recentCall(db),
+      db.query(`select count(*) filter (where status = 'pending')::int n, count(*) filter (where status = 'planned')::int planned, count(*) filter (where cancelled_at is not null and not cancel_seen)::int cancelled, count(*) filter (where cancelled_at is null and notice is not null and not cancel_seen)::int notices from incoming_orders where status in ('pending', 'planned') or cancelled_at is not null or notice is not null`), recentCall(db),
       db.query('select 1 from time_entries where user_id = $1 and out_at is null', [req.user.id]),
       db.query(`select count(*)::int n from fiscal_jobs where status = 'conflict'`),
     ]);
@@ -88,7 +88,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
     const { days, locked, lock_in: lockIn } = req.user.is_owner ? await licenseState(db, settings, license.central) : { days: null };
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, modules: settings.modules ?? null, closed_modules: settings.closed_modules ?? [], modules_off: settings.modules_off, license_due: req.user.is_owner && settings.license_due?.days_left <= 3 ? settings.license_due : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, modules: settings.modules ?? null, closed_modules: settings.closed_modules ?? [], modules_off: settings.modules_off, license_due: req.user.is_owner && settings.license_due?.days_left <= 3 ? settings.license_due : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, planned: incoming.rows[0].planned, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

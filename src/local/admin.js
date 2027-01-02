@@ -207,7 +207,7 @@ export function mountAdmin(app, db) {
       backup_dir2: backupDir(b.backup_dir2),
       central_manage: b.central_manage === true, crm_central: b.crm_central !== false,
       modules_off: CLOSABLE.filter((k) => Array.isArray(b.modules_off) && b.modules_off.includes(k)),
-      kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
+      kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true, web_schedule: b.web_schedule === true, schedule_lead_minutes: int(b.schedule_lead_minutes, 5, 240, 'hazırlık süresi'),
       ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, quick_notes: Array.isArray(b.quick_notes) ? [...new Set(b.quick_notes.slice(0, 20).map((x) => text(x, 30, 'hazır not')))] : [], serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
       counter_start: b.counter_start === true, suggest_category_ids: list(b.suggest_category_ids, 10).map(uuid),
       display_menus: list(b.display_menus, 30).map((m) => {
