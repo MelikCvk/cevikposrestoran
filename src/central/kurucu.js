@@ -40,7 +40,7 @@ export function mountFounder(app, db) {
     const [codes, prices, companies, [total], sold, modules] = await Promise.all([
       q(`select a.restaurant_id, r.name, c.name company, r.device_rights, a.trial_days, a.created_at, a.expires_at, a.used_at, r.paid_until::text, ${STATE}, a.key_hash = r.api_key_hash linked
         from activations a join ${FROM} on r.id = a.restaurant_id where ${MINE} order by a.created_at desc limit 300`),
-      q('select key, kind, name, price from price_items where $1::uuid is null or true order by sort'),
+      q('select key, kind, name, price, base from price_items where $1::uuid is null or true order by sort'),
       q(`select c.id, c.name, count(r.id) filter (where r.last_seen_at is not null)::int branches, count(r.id) filter (where r.last_seen_at is null)::int pending, count(r.id) filter (where r.device_rights is null)::int unsold, ${DEV} from companies c join restaurants r on r.company_id = c.id and r.active where c.active and ${MINE} group by c.id order by c.name`),
       q(`select count(distinct r.company_id) filter (where r.last_seen_at is not null)::int companies, count(*) filter (where r.last_seen_at is not null)::int branches, count(*) filter (where r.last_seen_at is null)::int pending, ${DEV} from restaurants r where r.active and ${MINE}`),
       q(`select l->>'key' key, sum((l->>'qty')::int)::int qty from invoices i join restaurants r on r.id = i.restaurant_id, jsonb_array_elements(i.lines) l where i.kind = 'license' and i.cancelled_at is null and ${MINE} group by 1`),

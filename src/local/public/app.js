@@ -7,46 +7,52 @@ import * as modules from './modules.js';
 import { office } from './ofis.js';
 import { license } from './lisans.js';
 import { staff } from './personel.js';
+import { MODULES, moduleOpen, licensed } from './moduller.js';
 import { icon, logo } from '/marka/simge.js';
 
 const main = $('#main');
 const VIEWS = {
   tables: { label: 'Masalar', load: orders.load, render: orders.render, ok: () => true },
   takeaway: { label: 'Al Götür', load: orders.load, render: orders.renderTakeaway, ok: () => can('order') },
-  delivery: { label: 'Paket Servis', ...modules.delivery, ok: () => can('order') },
+  delivery: { label: 'Paket Servis', ...modules.delivery, ok: () => can('order') && (isOn('delivery') || deliveries > 0) },
   kitchen: { label: 'Mutfak', load: () => api('/kitchen'), render: orders.renderKitchen, ok: () => true },
   cash: { label: 'Kasa', load: cash.load, render: cash.render, ok: () => can('payment') },
   customers: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
-  reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') },
-  stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') && (!state.modules || state.modules.includes('stock')) },
+  reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') && isOn('reservations') },
+  stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') },
   office: { label: 'Alış ve gider', ...office, ok: () => can('finance') },
   staff: { label: 'Personel', ...staff, ok: () => can('staff') },
-  mine: { label: 'Vardiyam', ...staff, ok: () => !can('staff') },
+  mine: { label: 'Vardiyam', ...staff, ok: () => isOn('staff') && !can('staff') },
+  crm: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
+  bookings: { label: 'Rezervasyonlar', ...modules.reservations, ok: () => can('order') && isOn('reservations') },
+  modules: { label: 'Modüller', load: async () => ({ off: state.settings.modules_off }), render: renderModules, ok: () => state.user.is_owner },
   menu: { label: 'Menü', load: admin.loadMenu, render: admin.renderMenu, ok: () => can('menu') },
   license: { label: 'Lisans', ...license, ok: () => state.user.is_owner },
   report: { label: 'Gün Sonu', ok: () => can('reports') },
   analysis: { label: 'Ayrıntılı raporlar', ok: () => can('reports') },
-  ...Object.fromEntries([['general', 'Genel'], ['people', 'Personel ve yetki'], ['layout', 'Masalar ve tablet'], ['printers', 'Yazıcılar'], ['links', 'Bağlantılar'], ['backup', 'Yedek ve güncelleme']].map(([tab, label]) => [tab,
+  ...Object.fromEntries([['general', 'Genel'], ['people', 'Personel ve yetki'], ['layout', 'Masalar ve tablet'], ['printers', 'Yazıcılar'], ['cashset', 'Yazarkasa ve e-Fatura'], ['loyalty', 'Sadakat'], ['delset', 'Paket ayarları'], ['online', 'QR ve online sipariş'], ['backup', 'Yedek ve güncelleme']].map(([tab, label]) => [tab,
     { label, load: admin.loadSettings, render: (d, ui) => admin.renderSettings(d, ui, tab, label), ok: () => state.user.is_owner || (tab === 'layout' && can('tables')) }])),
 };
-// İki alan vardır: Satış herkese açık, Arka Ofis yetkili PIN'iyle açılır.
+// İki alan vardır: Satış herkese açık, Arka Ofis yetkili PIN'iyle açılır. Arka Ofis modüllere, modüller sekmelere ayrılır (moduller.js).
+const isOn = (k) => moduleOpen(state.settings, k); let deliveries = 0;
 const SALES = [['Satış', ['tables', 'takeaway', 'delivery', 'kitchen', 'cash', 'reservations', 'customers', 'mine']]];
-const OFFICE = [['İşletme', ['menu', 'stock', 'office', 'staff']], ['Raporlar', ['report', 'analysis']], ['Ayarlar', ['general', 'people', 'layout', 'printers', 'links', 'backup', 'license']]];
-const inOffice = (k) => k === 'back' || OFFICE.some(([, v]) => v.includes(k));
+const inOffice = (k) => k === 'back' || MODULES.some((m) => m.views.includes(k));
+const moduleOf = (k) => MODULES.find((m) => m.views.includes(k));
+const screens = (m) => allowed(m.views.filter((v) => isOn(m.key) || m.keep?.includes(v)));
+const openModules = () => MODULES.map((m) => [m, screens(m)]).filter(([, v]) => v.length);
 const locked = () => state.settings?.office_lock !== false;
-const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', links: 'link', license: 'shield', takeaway: 'shop', mine: 'staff', back: 'shield' };
+const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', cashset: 'cash', loyalty: 'customers', delset: 'delivery', online: 'link', crm: 'customers', bookings: 'reservations', modules: 'settings', license: 'shield', takeaway: 'shop', mine: 'staff', back: 'shield' };
 for (const [k, v] of Object.entries(VIEWS)) if (k !== 'kitchen') { const ok = v.ok; v.ok = () => state.user?.device_kind !== 'kitchen' && ok(); }
 const allowed = (keys) => keys.filter((k) => VIEWS[k].ok());
 const groups = (list) => list.map(([label, keys]) => [label, allowed(keys)]).filter(([, keys]) => keys.length);
-const hasOffice = () => locked() || groups(OFFICE).length > 0;
+const hasOffice = () => locked() || openModules().length > 0;
 const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
 // Ekranların rengi ve bir satırlık açıklaması; başlıklarda, menü kutularında ve Ana Sayfa'da aynıdır.
 const LOOK = { tables: ['turuncu', 'Masaya dokunun, siparişi girin.'], takeaway: ['mavi', 'Tezgâhtan verilen siparişler.'], delivery: ['yesil', 'Paketler, kuryeler ve yol durumu.'], kitchen: ['kirmizi', 'Hazırlanacak ürünler.'], cash: ['yesil', 'Kasa açma, kapama ve para hareketleri.'], reservations: ['mor', 'Masa ayırma ve bekleyen misafirler.'], customers: ['mavi', 'Müşteri kaydı, puan ve veresiye.'], mine: ['mor', 'Vardiya ve mesai saatleriniz.'],
   menu: ['turuncu', 'Ürünler, fiyatlar ve kampanyalar.'], stock: ['mavi', 'Malzeme, depo ve sayım.'], office: ['yesil', 'Alış faturaları, tedarikçiler ve giderler.'], staff: ['mor', 'Vardiya, mesai ve bordro.'], report: ['turuncu', 'Günün satışı ve kasa durumu.'], analysis: ['mavi', 'Tarih aralığına göre satışlar.'],
-  general: ['gri', 'Restoran bilgileri ve çalışma ayarları.'], people: ['mor', 'Kim neyi yapabilir.'], layout: ['turuncu', 'Masa düzeni ve garson tabletleri.'], printers: ['mavi', 'Mutfak ve hesap yazıcıları.'], links: ['yesil', 'Yazarkasa, e-Fatura ve kurye.'], backup: ['gri', 'Yedekler ve program sürümü.'], license: ['turuncu', 'Lisans süresi ve cihazlar.'], back: ['gri', ''] };
+  general: ['gri', 'Restoran bilgileri ve çalışma ayarları.'], people: ['mor', 'Kim neyi yapabilir.'], layout: ['turuncu', 'Masa düzeni ve garson tabletleri.'], printers: ['mavi', 'Mutfak ve hesap yazıcıları.'], cashset: ['yesil', 'Fiş ve fatura bağlantıları.'], loyalty: ['mavi', 'Puan, seviye ve damga kartı.'], delset: ['yesil', 'Kurye firması ve arayan numara.'], online: ['mavi', 'QR menü, web sipariş ve kiosk.'], crm: ['mavi', 'Müşteri kaydı, puan ve veresiye.'], bookings: ['mor', 'Masa ayırma ve bekleyen misafirler.'], modules: ['gri', 'Kullanmadığınız bölümü kapatın, gerekince açın.'], backup: ['gri', 'Yedekler ve program sürümü.'], license: ['turuncu', 'Lisans süresi ve cihazlar.'], back: ['gri', ''] };
 const box = (k) => h('span', { class: `kutu ${LOOK[k]?.[0] ?? 'gri'}` }, icon(ICONS[k] ?? k));
-const tile = (k, sub = LOOK[k]?.[1]) => h('button', { class: 'kart', 'aria-label': VIEWS[k].label, onclick: () => go(k) }, box(k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, sub)), badge(counts[k]));
 // Ekran başlığına renkli simge ve açıklama ekler.
 function dress() {
   const t = main.querySelector('h1'); if (!t || !LOOK[view] || view === 'back' || orders.isOpen() || t.closest('.ekran-bas')) return;
@@ -59,7 +65,7 @@ VIEWS.home = {
     const busy = tables.filter((t) => t.order_id); const open = [...busy, ...takeaway].sort((a, b) => new Date(a.opened_at) - new Date(b.opened_at)); const now = new Date();
     const fact = (tone, ic, label, value, note) => h('div', { class: 'bilgi' }, h('span', { class: `kutu yuvarlak ${tone}` }, icon(ic)), h('div', {}, h('span', {}, label), h('b', { class: 'num' }, value), note ? h('small', {}, note) : null));
     const live = { tables: `${busy.length} / ${tables.length} dolu`, takeaway: `${takeaway.filter((t) => t.type !== 'delivery').length} açık`, delivery: `${takeaway.filter((t) => t.type === 'delivery').length} açık`, kitchen: 'Siparişler', cash: 'Aç, kapat', reservations: 'Masa ayır', customers: 'Kayıt, puan', mine: 'Mesai' };
-    const mine = locked() ? groups(OFFICE).flatMap(([, k]) => k) : allowed(OFFICE.flatMap(([, k]) => k)); const shown = ['menu', 'stock', 'report', 'staff', 'analysis', 'general'].filter((k) => mine.includes(k));
+    const mine = openModules().flatMap(([, k]) => k); const shown = ['menu', 'stock', 'report', 'crm', 'staff', 'analysis', 'office', 'general'].filter((k) => mine.includes(k)).slice(0, 6);
     return [h('div', { class: 'ana' },
       h('div', { class: 'spread' }, h('div', {}, h('h1', {}, `Merhaba, ${state.user.name}`), h('span', { class: 'muted' }, now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }))), h('b', { class: 'saat num' }, now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }))),
       h('div', { class: 'bilgiler' }, today ? fact('yesil', 'cash', 'Bugünkü tahsilat', tl(today.total), `Geçen hafta bu saatte ${tl(today.last_week)}`) : null,
@@ -69,7 +75,7 @@ VIEWS.home = {
         h('section', { class: 'alan-kart satis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Satış', onclick: () => go('tables') }, icon('cash'), h('span', {}, h('b', {}, 'Satış'), h('span', {}, 'Masa, al götür, paket servis')), h('i', {}, 'Satışa gir')),
           h('div', { class: 'kisayol' }, allowed(SALES[0][1]).map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, live[k])), badge(counts[k]))))),
         hasOffice() ? h('section', { class: 'alan-kart ofis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Arka Ofis', onclick: () => go('back') }, icon('shield'), h('span', {}, h('b', {}, 'Arka Ofis'), h('span', {}, locked() ? 'Yetkili PIN’i ile açılır' : 'Yönetim ekranları'))),
-          shown.length ? h('div', { class: 'kisayol' }, shown.map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('b', {}, { general: 'Ayarlar', analysis: 'Raporlar' }[k] ?? VIEWS[k].label)))) : null) : null),
+          shown.length ? h('div', { class: 'kisayol' }, shown.map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('b', {}, k === 'report' ? 'Gün Sonu' : moduleOf(k).label)))) : null) : null),
       h('section', { class: 'panel acik' }, h('div', { class: 'spread' }, h('h2', {}, 'Açık hesaplar'), h('span', { class: 'muted' }, open.length > 8 ? `En eski 8 / ${open.length}` : 'En eskisi başta')),
         open.length ? h('div', { class: 'acik-liste' }, open.slice(0, 8).map((t) => h('button', { onclick: () => (t.id ? go('tables', t) : go(t.type === 'delivery' ? 'delivery' : 'takeaway', { orderId: t.order_id, name: t.name })) },
           h('span', { class: `kutu ${t.id ? 'turuncu' : t.type === 'delivery' ? 'yesil' : 'mavi'}` }, icon(t.id ? 'tables' : t.type === 'delivery' ? 'delivery' : 'shop')), h('span', {}, h('b', {}, t.id ? `${t.area} ${t.name}` : t.name), h('span', {}, `${orders.age(t.opened_at)}${t.billed ? ', hesap istendi' : t.unsent ? ', gönderilmedi' : ''}`)), h('b', { class: 'num' }, tl(t.due)))))
@@ -79,7 +85,8 @@ VIEWS.home = {
 VIEWS.back = {
   label: 'Arka Ofis', ok: () => state.user?.device_kind !== 'kitchen', load: async () => ({ counts }),
   render: () => [h('div', { class: 'ana' }, h('div', { class: 'ekran-bas' }, h('span', { class: 'kutu koyu' }, icon('shield')), h('div', {}, h('h1', {}, 'Arka Ofis'), h('p', {}, state.office ? `${state.user.name} olarak açık. Satışa dönünce kilitlenir.` : 'Yönetim ekranları'))),
-    groups(OFFICE).map(([label, keys]) => h('section', {}, h('h2', {}, label), h('div', { class: 'kartlar buyuk' }, keys.map((k) => tile(k))))))],
+    h('div', { class: 'kartlar buyuk' }, openModules().map(([m, v]) => h('button', { class: 'kart', 'aria-label': m.label, onclick: () => go(v[0]) }, h('span', { class: `kutu ${m.tone}` }, icon(m.icon)), h('span', {}, h('b', {}, m.label), h('span', {}, m.text)), badge(sum(v))))),
+    VIEWS.modules.ok() && MODULES.some((m) => !isOn(m.key)) ? h('p', { class: 'row wrap' }, h('span', { class: 'muted' }, `Kapalı: ${MODULES.filter((m) => !isOn(m.key)).map((m) => m.label).join(', ')}`), h('button', { onclick: () => go('modules') }, 'Modülleri yönet')) : null)],
 };
 let last = {};
 let view = null;
@@ -89,10 +96,24 @@ let generation = 0;
 let counts = {};
 function drawNav() {
   const item = (k, label, name, n, current) => h('button', { 'aria-current': current && 'page', onclick: () => go(k) }, icon(name), label, badge(n));
-  const back = inOffice(view); const list = view === 'home' ? [] : groups(back ? OFFICE : SALES); const shown = list.flatMap(([, k]) => k); const others = Object.keys(counts).filter((k) => view !== 'home' && !shown.includes(k) && VIEWS[k]?.ok());
+  const back = inOffice(view); const list = view === 'home' || back ? [] : groups(SALES); const mods = back ? openModules() : []; const now = moduleOf(view); const shown = [...list.flatMap(([, k]) => k), ...mods.flatMap(([, k]) => k)]; const others = Object.keys(counts).filter((k) => view !== 'home' && !shown.includes(k) && VIEWS[k]?.ok());
   $('#nav').replaceChildren(...(VIEWS.home.ok() ? [item('home', 'Ana Sayfa', 'home', sum(others), view === 'home')] : []),
     ...(view === 'home' ? [item('tables', 'Satış', 'cash', sum(SALES[0][1]), false), hasOffice() ? item('back', 'Arka Ofis', 'office', 0, false) : ''] : []),
-    ...list.flatMap(([label, keys]) => [h('span', { class: 'alan' }, label), ...keys.map((k) => item(k, VIEWS[k].label, ICONS[k] ?? k, counts[k], k === view))]));
+    ...list.flatMap(([label, keys]) => [h('span', { class: 'alan' }, label), ...keys.map((k) => item(k, VIEWS[k].label, ICONS[k] ?? k, counts[k], k === view))]),
+    ...(back ? [h('span', { class: 'alan' }, 'Modüller'), ...mods.map(([m, v]) => item(v[0], m.label, m.icon, sum(v), m === now))] : []));
+  $('#nav').classList.toggle('sik', back);
+  const tabs = now ? screens(now) : []; const bar = $('#sekmeler'); bar.hidden = tabs.length < 2;
+  bar.replaceChildren(...(bar.hidden ? [] : tabs.map((k) => h('button', { 'aria-current': k === view && 'page', onclick: () => go(k) }, VIEWS[k].label, badge(counts[k])))));
+}
+// Modül aç/kapat. Kapatınca kayıt silinmez; lisansı olmayan modülü satıcı açar.
+function renderModules(_, ui) {
+  const save = async (m, open) => { state.settings = await api('/settings', { modules_off: state.settings.modules_off.filter((k) => k !== m.key).concat(open ? [] : m.key) }, 'PUT'); toast(`${m.label} ${open ? 'açıldı' : 'kapatıldı'}`); drawNav(); ui.reload(); };
+  const close = (m) => dialog(`${m.label} kapatılsın mı?`, (shut) => h('div', { class: 'stack' }, h('h2', {}, `${m.label} kapatılsın mı?`), h('p', {}, m.closing), h('p', { class: 'muted' }, 'Kayıtlar silinmez, istediğiniz zaman yeniden açılır.'),
+    h('div', { class: 'actions' }, h('button', { onclick: shut }, 'Vazgeç'), h('button', { class: 'primary', onclick: guard(async () => { await save(m, false); shut(); }) }, 'Kapat'))));
+  const row = (m) => { const on = isOn(m.key); const has = m.core || licensed(state.settings, m.key);
+    return h('section', { class: `panel modul${on ? '' : ' kapali'}` }, h('span', { class: `kutu ${on ? m.tone : 'gri'}` }, icon(m.icon)), h('div', {}, h('b', {}, m.label), h('span', { class: 'muted' }, m.text)),
+      m.core ? h('span', { class: 'muted' }, 'Her zaman açık') : !has ? h('span', { class: 'muted' }, 'Lisansta yok. Satıcınızı arayın.') : on ? h('button', { 'aria-label': `${m.label} modülünü kapat`, onclick: () => close(m) }, 'Kapat') : h('button', { class: 'primary', 'aria-label': `${m.label} modülünü aç`, onclick: guard(() => save(m, true)) }, 'Aç')); };
+  return [h('h1', { class: 'head' }, 'Modüller'), h('div', { class: 'moduller' }, [...MODULES.filter((m) => !m.core), ...MODULES.filter((m) => m.core)].map(row))];
 }
 // Arka ofise giriş: PIN'i giren yetkilinin ekranları açılır, satışa dönünce kendiliğinden kapanır.
 const askOffice = guard(async (next) => {
@@ -119,7 +140,7 @@ const ui = {
   // Veri değişmediyse ekran yeniden çizilmez; dokunma ve yazma bölünmez.
   show(data, force) {
     generation++;
-    const key = JSON.stringify(data) + (view === 'kitchen' || view === 'reservations' || (['tables', 'takeaway'].includes(view) && !orders.isOpen()) ? Math.floor(Date.now() / 60000) : '');
+    const key = JSON.stringify(data) + (view === 'kitchen' || ['reservations', 'bookings'].includes(view) || (['tables', 'takeaway'].includes(view) && !orders.isOpen()) ? Math.floor(Date.now() / 60000) : '');
     if (key === lastData && !force) return;
     lastData = key;
     const scroll = ['.lines', '.products'].map((s) => $(s)?.scrollTop ?? 0);
@@ -209,7 +230,7 @@ setInterval(() => {
   if (state.user && min && view !== 'kitchen' && Date.now() - lastActive > min * 60000) logout();
 }, 5000);
 
-let lastIncoming = 0; let lastReady = 0; let badges = '';
+let lastModules = ''; let lastIncoming = 0; let lastReady = 0; let badges = '';
 let lastCall = null;
 function beep() {
   try {
@@ -234,10 +255,12 @@ async function refreshStatus() {
     el.title = s.last_error ?? '';
     el.textContent = s.last_error ? `Merkeze aktarılamıyor, ${s.pending} kayıt sırada` : s.pending ? `${s.pending} kayıt sırada` : s.last_success_at ? `Merkezle eşit, ${clock(s.last_success_at)}` : 'Henüz aktarım yok';
     if (s.update_urgent && !$('#toast').dataset.urgent && state.user.is_owner) { $('#toast').dataset.urgent = 1; toast('Önemli bir güncelleme hazır: Ayarlar > Yedek ve güncelleme'); }
-    if (JSON.stringify(state.modules ?? null) !== JSON.stringify(s.modules)) { state.modules = s.modules; drawNav(); }
+    const mods = { modules: s.modules, closed_modules: s.closed_modules, modules_off: s.modules_off }; const key = JSON.stringify([mods, s.open_deliveries > 0]);
+    if (key !== lastModules) { lastModules = key; Object.assign(state.settings, mods); deliveries = s.open_deliveries; drawNav(); if (!VIEWS[view].ok() && !orders.isOpen()) go('home'); else if (['home', 'back', 'modules'].includes(view)) refresh(); }
     const days = s.subscription_days; const due = s.license_due;
     $('#subscription').hidden = days == null && !due;
     $('#subscription').textContent = due ? `Ödenmemiş fatura: ${tl(due.total)}. ${due.days_left < 0 ? 'Son ödeme günü geçti.' : 'Son ödeme günü yaklaşıyor.'} Ayrıntı Ayarlar > Lisans ekranında.` : days == null ? '' : s.subscription_locked ? 'Süre doldu. Satış sürer; menü ve masa düzenleme kapalı. Yenilemek için satıcınızı arayın.' : days < 0 ? `Süre doldu. Satış sürer; ${s.subscription_lock_in} gün sonra menü ve masa düzenleme kapanır. Yenilemek için satıcınızı arayın.` : days === 0 ? 'Aboneliğin son günü bugün. Yenilemek için satıcınızı arayın.' : `Aboneliğin bitmesine ${days} gün kaldı. Yenilemek için satıcınızı arayın.`;
+    $('#clock').hidden = !isOn('staff') && !s.working;
     $('#clock').textContent = s.working ? 'Mesai bitir' : 'Mesai başlat';
     const waiting = s.incoming + s.platform_cancels + s.platform_notices;
     $('#incoming').hidden = !waiting || !can('order');

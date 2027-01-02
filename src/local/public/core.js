@@ -1,3 +1,4 @@
+import { moduleOpen } from './moduller.js';
 export const $ = (s) => document.querySelector(s);
 
 // Metinler her zaman textContent olarak eklenir; ürün adı HTML olarak yorumlanamaz.
@@ -111,7 +112,9 @@ export function pinPad(label, onSubmit, remember) {
 }
 
 export const state = { office: false, onOffice: () => {}, user: null, settings: null, onLogout: () => {} };
-export const can = (key) => state.user?.permissions[key] !== 'deny';
+// Modülü kapalı olan yetki de yok sayılır.
+const MODULE_OF = { customers: 'crm', stock: 'stock', finance: 'finance', staff: 'staff' };
+export const can = (key) => state.user?.permissions[key] !== 'deny' && (!MODULE_OF[key] || moduleOpen(state.settings, MODULE_OF[key]));
 
 async function request(path, body, method) {
   let res;

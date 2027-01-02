@@ -9,16 +9,18 @@ const TODAY = `(now() at time zone 'Europe/Istanbul')::date`;
 // Ödeme gecikse de kapanmaz: platform siparişi düşmeye, resmî belge kesilmeye devam etmeli.
 const ALWAYS = `('platform', 'invoice', 'support')`;
 // Şubede açık modüller. null: satış kaydı yok, hepsi açık.
-export const OPEN_MODULES = `case when r.device_rights is null then null else coalesce((select array_agg(m.key order by m.key) from branch_modules m where m.restaurant_id = r.id and (m.key in ${ALWAYS}
+export const OPEN_MODULES = `case when r.device_rights is null then null else coalesce((select array_agg(m.key order by m.key) from branch_modules m where m.restaurant_id = r.id and (m.price = 0 or m.key in ${ALWAYS}
   or not exists (select 1 from invoices i where i.restaurant_id = r.id and i.kind = 'monthly' and i.paid_at is null and i.cancelled_at is null and i.due_date < ${TODAY} - ${CLOSE_DAYS}))), '{}') end`;
+// Kapalı temel modüller ayrıca bildirilir: eski kasa sürümleri bunları listede beklemez.
+export const closedBase = async (db, open) => (open ? (await db.query('select key from price_items where base and key <> all($1::text[]) order by sort', [open])).rows.map((r) => r.key) : []);
 export const DUE = `(select json_build_object('total', sum(i.total)::float8, 'due_date', min(i.due_date)::text, 'days_left', min(i.due_date) - ${TODAY}) from invoices i where i.restaurant_id = r.id and i.paid_at is null and i.cancelled_at is null having count(*) > 0)`;
 
 const DEVICES = ['till', 'mobile', 'kitchen'];
 // b: şubenin istenen son hâli. Yalnız eklenen cihaz faturalanır; çıkarılan için iade kesilmez.
 export async function setSale(c, branch, b) {
   const old = (await c.query('select device_rights from restaurants where id = $1 and active for update', [branch])).rows[0]; if (!old) throw new HttpError(404, 'Şube bulunamadı veya kapalı');
-  const items = new Map((await c.query('select key, kind, name, price from price_items')).rows.map((p) => [p.key, p]));
-  const sold = (k) => { const p = items.get(k); if (!p.price) throw new HttpError(409, `Önce fiyat yazın: ${p.name}`); return p; };
+  const items = new Map((await c.query('select key, kind, name, price, base from price_items')).rows.map((p) => [p.key, p]));
+  const sold = (k) => { const p = items.get(k); if (!p.price && !p.base) throw new HttpError(409, `Önce fiyat yazın: ${p.name}`); return p; };
   const rights = Object.fromEntries(DEVICES.map((k) => { const n = b?.devices?.[k] ?? 0; if (!Number.isInteger(n) || n < 0 || n > 200) throw new HttpError(400, 'Cihaz sayısı 0 ile 200 arasında olmalı'); return [k, n]; }));
   const modules = [...new Set(Array.isArray(b.modules) ? b.modules : [])]; if (modules.some((k) => items.get(k)?.kind !== 'module')) throw new HttpError(400, 'Geçersiz modül');
   const month = b.bill_from ?? null; if (month !== null && !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, 'Fatura başlangıcı hatalı');
@@ -46,14 +48,14 @@ async function perpetual(c, branch) {
 // Ayın faturaları. Kaç kez çalışırsa çalışsın bir şubeye bir ay için bir fatura çıkar.
 export async function issueMonthly(db, day = null) {
   return (await db.query(`with d as (select coalesce($1::date, ${TODAY}) today), p as (select date_trunc('month', today)::date period, today from d),
-      s as (select m.restaurant_id, jsonb_agg(jsonb_build_object('key', m.key, 'name', i.name, 'qty', 1, 'price', m.price) order by i.sort) lines, sum(m.price)::int net from branch_modules m join price_items i on i.key = m.key join restaurants r on r.id = m.restaurant_id and r.active, p where m.bill_from <= p.period group by 1)
+      s as (select m.restaurant_id, jsonb_agg(jsonb_build_object('key', m.key, 'name', i.name, 'qty', 1, 'price', m.price) order by i.sort) lines, sum(m.price)::int net from branch_modules m join price_items i on i.key = m.key join restaurants r on r.id = m.restaurant_id and r.active, p where m.bill_from <= p.period and m.price > 0 group by 1)
     insert into invoices(restaurant_id, kind, period, lines, net, vat, total, due_date) select s.restaurant_id, 'monthly', p.period, s.lines, s.net, round(s.net * ${VAT} / 100.0), s.net + round(s.net * ${VAT} / 100.0), p.today + ${DUE_DAYS} from s, p
     on conflict (restaurant_id, period) where kind = 'monthly' do nothing`, [day])).rowCount;
 }
 
 export function mountSales(app, db) {
   const json = express.json({ limit: '10kb' }); const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (s.length > max) throw new HttpError(400, 'Yazı çok uzun'); return s; };
-  app.get('/api/panel/prices', async (req, res) => res.json((await db.query('select key, kind, name, price from price_items order by sort')).rows));
+  app.get('/api/panel/prices', async (req, res) => res.json((await db.query('select key, kind, name, price, base from price_items order by sort')).rows));
   // Yeni fiyat yalnız bundan sonraki satışlara uygulanır.
   app.put('/api/panel/prices', json, async (req, res) => {
     const list = Object.entries(req.body ?? {}); if (!list.length || list.some(([, v]) => !Number.isInteger(v) || v < 0 || v > 100_000_000)) throw new HttpError(400, 'Fiyat hatalı');

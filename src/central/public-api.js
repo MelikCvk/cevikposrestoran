@@ -2,7 +2,7 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
-import { OPEN_MODULES, DUE } from './satis.js';
+import { OPEN_MODULES, closedBase, DUE } from './satis.js';
 import { parseImage, sendImage } from '../shared/image.js';
 import { parseIncoming, estimateTotal, rateLimit, normalizePhone } from '../shared/incoming.js';
 
@@ -189,7 +189,7 @@ export function mountInbox(sync, db) {
     const sub = (await db.query(`select r.paid_until::text, r.device_rights, ${OPEN_MODULES} modules, ${DUE} due from restaurants r where r.id = $1`, [req.restaurant.id])).rows[0];
     // Aynı firmanın veya aynı patronun şubeleri birbirine malzeme gönderebilir; başka işletmenin şubesi görünmez.
     const peers = (await db.query(PEERS, [req.restaurant.id])).rows;
-    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, device_limit: null, device_rights: sub.device_rights, modules: sub.modules, due: sub.due, missing_images: missing });
+    res.json({ peers, slug: req.restaurant.slug, paid_until: sub.paid_until, device_limit: null, device_rights: sub.device_rights, modules: sub.modules, closed_modules: await closedBase(db, sub.modules), due: sub.due, missing_images: missing });
   });
   sync.post('/tickets', async (req, res) => {
     const { id, body, user_name: name } = req.body ?? {};

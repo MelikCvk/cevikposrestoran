@@ -1,3 +1,4 @@
+import { CLOSABLE } from './public/moduller.js';
 import { parseImage } from '../shared/image.js';
 import { isAbsolute } from 'node:path';
 import { HttpError, withTx } from '../shared/util.js';
@@ -172,6 +173,14 @@ export function mountAdmin(app, db) {
   app.post('/api/roles', ownerOnly, async (req, res) => res.status(201).json(await saveRole(req)));
   app.put('/api/roles/:id', ownerOnly, async (req, res) => res.json(await saveRole(req, uuid(req.params.id))));
 
+  // Açık işi olan modül kapatılamaz; kapatınca kayıtlar silinmez.
+  const checkModules = async (next) => {
+    const old = (await getSettings(db)).modules_off; const closing = (k) => next.modules_off.includes(k) && !old.includes(k);
+    if (next.modules_off.includes('reservations')) next.online_reservations = false;
+    if (next.modules_off.includes('delivery') && next.web_ordering) throw new HttpError(409, 'Web siparişi paket de alır. Paket Servis’i kapatmak için önce QR ve Online ekranından web siparişini kapatın');
+    if (closing('delivery') && (await db.query(`select 1 from orders where type = 'delivery' and status = 'open' limit 1`)).rowCount) throw new HttpError(409, 'Açık paket siparişi var. Önce onları kapatın');
+    if (closing('reservations') && (await db.query(`select 1 from reservations where status in ('requested', 'booked') and at > now() - interval '3 hours' limit 1`)).rowCount) throw new HttpError(409, 'Bekleyen rezervasyon var. Önce onları sonuçlandırın');
+  };
   app.get('/api/settings', async (req, res) => res.json(await getSettings(db)));
   app.put('/api/settings', ownerOnly, async (req, res) => {
     const b = { ...(await getSettings(db)), ...req.body };
@@ -194,6 +203,7 @@ export function mountAdmin(app, db) {
       fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
       central_manage: b.central_manage === true,
+      modules_off: CLOSABLE.filter((k) => Array.isArray(b.modules_off) && b.modules_off.includes(k)),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
       ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, quick_notes: Array.isArray(b.quick_notes) ? [...new Set(b.quick_notes.slice(0, 20).map((x) => text(x, 30, 'hazır not')))] : [], serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
       online_reservations: b.online_reservations === true, receipt_survey: b.receipt_survey === true,
@@ -204,6 +214,7 @@ export function mountAdmin(app, db) {
       loyalty_tiers: list(b.loyalty_tiers, 6).map((x) => ({ name: text(x?.name, 30, 'seviye adı'), min: int(x.min, 0, 2_000_000_000, 'seviye sınırı'), percent: int(x.percent, 0, 50, 'puan oranı') })).sort((x, y) => x.min - y.min),
       stamp_every: int(b.stamp_every, 0, 100, 'damga sayısı'), stamp_category_id: optUuid(b.stamp_category_id),
     };
+    await checkModules(next);
     await withTx(db, async (c) => {
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
         await c.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [key, JSON.stringify(next[key])]);

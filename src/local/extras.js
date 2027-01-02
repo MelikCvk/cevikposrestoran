@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { moduleOpen } from './cihaz.js';
+import { moduleOpen } from './public/moduller.js';
 import { networkInterfaces } from 'node:os';
 import { sendImage } from '../shared/image.js';
 import { HttpError, withTx } from '../shared/util.js';

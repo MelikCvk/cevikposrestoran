@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
 import { ownerOnly } from './auth.js';
 import { getSettings, audit } from './lib.js';
+import { licensed, moduleOpen } from './public/moduller.js';
 
 const COOKIE = 'pos_cihaz'; const DAYS = 30; // 30 gün girmeyen cihaz yerini boşaltır
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -39,8 +40,16 @@ export async function useDevice(db, req, res) {
 export const activeDevices = async (db) => (await db.query(`select id, name, kind, token_hash = 'ana' main, created_at, last_seen_at from devices where ${ACTIVE} order by token_hash = 'ana' desc, kind, last_seen_at desc`)).rows;
 
 // Modül kapalıyken o bölümde yeni kayıt açılamaz; eski kayıtlar, satış ve kesilmiş belgeler etkilenmez.
-const MODULES = [['stock', 'Stok, reçete ve alış', /^\/api\/(stock|ingredients|depots|suppliers|purchases)(\/|$)|^\/api\/products\/[^/]+\/recipe$/], ['invoice', 'e-Fatura ve e-Arşiv', /^\/api\/efatura$/]];
-export const moduleOpen = (s, key) => !Array.isArray(s.modules) || s.modules.includes(key);
+// Alacak tahsilatı, iade ve kişisel veri silme modül kapalıyken de yapılabilir.
+const LOCKS = [
+  ['stock', 'Stok', (p) => /^\/api\/(stock|ingredients|depots|suppliers|purchases)(\/|$)|^\/api\/products\/[^/]+\/recipe$/.test(p)],
+  ['finance', 'Alış ve Gider', (p) => /^\/api\/(expenses|suppliers|purchases)(\/|$)/.test(p)],
+  ['crm', 'Müşteri (CRM)', (p) => /^\/api\/customers(\/|$)|^\/api\/orders\/[^/]+\/customer$/.test(p) && !/\/(collect|deposit-refund|erase)$/.test(p)],
+  ['reservations', 'Rezervasyon', (p) => p === '/api/reservations'],
+  ['delivery', 'Paket Servis', (p, b) => p === '/api/takeaway/items' && b?.type === 'delivery'],
+  ['staff', 'Personel', (p) => /^\/api\/(shifts|staff|assets|payslips|payroll-years)(\/|$)|^\/api\/checklists(\/[^/]+)?$/.test(p)],
+  ['invoice', 'e-Fatura ve e-Arşiv', (p) => p === '/api/efatura'],
+];
 // Mutfak ekranı lisansı yalnız mutfak ekranını açar.
 const KITCHEN = /^\/api\/(kitchen(\/|$)|status$|settings$|clock$|logout$)/;
 
@@ -48,8 +57,11 @@ export function mountDevices(app, db) {
   app.use('/api', async (req, res, next) => {
     const path = req.originalUrl.split('?')[0].toLowerCase().replace(/\/+$/, '');
     if (req.user.device_kind === 'kitchen' && (!KITCHEN.test(path) || (path === '/api/settings' && req.method !== 'GET'))) throw new HttpError(403, 'Bu cihaz mutfak ekranı olarak kayıtlı');
-    const m = req.method !== 'GET' && MODULES.find(([, , r]) => r.test(path));
-    if (m && !moduleOpen(await getSettings(db), m[0])) throw new HttpError(402, `${m[1]} modülü açık değil. Satış sürer; açtırmak için satıcınızı arayın.`);
+    const locks = req.method === 'GET' ? [] : LOCKS.filter(([, , on]) => on(path, req.body));
+    if (locks.length) {
+      const s = await getSettings(db); const m = locks.find(([k]) => !moduleOpen(s, k));
+      if (m) throw licensed(s, m[0]) ? new HttpError(409, `${m[1]} modülü kapalı. İşletme sahibi Arka Ofis > Modüller ekranından açabilir.`) : new HttpError(402, `${m[1]} modülü açık değil. Satış sürer; açtırmak için satıcınızı arayın.`);
+    }
     next();
   });
   app.get('/api/license/devices', ownerOnly, async (req, res) => { const s = await getSettings(db); res.json({ rights: s.device_rights ?? null, modules: s.modules ?? null, due: s.license_due ?? null, kinds: KINDS, list: await activeDevices(db) }); });

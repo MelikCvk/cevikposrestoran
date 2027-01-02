@@ -75,12 +75,12 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
     // Yola çıkan paket, ayarlanan süre sonunda teslim edilmiş sayılır.
     if (settings.auto_delivered_minutes) await db.query(`update orders set delivery_status = 'delivered', delivered_at = now() where delivery_status = 'on_way' and on_way_at < now() - make_interval(mins => $1)`, [settings.auto_delivered_minutes]);
     const waiting = (await db.query(`select (select count(*)::int from messages where seen_at is null) messages, (select count(*)::int from transfers where direction = 'in' and status = 'pending') transfers,
-      (select count(*)::int from reservations where status = 'requested') reservation_requests,
+      (select count(*)::int from reservations where status = 'requested') reservation_requests, (select count(*)::int from orders where type = 'delivery' and status = 'open') open_deliveries,
       (select count(*)::int from order_items i join orders o on o.id = i.order_id where $1 and i.kitchen_status = 'ready' and i.served_at is null and i.status in ('active', 'comp') and i.ready_at > now() - interval '3 hours' and o.type = 'table' and o.status in ('open', 'paid')) ready`, [settings.serve_tracking])).rows[0];
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
     const { days, locked, lock_in: lockIn } = req.user.is_owner ? await licenseState(db, settings, license.central) : { days: null };
     const { enabled, connected, id: device, error } = fiscal.status();
-    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, modules: settings.modules ?? null, license_due: req.user.is_owner && settings.license_due?.days_left <= 3 ? settings.license_due : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
+    res.json({ ...sync.rows[0], ...waiting, fiscal: enabled ? { connected, trial: device === 'DENEME', error, conflicts: conflicts.rows[0].n } : null, modules: settings.modules ?? null, closed_modules: settings.closed_modules ?? [], modules_off: settings.modules_off, license_due: req.user.is_owner && settings.license_due?.days_left <= 3 ? settings.license_due : null, subscription_days: days !== null && days <= 7 ? days : null, subscription_locked: locked === true, subscription_lock_in: lockIn ?? null, print_problems: print.rows, incoming: incoming.rows[0].n, platform_cancels: incoming.rows[0].cancelled, platform_notices: incoming.rows[0].notices, call, working: !!clock.rowCount, ...systemStatus() });
   });
   app.use('/api', () => { throw new HttpError(404, 'Bulunamadı'); });
   app.use(errorHandler);

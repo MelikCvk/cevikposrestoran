@@ -1,3 +1,4 @@
+import { moduleOpen } from './moduller.js';
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
 import { editInvoicing, editCourier, editCaller, editQrMenu } from './invoices.js';
@@ -117,7 +118,7 @@ export async function loadSettings() {
   return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system, devices };
 }
 // Ayarlar sekmeleri; her panel başlığına göre bir sekmeye düşer.
-const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'links', 'e-Fatura ve e-Arşiv': 'links', 'Kurye firması': 'links', 'QR Menü sitesi': 'links', 'Arayan numara': 'links' };
+const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'cashset', 'e-Fatura ve e-Arşiv': 'cashset', 'Sadakat': 'loyalty', 'Kurye firması': 'delset', 'Arayan numara': 'delset', 'QR, web ve kiosk': 'online', 'QR Menü sitesi': 'online' };
 export function renderSettings({ tables, admin, system, devices }, ui, tab, title) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
   const out = [];
@@ -159,25 +160,29 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
       const kitchen = select([none, ...printers.map((p) => [p.id, p.name])], s.kitchen_printer_id ?? '');
       const receipt = select([['', 'Bilgisayarın kendi yazıcısı'], ...printers.map((p) => [p.id, p.name])], s.receipt_printer_id ?? '');
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
-      const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden al götür ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled);
       const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
       const dir2 = text(s.backup_dir2, { maxlength: 200, required: false, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift); const office = check('Arka ofise girerken yetkili PIN’i sorulsun', s.office_lock); const remote = check('Merkez; personel, yetki, yazıcı ve ayar gönderebilsin', s.central_manage);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), office.el, shift.el, fiscal.el, qr.el, web.el, kiosk.el, remote.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), office.el, shift.el, fiscal.el, remote.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value, office_lock: office.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
-          backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value, central_manage: remote.value }, 'PUT');
+          backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), central_manage: remote.value }, 'PUT');
         ui.reload();
       });
     };
     const put = async (body) => { state.settings = await api('/settings', body, 'PUT'); ui.reload(); };
+    const editOnline = () => {
+      const qr = check('Masadaki QR koddan sipariş alınsın', s.qr_ordering); const web = check('Web menüden al götür ve paket siparişi alınsın', s.web_ordering); const kiosk = check('Kiosk ekranı açık (/kiosk/)', s.kiosk_enabled); const rez = moduleOpen(s, 'reservations') && check('Web menüden rezervasyon talebi alınsın', s.online_reservations);
+      formDialog('QR, web ve kiosk ayarları', [qr.el, web.el, kiosk.el, rez && rez.el], () => put({ qr_ordering: qr.value, web_ordering: web.value, kiosk_enabled: kiosk.value, ...(rez && { online_reservations: rez.value }) }));
+    };
+    const onlineText = [[s.qr_ordering, 'masadan QR sipariş'], [s.web_ordering, 'web sipariş'], [s.kiosk_enabled, 'kiosk'], [s.online_reservations, 'web rezervasyon']].filter(([on]) => on).map(([, t]) => t).join(', ');
     const editService = () => {
-      const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const quick = check('Tek dokunuşla ödeme (Nakit ve Kart adisyonda durur, hesap hemen kapanır)', s.quick_pay); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const rez = check('Web menüden rezervasyon talebi alınsın', s.online_reservations); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
+      const guests = check('Masa açılırken kişi sayısı sor', s.ask_guests); const quick = check('Tek dokunuşla ödeme (Nakit ve Kart adisyonda durur, hesap hemen kapanır)', s.quick_pay); const serve = check('Hazır ürünü garsona bildir', s.serve_tracking); const display = check('Salon ekranları açık (/ekran/)', s.display_enabled); const survey = check('Hesap fişine değerlendirme karekodu bas', s.receipt_survey);
       const notes = h('textarea', { rows: 4 }, (s.quick_notes ?? []).join('\n')); const cancel = select([['', 'Basılmasın'], ...printers.map((p) => [p.id, p.name])], s.cancel_printer_id ?? ''); const auto = text(String(s.auto_delivered_minutes), { type: 'number', min: 0, max: 600 }); const scale = text(s.scale_prefix, { maxlength: 2, pattern: '2[0-9]' });
       const money = h('textarea', { rows: 3, placeholder: 'EUR 50\nUSD 43,20' }, s.currencies.map((c) => `${c.code} ${plain(c.rate)}`).join('\n'));
-      formDialog('Servis ayarları', [quick.el, guests.el, serve.el, display.el, rez.el, survey.el, field('Hazır ürün notları (her satıra bir tane)', notes), field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
-        await put({ ask_guests: guests.value, quick_pay: quick.value, quick_notes: notes.value.split('\n').map((x) => x.trim()).filter(Boolean), serve_tracking: serve.value, display_enabled: display.value, online_reservations: rez.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
+      formDialog('Servis ayarları', [quick.el, guests.el, serve.el, display.el, survey.el, field('Hazır ürün notları (her satıra bir tane)', notes), field('İptal fişi ayrıca buraya basılsın', cancel), field('Yoldaki paket kaç dakika sonra teslim edilmiş sayılsın (0 = kapalı)', auto), field('Terazi barkodunun ilk iki hanesi', scale), field('Döviz kurları (her satıra: kod ve TL karşılığı)', money)], async () => {
+        await put({ ask_guests: guests.value, quick_pay: quick.value, quick_notes: notes.value.split('\n').map((x) => x.trim()).filter(Boolean), serve_tracking: serve.value, display_enabled: display.value, receipt_survey: survey.value, cancel_printer_id: cancel.value || null, auto_delivered_minutes: Number(auto.value), scale_prefix: scale.value,
           currencies: money.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const [code, rate] = x.split(/\s+/); const k = parseTl(rate ?? ''); if (!k) throw new Error(`Kur anlaşılamadı: ${x}`); return { code: code.toUpperCase(), rate: k }; }) });
       });
     };
@@ -203,6 +208,7 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
       h('section', { class: 'panel' }, head('Yazarkasa', edit('Yazarkasa ayarları', guard(() => editFiscal(ui)))), h('p', { class: 'muted' }, { token: 'Beko X30TR / 300TR: nakit, kart ve yemek kartı ödemeleri cihaza gider.', deneme: 'Deneme cihazı açık: gerçek fiş basılmaz.' }[s.fiscal_device] ?? 'Bağlı cihaz yok. Fiş numarası Kasa ekranından elle yazılır.')),
       h('section', { class: 'panel' }, head('e-Fatura ve e-Arşiv', edit('e-Fatura ayarları', guard(() => editInvoicing(ui)))), h('p', { class: 'muted' }, 'Nilvera üzerinden, Kasa ekranındaki “Fatura kes” düğmesiyle kesilir.')),
       h('section', { class: 'panel' }, head('Kurye firması', edit('Kurye firması ayarları', guard(() => editCourier(ui)))), h('p', { class: 'muted' }, 'Kendi kuryeniz yoksa Paket ekranından Vigo kuryesi çağırılır.')),
+      h('section', { class: 'panel' }, head('QR, web ve kiosk', edit('QR, web ve kiosk ayarları', editOnline)), h('p', { class: 'muted' }, onlineText ? `Açık: ${onlineText}.` : 'Hepsi kapalı.')),
       h('section', { class: 'panel' }, head('QR Menü sitesi', edit('QR Menü sitesi ayarları', guard(() => editQrMenu(ui)))), h('p', { class: 'muted' }, 'qrmenu.cevikpos.com: menü oraya gider, masadan verilen siparişler ve garson çağrıları kasaya gelir.')),
       h('section', { class: 'panel' }, head('Arayan numara', edit('Arayan numara ayarları', guard(() => editCaller(ui)))), h('p', { class: 'muted' }, s.caller_device ? 'CIDShow cihazı: telefon çalınca arayan müşteri ekrana gelir.' : 'Bağlı cihaz yok.')),
       h('section', { class: 'panel scroll' }, head('Personel', h('button', { class: 'primary', onclick: () => editUser() }, 'Personel ekle')), h('table', {}, users.map((u) => h('tr', {},

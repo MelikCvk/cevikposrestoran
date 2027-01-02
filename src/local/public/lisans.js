@@ -9,7 +9,7 @@ function status(l) {
   return ['Aktif', l.paid_until ? `${day(l.paid_until)} tarihine kadar geçerli.` : 'Süre sınırı yok.'];
 }
 const money = (k) => `${(k / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2 })} TL`;
-const MODULES = { qr: 'QR menü ve masadan sipariş', online: 'Web sipariş ve online rezervasyon', stock: 'Stok, reçete ve alış', kiosk: 'Self servis kiosk', platform: 'Yemek platformları', invoice: 'e-Fatura ve e-Arşiv', support: 'Bakım ve destek' };
+const MODULES = { crm: 'Müşteri (CRM) ve sadakat', delivery: 'Paket servis', reservations: 'Rezervasyon', finance: 'Alış ve gider', staff: 'Personel, vardiya ve bordro', qr: 'QR menü ve masadan sipariş', online: 'Web sipariş ve online rezervasyon', stock: 'Stok, reçete ve alış', kiosk: 'Self servis kiosk', platform: 'Yemek platformları', invoice: 'e-Fatura ve e-Arşiv', support: 'Bakım ve destek' };
 function devicePanel(d, ui) {
   const when = (t) => new Date(t).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }); const label = (k) => d.kinds[k] ?? 'Ana kasa'; const count = (k) => d.list.filter((x) => x.kind === k).length;
   const rename = (x) => { const name = h('input', { value: x.name, required: true, maxlength: 40 }); formDialog('Cihaz adı', [field('Ad', name)], async () => { await api(`/license/devices/${x.id}`, { name: name.value }, 'PUT'); ui.reload(); }); };
