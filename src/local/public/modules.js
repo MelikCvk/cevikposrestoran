@@ -1,3 +1,4 @@
+import { requestDialog, requestsPanel, countsPanel } from './satinalma.js';
 import { dealFields, dealText } from '/marka/kampanya.js';
 import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
 import { courierPart } from './invoices.js';
@@ -180,8 +181,8 @@ export const reservations = {
 const unitCost = (i) => (i.unit === 'adet' ? `${tl(i.avg_cost)} / adet` : `${tl(i.avg_cost * 1000)} / ${i.unit === 'g' ? 'kg' : 'litre'}`);
 const KIND = { purchase: 'Alış', waste: 'Fire', count: 'Sayım farkı', production: 'Üretim', transfer: 'Sevkiyat' };
 export const stock = {
-  load: async () => { const [s, t, p, d] = await Promise.all([api('/stock'), api('/transfers'), api('/production'), api('/depots')]); return { ...s, ...t, parts: p, depot: d }; },
-  render({ ingredients, recipes, products, moves, peers, transfers, parts, depot }, ui) {
+  load: async () => { const [s, t, p, d, requests, counts] = await Promise.all([api('/stock'), api('/transfers'), api('/production'), api('/depots'), api('/purchase-orders'), api('/stock/counts')]); return { ...s, ...t, parts: p, depot: d, requests, counts }; },
+  render({ ingredients, recipes, products, moves, peers, transfers, parts, depot, requests, counts }, ui) {
     const active = ingredients.filter((i) => i.active);
     const editIngredient = (i) => {
       const name = input(i?.name, { required: true, maxlength: 60 }); const unit = select([['g', 'Gram'], ['ml', 'Mililitre'], ['adet', 'Adet']], i?.unit ?? 'g');
@@ -251,11 +252,14 @@ export const stock = {
       table([['Tarih'], ['Şube'], ['İşlem'], ['Malzeme'], ['Durum'], ['', 1]], transfers.slice(0, 20).map((t) => [date(t.created_at), t.peer_name, `${t.direction === 'in' ? 'Gelen' : 'Giden'} ${t.kind === 'request' ? 'istek' : 'sevkiyat'}`, itemsText(t.items), t.status === 'rejected' ? 'Karşılanamadı' : t.status === 'pending' ? 'Bekliyor' : t.received?.some((r) => r.qty !== r.sent) ? h('span', { class: 'bad' }, `Farklı geldi: ${t.received.filter((r) => r.qty !== r.sent).map((r) => `${r.name} ${qty(r.qty, r.unit)}`).join(', ')}`) : 'Tamam',
         t.direction === 'in' && t.status === 'pending' ? h('span', { class: 'row end' }, t.kind === 'shipment' ? h('button', { class: 'primary', onclick: receive(t) }, 'Teslim al') : [h('button', { onclick: guard(async () => { await api(`/transfers/${t.id}/reject`, {}); done(); }) }, 'Karşılanamaz'), h('button', { class: 'primary', onclick: transfer('shipment', t) }, 'Gönder')]) : null]), 'Henüz istek veya sevkiyat yok.')) : null;
     const made = active.filter((i) => recipeOf(i).length);
-    return [page('Stok ve maliyet', h('button', { onclick: () => scanDialog(active, depot, done), disabled: !active.length }, 'Barkodlu işlem'), h('button', { onclick: countAll, disabled: !active.length }, 'Toplu sayım'), h('button', { onclick: split }, 'Parçala'), h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
+    return [page('Stok ve maliyet', h('button', { onclick: () => scanDialog(active, depot, done), disabled: !active.length }, 'Barkodlu işlem'), h('button', { onclick: countAll, class: counts.due ? 'onay' : '', disabled: !active.length }, 'Toplu sayım'), h('button', { onclick: () => requestDialog(active, need, done), disabled: !active.length }, 'Satın alma iste'), h('button', { onclick: split }, 'Parçala'), h('button', { class: 'primary', onclick: () => editIngredient() }, 'Malzeme ekle')),
+      counts.due && active.length ? h('p', { class: 'bad', role: 'status' }, counts.counts.some((x) => x.complete) ? 'Dönemsel sayım zamanı geldi. Bütün malzemeleri “Toplu sayım” ile sayın.' : 'İlk tam sayım yapılmadı. Bütün malzemeleri “Toplu sayım” ile sayın.') : null,
+      requests.length ? requestsPanel(requests) : null,
       panel('Malzemeler', table([['Malzeme'], ['Stok', 1], ['Ortalama maliyet', 1], ['', 1]], active.map((i) => [i.name, h('span', { class: i.min_stock > 0 && i.stock <= i.min_stock ? 'bad' : '' }, qty(i.stock, i.unit)), unitCost(i),
         h('span', { class: 'row end' }, h('button', { 'aria-label': `${i.name} alış`, onclick: move(i, 'purchase') }, 'Alış'), h('button', { 'aria-label': `${i.name} fire`, onclick: move(i, 'waste') }, 'Fire'), h('button', { 'aria-label': `${i.name} sayım`, onclick: move(i, 'count') }, 'Sayım'), h('button', { 'aria-label': `${i.name} üretim reçetesi`, onclick: production(i) }, 'Üretim'), h('button', { 'aria-label': `${i.name} düzenle`, onclick: () => editIngredient(i) }, 'Düzenle'))]), 'Önce malzeme ekleyin, sonra ürünlere reçete yazın.')),
       need.length ? panel('Sipariş önerisi', table([['Malzeme'], ['Stok', 1], ['Hedef', 1], ['Sipariş', 1]], need.map((i) => [i.name, qty(i.stock, i.unit), qty(i.target_stock, i.unit), qty(i.target_stock - i.stock, i.unit)]))) : null,
       made.length ? panel('Üretilen yarı mamuller', table([['Ad'], ['Bir reçete', 1], ['Stok', 1], ['', 1]], made.map((i) => [i.name, qty(i.batch_qty, i.unit), qty(i.stock, i.unit), h('button', { class: 'primary', 'aria-label': `${i.name} üret`, onclick: produce(i) }, 'Üret')]))) : null,
+      active.length ? countsPanel(counts, done) : null,
       active.length ? depotPanel(active, depot, done) : null,
       transferPanel,
       active.length ? panel('Ürün maliyetleri', table([['Ürün'], ['Satış', 1], ['Maliyet', 1], ['Maliyet oranı', 1], ['', 1]], products.map((p) => {

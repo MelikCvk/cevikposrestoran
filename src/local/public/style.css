@@ -268,3 +268,5 @@ dialog form:not(.odeme-pencere, .hizli-odeme) > .actions:last-child { position: 
 .banknotlar { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; } .banknotlar p { grid-column: 1 / -1; margin: 0; } .alerjenler { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; } .adetler .porsiyon { font-weight: 700; }
 .bill .hediye { display: flex; justify-content: space-between; gap: 10px; width: 100%; background: #e6f4e8; border: 2px dashed #1f7a33; color: #16351d; font-weight: 700; } .bill .hediye span { font-weight: 400; }
 #incoming.planli { background: #fff; color: #14202c; border: 1px solid #c9d2db; } .ileri { display: block; margin: 4px 0; padding: 6px 12px; border-radius: 8px; background: #ffe08a; color: #3a2b00; }
+.ucuz { color: #1f7a33; }
+dialog:has(.genis) { width: min(980px, calc(100vw - 20px)); max-width: none; }

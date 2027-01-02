@@ -275,7 +275,7 @@ async function refreshStatus() {
     if (s.ready > lastReady && view !== 'kitchen') beep();
     lastReady = s.ready;
     $('#messages').hidden = !s.messages; $('#messages').textContent = `Mesaj: ${s.messages}`;
-    counts = { reservations: s.reservation_requests, stock: s.transfers, staff: can('staff') ? s.leaves + s.tasks : 0, mine: can('staff') ? 0 : s.tasks };
+    counts = { reservations: s.reservation_requests, stock: s.transfers, office: can('finance') ? s.purchase_requests : 0, staff: can('staff') ? s.leaves + s.tasks : 0, mine: can('staff') ? 0 : s.tasks };
     if (JSON.stringify(counts) !== badges) { badges = JSON.stringify(counts); drawNav(); if (view === 'home') refresh(); }
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
       lastCall = s.call.id;

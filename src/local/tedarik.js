@@ -1,8 +1,9 @@
 // Tedarikçi, alış faturası, gider, üretim ve toplu sayım.
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
-import { MAX_KURUS, uuid, optUuid, int, text, audit, dayParam } from './lib.js';
+import { MAX_KURUS, uuid, optUuid, int, text, audit, dayParam, getSettings } from './lib.js';
 import { need } from './auth.js';
 import { moveStock, depotQty, num } from './stock.js';
+import { assertOpenDay, receiveOrder, saveCount } from './satinalma.js';
 
 const METHODS = ['cash', 'card', 'bank'];
 const method = (v) => { if (!METHODS.includes(v)) throw new HttpError(400, 'Geçersiz ödeme türü'); return v; };
@@ -22,7 +23,7 @@ export function mountSupply(app, db) {
       db.query(`select p.id, p.kind, p.invoice_no, p.day::text, p.total, p.lines, p.note, s.name supplier from purchases p join suppliers s on s.id = p.supplier_id where p.day between $1 and $2 order by p.day desc, p.created_at desc limit 200`, [from, to]),
       db.query(`select id, category, amount, day::text, method, note from expenses where day between $1 and $2 order by day desc, created_at desc limit 500`, [from, to]),
       db.query('select id, name, unit from ingredients where active order by name'), db.query('select id, name from depots where active order by name')]);
-    res.json({ from, to, depots: depots.rows, suppliers: suppliers.rows, purchases: purchases.rows, expenses: expenses.rows, ingredients: ingredients.rows });
+    res.json({ from, to, closed_until: (await getSettings(db)).closed_until ?? null, depots: depots.rows, suppliers: suppliers.rows, purchases: purchases.rows, expenses: expenses.rows, ingredients: ingredients.rows });
   });
   const supplier = (b = {}) => [text(b.name, 80, 'tedarikçi adı'), text(b.phone, 30, 'telefon', false), text(b.tax_no, 20, 'vergi no', false), text(b.note, 300, 'not', false), b.active !== false];
   const taken = (e) => { throw e.code === '23505' ? new HttpError(409, 'Bu adla tedarikçi var') : e; };
@@ -46,7 +47,7 @@ export function mountSupply(app, db) {
     const id = uuid(req.params.id); const amount = int(req.body?.amount, 1, MAX_KURUS * 10, 'tutar'); const how = method(req.body.method); const note = text(req.body.note, 200, 'not', false);
     const day = await dayParam(db, req.body.day);
     await withTx(db, async (c) => {
-      const s = await lockSupplier(c, id);
+      await assertOpenDay(c, day); const s = await lockSupplier(c, id);
       await takeCash(c, how, amount, `Tedarikçi: ${s.name}`, req.user.id);
       await c.query('insert into supplier_ledger(supplier_id, amount, day, method, note, user_id) values ($1, $2, $3, $4, $5, $6)', [id, -amount, day, how, note || 'Ödeme', req.user.id]);
       await audit(c, req, 'supplier_payment', null, { name: s.name, amount, method: how });
@@ -63,7 +64,7 @@ export function mountSupply(app, db) {
     const total = lines.reduce((a, l) => a + l.total, 0); const paid = int(b.paid ?? 0, 0, total, 'ödenen'); const how = paid ? method(b.method) : null;
     const no = text(b.invoice_no, 40, 'fatura no', false); const day = await dayParam(db, b.day); const note = text(b.note, 300, 'not', false); const depot = optUuid(b.depot_id);
     res.status(201).json(await withTx(db, async (c) => {
-      const s = await lockSupplier(c, id);
+      await assertOpenDay(c, day); const s = await lockSupplier(c, id);
       if (no && (await c.query('select 1 from purchases where supplier_id = $1 and invoice_no = $2 and kind = $3', [id, no, kind])).rowCount) throw new HttpError(409, 'Bu fatura zaten girilmiş');
       if (depot && !(await c.query('select 1 from depots where id = $1 and active for share', [depot])).rowCount) throw new HttpError(404, 'Depo bulunamadı');
       const named = [];
@@ -77,6 +78,7 @@ export function mountSupply(app, db) {
         await takeCash(c, how, paid, `Tedarikçi: ${s.name}`, req.user.id);
         await c.query(`insert into supplier_ledger(supplier_id, amount, day, method, purchase_id, note, user_id) values ($1, $2, $3, $4, $5, 'Ödeme', $6)`, [id, -paid, day, how, p.id, req.user.id]);
       }
+      if (b.order_id && kind === 'purchase') await receiveOrder(c, uuid(b.order_id), id, p.id);
       await audit(c, req, `purchase_${kind}`, null, { name: s.name, amount: total, reason: no });
       return p;
     }));
@@ -85,7 +87,7 @@ export function mountSupply(app, db) {
   app.post('/api/expenses', need('finance'), async (req, res) => {
     const b = req.body ?? {}; const f = [text(b.category, 40, 'gider türü'), int(b.amount, 1, MAX_KURUS * 10, 'tutar'), await dayParam(db, b.day), method(b.method), text(b.note, 200, 'not', false)];
     await withTx(db, async (c) => {
-      await takeCash(c, f[3], f[1], `Gider: ${f[0]}${f[4] ? `, ${f[4]}` : ''}`, req.user.id);
+      await assertOpenDay(c, f[2]); await takeCash(c, f[3], f[1], `Gider: ${f[0]}${f[4] ? `, ${f[4]}` : ''}`, req.user.id);
       await c.query('insert into expenses(category, amount, day, method, note, user_id) values ($1, $2, $3, $4, $5, $6)', [...f, req.user.id]);
       await audit(c, req, 'expense', null, { amount: f[1], method: f[3], reason: f[0] });
     });
@@ -94,8 +96,8 @@ export function mountSupply(app, db) {
   // Yanlış girilen gider silinir; nakitse para kasaya geri yazılır.
   app.delete('/api/expenses/:id', need('finance'), async (req, res) => {
     await withTx(db, async (c) => {
-      const e = (await c.query('delete from expenses where id = $1 returning *', [uuid(req.params.id)])).rows[0];
-      if (!e) throw new HttpError(404, 'Gider bulunamadı');
+      const e = (await c.query('delete from expenses where id = $1 returning *, day::text as day_text', [uuid(req.params.id)])).rows[0];
+      if (!e) throw new HttpError(404, 'Gider bulunamadı'); await assertOpenDay(c, e.day_text);
       if (e.method === 'cash') {
         const s = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
         if (!s) throw new HttpError(409, 'Nakit gideri silmek için kasa açık olmalı');
@@ -169,14 +171,15 @@ export function mountSupply(app, db) {
     if (!Array.isArray(req.body?.items) || !req.body.items.length || req.body.items.length > 2000) throw new HttpError(400, 'Sayım listesi boş');
     const items = req.body.items.map((i) => ({ id: uuid(i?.ingredient_id), qty: num(i.qty, 0, 'miktar') })).sort((a, b) => (a.id < b.id ? -1 : 1));
     res.status(201).json(await withTx(db, async (c) => {
-      let diff = 0; let changed = 0;
+      let diff = 0; let changed = 0; const saved = [];
       for (const i of items) {
-        if (!(await c.query('select 1 from ingredients where id = $1 for update', [i.id])).rowCount) throw new HttpError(404, 'Malzeme bulunamadı');
+        const x = (await c.query('select name, unit, avg_cost::float8 cost from ingredients where id = $1 for update', [i.id])).rows[0]; if (!x) throw new HttpError(404, 'Malzeme bulunamadı');
         const old = { stock: await depotQty(c, i.id) }; // ana depo sayılır
-        if (Math.abs(i.qty - old.stock) < 0.0005) continue;
+        saved.push({ id: i.id, ...x, expected: old.stock, counted: i.qty }); if (Math.abs(i.qty - old.stock) < 0.0005) continue;
         const r = await moveStock(c, i.id, { kind: 'count', qty: i.qty - old.stock, note: 'Toplu sayım', user: req.user.id });
         diff += (i.qty - old.stock) * r.cost; changed++;
       }
+      await saveCount(c, saved, Math.round(diff), req.user.id);
       await audit(c, req, 'stock_count', null, { name: `${items.length} malzeme`, amount: Math.round(diff) });
       return { changed, diff: Math.round(diff) };
     }));

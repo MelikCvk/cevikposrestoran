@@ -1,4 +1,5 @@
 import { h, tl, plain, parseTl, needTl, toast, guard, dialog, formDialog, field, select, check, api } from './core.js';
+import { ordersPanel, periodDialog } from './satinalma.js';
 
 const input = (value = '', props = {}) => h('input', { value, autocomplete: 'off', ...props });
 const cell = (label, value, cls) => h('div', {}, h('span', { class: 'muted' }, label), h('b', { class: `num ${cls ?? ''}` }, value));
@@ -37,10 +38,10 @@ let range = null;
 export const office = {
   load: async () => {
     const t = today(); range ??= { from: `${t.slice(0, 8)}01`, to: t }; const q = `?from=${range.from}&to=${range.to}`;
-    const [data, profit] = await Promise.all([api(`/finance${q}`), api(`/reports/profit${q}`).catch(() => null)]);
-    return { ...data, profit };
+    const [data, profit, orders] = await Promise.all([api(`/finance${q}`), api(`/reports/profit${q}`).catch(() => null), api('/purchase-orders/manage')]);
+    return { ...data, profit, orders };
   },
-  render({ from, to, depots, suppliers, purchases, expenses, ingredients, profit }, ui) {
+  render({ from, to, depots, suppliers, purchases, expenses, ingredients, profit, orders, closed_until: closed }, ui) {
     const active = suppliers.filter((s) => s.active); const done = () => ui.reload();
     const editSupplier = (s) => {
       const name = input(s?.name, { required: true, maxlength: 80 }); const phone = input(s?.phone, { maxlength: 30, type: 'tel' }); const tax = input(s?.tax_no, { maxlength: 20 }); const note = input(s?.note, { maxlength: 300 });
@@ -49,14 +50,15 @@ export const office = {
         await api(s ? `/suppliers/${s.id}` : '/suppliers', { name: name.value, phone: phone.value, tax_no: tax.value, note: note.value, active: on.value, opening: s ? undefined : needTl(opening) }, s ? 'PUT' : 'POST'); done();
       });
     };
-    const purchase = (kind = 'purchase') => () => {
+    // order: onaylı satın alma isteği; malzeme ve fiyatlar hazır gelir, gelen miktar düzeltilebilir.
+    const purchase = (kind = 'purchase', order = null) => () => {
       if (!active.length) return toast('Önce tedarikçi ekleyin'); if (!ingredients.length) return toast('Önce Stok ekranında malzeme ekleyin');
-      const back = kind === 'return'; const s = select(active.map((x) => [x.id, x.name])); const no = input('', { maxlength: 40 }); const day = dateInput(); const depot = select([['', 'Ana depo'], ...depots.map((d) => [d.id, d.name])], ''); const list = lines(ingredients, [], 'Tutar (TL)');
-      const paid = input('0', { inputmode: 'decimal' }); const method = methods(); const sum = h('b', { class: 'num' }, tl(0));
+      const back = kind === 'return'; const s = select(active.map((x) => [x.id, x.name]), order?.supplier_id); s.disabled = !!order; const no = input('', { maxlength: 40 }); const day = dateInput(); const depot = select([['', 'Ana depo'], ...depots.map((d) => [d.id, d.name])], ''); const list = lines(ingredients, order ? order.items.filter((i) => order.prices[i.id] != null).map((i) => [i.id, i.qty, plain(order.prices[i.id])]) : [], 'Tutar (TL)');
+      const paid = input('0', { inputmode: 'decimal' }); const method = methods(); const sum = h('b', { class: 'num' }, tl(order?.total ?? 0));
       list.box.addEventListener('input', () => { sum.textContent = tl([...list.box.children].reduce((a, r) => a + (parseTl(r.children[2].value) ?? 0), 0)); });
-      formDialog(back ? 'Tedarikçiye iade' : 'Alış faturası', [field('Tedarikçi', s), field('Fatura no', no), field('Tarih', day), depots.length ? field('Depo', depot) : null, h('p', { class: 'muted' }, 'Miktarı 10 kg, 5 lt veya 24 adet gibi yazabilirsiniz. Tutar o satırın toplamıdır.'), list.el, h('div', { class: 'spread' }, 'Toplam', sum),
+      formDialog(back ? 'Tedarikçiye iade' : order ? `${order.supplier}: gelen mal` : 'Alış faturası', [field('Tedarikçi', s), field('Fatura no', no), field('Tarih', day), depots.length ? field('Depo', depot) : null, h('p', { class: 'muted' }, 'Miktarı 10 kg, 5 lt veya 24 adet gibi yazabilirsiniz. Tutar o satırın toplamıdır.'), list.el, h('div', { class: 'spread' }, 'Toplam', sum),
         back ? null : [field('Şimdi ödenen (TL)', paid), field('Ödeme', method)]], async () => {
-        await api('/purchases', { supplier_id: s.value, depot_id: depot.value || null, kind, invoice_no: no.value, day: day.value, lines: list.read().map(({ extra, ...l }) => ({ ...l, total: needTl(extra) })), paid: back ? 0 : needTl(paid, 'Ödenen'), method: method.value });
+        await api('/purchases', { order_id: order?.id, supplier_id: s.value, depot_id: depot.value || null, kind, invoice_no: no.value, day: day.value, lines: list.read().map(({ extra, ...l }) => ({ ...l, total: needTl(extra) })), paid: back ? 0 : needTl(paid, 'Ödenen'), method: method.value });
         toast(back ? 'İade kaydedildi, stoktan düşüldü' : 'Fatura kaydedildi, stok güncellendi'); done();
       });
     };
@@ -70,7 +72,9 @@ export const office = {
     const show = (p) => dialog('Fatura', (close) => h('div', { class: 'stack' }, h('h2', {}, `${p.supplier} ${p.invoice_no}`), table([['Malzeme'], ['Miktar', 1], ['Tutar', 1]], p.lines.map((l) => [l.name, qty(l.qty, l.unit), tl(l.total)])), h('button', { class: 'quiet', onclick: close }, 'Kapat')));
     const f = dateInput(from); const t = dateInput(to); for (const x of [f, t]) { x.classList.add('auto'); x.addEventListener('change', () => { if (f.value && t.value) { range = { from: f.value, to: t.value }; done(); } }); } f.setAttribute('aria-label', 'Başlangıç'); t.setAttribute('aria-label', 'Bitiş');
     const p = profit;
-    return [h('div', { class: 'spread head' }, h('h1', {}, 'Alış ve gider'), h('div', { class: 'row wrap' }, f, t, h('button', { class: 'primary', onclick: purchase() }, 'Alış faturası gir'), h('button', { onclick: expense }, 'Gider ekle'))),
+    return [h('div', { class: 'spread head' }, h('h1', {}, 'Alış ve gider'), h('div', { class: 'row wrap' }, f, t, h('button', { class: 'primary', onclick: purchase() }, 'Alış faturası gir'), h('button', { onclick: expense }, 'Gider ekle'), h('button', { onclick: () => periodDialog(closed, done) }, 'Dönemi kapat'))),
+      closed ? h('p', { class: 'muted' }, `${new Date(`${closed}T12:00:00`).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })} ve öncesi kapalı; o günlere kayıt girilmez.`) : null,
+      orders.length ? ordersPanel(orders, active, (o) => purchase('purchase', o)(), done) : null,
       p ? h('section', { class: 'panel' }, h('h2', {}, 'Kâr zarar özeti'), h('div', { class: 'stats' }, cell('Satış (KDV hariç)', tl(p.sales)), cell('Malzeme', tl(p.food)), cell('Fire ve sayım farkı', tl(p.loss)), cell('Giderler', tl(p.expenses.reduce((a, e) => a + e.total, 0))), cell('Personel ödemesi', tl(p.staff)), cell(p.profit < 0 ? 'Zarar' : 'Kalan', tl(Math.abs(p.profit)), p.profit < 0 ? 'bad' : '')),
         h('p', { class: 'muted' }, 'İşletme takibi içindir, muhasebe kaydı değildir. Malzeme tutarı, reçetesi yazılan ürünlerden hesaplanır.')) : null,
       h('section', { class: 'panel scroll' }, head('Tedarikçiler', h('button', { onclick: purchase('return') }, 'İade gir'), h('button', { onclick: () => editSupplier() }, 'Tedarikçi ekle')), table([['Ad'], ['Telefon'], ['Borcunuz', 1], ['', 1]], suppliers.map((s) => [s.name + (s.active ? '' : ' (kapalı)'), s.phone || '–', s.balance < 0 ? `${tl(-s.balance)} alacak` : tl(s.balance),
