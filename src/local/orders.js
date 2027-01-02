@@ -215,7 +215,7 @@ async function markItem(c, item, qty, status, reason) {
   return c.query(
     `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, status, void_reason, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by, deal_id, deal_price)
      select order_id, product_id, product_name, unit_price, vat_rate, $2, note, options, $3, $4, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by, deal_id, deal_price
-     from order_items where id = $1`, [item.id, qty, status, reason || null]);
+     from order_items where id = $1 returning id`, [item.id, qty, status, reason || null]);
 }
 
 // Kasa açıksa kaydını kilitler: ödeme işlenirken kasa kapanamaz.
@@ -631,7 +631,8 @@ export function mountOrders(app, db) {
       await assertTaxed(c, ...locked.map((o) => o.id));
       if (source.table_id === target) throw new HttpError(400, 'Adisyon zaten bu masada');
       const name = `${table.area} ${table.name}`;
-      const detail = { from: source.table_name, to: name, ...(why && { reason: why }) };
+      const moved = (await c.query(`select string_agg(qty || ' × ' || product_name, ', ' order by created_at) x from order_items where order_id = $1 and status in ('active', 'comp')`, [id])).rows[0].x ?? '';
+      const detail = { from: source.table_name, to: name, items: moved.slice(0, 500), ...(why && { reason: why }) };
       // Paket oranıyla yazılan ürün masaya geçince masa oranına döner; ödeme alındıysa kesilen fişle uyuşsun diye dokunulmaz.
       await c.query(`update order_items i set vat_rate = p.vat_rate from products p where i.order_id = $1 and p.id = i.product_id and p.takeaway_vat_rate is not null and i.vat_rate = p.takeaway_vat_rate and not exists (select 1 from payments where order_id = $1)`, [id]);
       if (!other) {
@@ -648,6 +649,40 @@ export function mountOrders(app, db) {
       await closeOrder(c, source, 'merged', who.user);
       await audit(c, who, 'table_merge', other.id, detail);
       return orderView(c, other.id);
+    }));
+  });
+
+  // Seçilen ürünleri başka masaya taşır; masa boşsa orada adisyon açılır.
+  app.post('/api/orders/:id/move-items', async (req, res) => {
+    const id = uuid(req.params.id); const target = uuid(req.body?.table_id); const list = req.body.items;
+    if (!Array.isArray(list) || !list.length || list.length > 200) throw new HttpError(400, 'Taşınacak ürünü seçin');
+    const want = new Map(list.map((x) => [uuid(x?.id), int(x.qty, 1, 999, 'adet')]));
+    const who = await authorize(db, req, 'table_move');
+    res.json(await withTx(db, async (c) => {
+      const table = (await c.query('select * from dining_tables where id = $1 and active for update', [target])).rows[0]; if (!table) throw new HttpError(404, 'Masa bulunamadı');
+      const locked = (await c.query(`select *, order_no::int from orders where status = 'open' and (id = $1 or table_id = $2) order by id for update`, [id, target])).rows;
+      const source = locked.find((o) => o.id === id); let other = locked.find((o) => o.id !== id); if (!source) throw new HttpError(409, 'Bu adisyon kapatılmış');
+      if (source.table_id === target) throw new HttpError(400, 'Ürünler zaten bu masada');
+      for (const o of locked) await assertNoFiscalJob(c, o.id);
+      await assertTaxed(c, ...locked.map((o) => o.id));
+      if (source.discount_kind) throw new HttpError(409, 'Ürün taşımadan önce bu adisyonun indirimini kaldırın');
+      const rows = (await c.query(`select * from order_items where order_id = $1 and status in ('active', 'comp') order by created_at, id for update`, [id])).rows; const picked = rows.filter((r) => want.has(r.id));
+      if (picked.length !== want.size || picked.some((r) => want.get(r.id) > r.qty)) throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
+      if (rows.every((r) => want.get(r.id) === r.qty)) throw new HttpError(409, 'Bütün ürünler seçildi. Masanın tamamını taşıyın');
+      const name = `${table.area} ${table.name}`;
+      other ??= (await c.query('insert into orders(table_id, table_name, opened_by) values ($1, $2, $3) returning id, table_name', [target, name, who.user.id])).rows[0];
+      for (const r of picked) {
+        const qty = want.get(r.id);
+        if (qty === r.qty) await c.query('update order_items set order_id = $2 where id = $1', [r.id, other.id]);
+        else { const part = (await markItem(c, r, qty, r.status, r.void_reason)).rows[0].id; await c.query('update order_items set order_id = $2 where id = $1', [part, other.id]); }
+      }
+      // Paket oranıyla yazılan ürün masaya geçince masa oranına döner.
+      if (source.type !== 'table') await c.query(`update order_items i set vat_rate = p.vat_rate from products p where i.order_id = $1 and p.id = i.product_id and p.takeaway_vat_rate is not null and i.vat_rate = p.takeaway_vat_rate and not exists (select 1 from payments where order_id = $1)`, [other.id]);
+      await applyDeals(c, id); await applyDeals(c, other.id); await assertNotBelowPaid(c, id);
+      const detail = { from: source.table_name, to: name, items: picked.map((r) => `${want.get(r.id)} × ${r.product_name}`).join(', ').slice(0, 500) };
+      await audit(c, who, 'item_move', id, detail); await audit(c, who, 'item_move', other.id, { ...detail, copy: true }); // iki masanın geçmişinde de görünür, genel listede bir kez
+      await settle(c, source, who.user);
+      return orderView(c, id);
     }));
   });
 

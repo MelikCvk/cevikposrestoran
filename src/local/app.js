@@ -25,6 +25,7 @@ import { mountLoyalty } from './sadakat.js';
 import { mountSupply } from './tedarik.js';
 import { mountStaffMeals } from './personel-yemegi.js';
 import { mountExempt } from './istisna.js';
+import { watchChanges, mountLog } from './gunluk.js';
 import { mountBank, CHEQUES_DUE } from './banka.js';
 import { mountPurchasing } from './satinalma.js';
 import { mountStaff } from './personel.js';
@@ -48,6 +49,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   const video = mountVideo(app);
   mountDisplay(app, db);
   mountAuth(app, db); // bu satırdan sonraki her uç giriş ister
+  watchChanges(app, db);
   mountLicense(app, db, license);
   mountDevices(app, db);
   mountOrders(app, db);
@@ -73,6 +75,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountDepots(app, db);
   mountCentralLink(app, db);
   mountReports(app, db);
+  mountLog(app, db);
   mountExtras(app, db);
   mountLeaves(app, db);
   mountClock(app, db);

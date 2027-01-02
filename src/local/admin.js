@@ -1,3 +1,4 @@
+import { settingChanges, roleChanges } from './gunluk.js';
 import { CLOSABLE } from './public/moduller.js';
 import { parseImage } from '../shared/image.js';
 import { isAbsolute } from 'node:path';
@@ -133,7 +134,8 @@ export function mountAdmin(app, db) {
     const hash = b.pin || !id ? await hashPin(b.pin) : null;
     return withTx(db, async (c) => {
       await c.query('select pg_advisory_xact_lock(727402)');
-      mustExist(await c.query('select id from roles where id = $1', [roleId]), 'Rol');
+      const role = mustExist(await c.query('select id, name from roles where id = $1', [roleId]), 'Rol');
+      const old = id ? (await c.query('select u.name, u.active, r.name role from users u join roles r on r.id = u.role_id where u.id = $1', [id])).rows[0] : null;
       const user = id
         ? mustExist(await c.query('update users set name = $2, role_id = $3, active = $4, is_courier = $5 where id = $1 returning id', [id, name, roleId, active, courier]), 'Personel')
         : (await c.query('insert into users(name, role_id, active, is_courier) values ($1, $2, $3, $4) returning id', [name, roleId, active, courier])).rows[0];
@@ -146,7 +148,7 @@ export function mountAdmin(app, db) {
       }
       // PIN değişen veya pasifleşen kişinin açık oturumları kapanır (kendi oturumu hariç).
       if (id !== req.user.id && (hash || !active)) await c.query('delete from sessions where user_id = $1', [user.id]);
-      await audit(c, req, 'staff_save', null, { name, active, pin_changed: !!hash });
+      await audit(c, req, 'staff_save', null, { name, active, pin_changed: !!hash, changes: old ? [old.name !== name && `Ad: ${old.name} → ${name}`, old.role !== role.name && `Rol: ${old.role} → ${role.name}`, old.active !== active && (active ? 'Girişi açıldı' : 'Girişi kapatıldı'), hash && 'PIN değişti'].filter(Boolean).join(', ') || 'Değişiklik yok' : `Yeni kullanıcı, ${role.name}` });
       return user;
     }).catch(uniqueName('Bu isimde aktif bir personel var'));
   };
@@ -163,12 +165,12 @@ export function mountAdmin(app, db) {
       permissions[key] = v;
     }
     return withTx(db, async (c) => {
-      const f = [name, JSON.stringify(permissions), limit];
+      const f = [name, JSON.stringify(permissions), limit]; const old = id ? (await c.query('select name, permissions, discount_limit from roles where id = $1 for update', [id])).rows[0] : null;
       const r = id
         ? await c.query('update roles set name = $1, permissions = $2, discount_limit = $3 where id = $4 and not is_owner returning id', [...f, id])
         : await c.query('insert into roles(name, permissions, discount_limit) values ($1, $2, $3) returning id', f);
       if (!r.rows[0]) throw new HttpError(409, 'İşletme sahibi rolü değiştirilemez');
-      await audit(c, req, 'role_save', null, { name, permissions, discount_limit: limit });
+      await audit(c, req, 'role_save', null, { name, permissions, discount_limit: limit, changes: old ? roleChanges(old, { name, permissions, discount_limit: limit }) : 'Yeni rol' });
       return r.rows[0];
     }).catch(uniqueName('Bu isimde bir rol var'));
   };
@@ -230,7 +232,7 @@ export function mountAdmin(app, db) {
         await c.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [key, JSON.stringify(next[key])]);
       }
       if (next.crm_central && !old.crm_central) await c.query('update orders set id = id where customer_id is not null'); // kapalıyken müşterisiz giden adisyonlar yeniden gider
-      await audit(c, req, 'settings_save', null, next);
+      await audit(c, req, 'settings_save', null, { changes: settingChanges(old, next) });
     });
     res.json(next);
   });

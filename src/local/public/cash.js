@@ -1,3 +1,4 @@
+import { actionOf, describe } from './islemler.js';
 import { h, tl, plain, parseTl, clock, needTl, toast, guard, dialog, formDialog, field, select, api, can, state } from './core.js';
 import { paymentsDialog } from './orders.js';
 import { fiscalOn, fiscalPanel, sendReceipt } from './fiscal.js';
@@ -78,24 +79,6 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
   ].filter(Boolean);
 }
 
-const ACTIONS = { depot_move: 'Depodan depoya taşıma', payslip: 'Bordro', payslip_delete: 'Bordro silme', payroll_params: 'Bordro oranları',
-  setup: 'İlk kurulum', office_open: 'Arka ofise giriş', item_void: 'Ürün iptali', item_comp: 'İkram', staff_meal: 'Personel yemeği', vat_exempt: 'KDV istisnası', target_bonus: 'Hedef ödülü', discount: 'İndirim', table_move: 'Masa taşıma', table_merge: 'Masa birleştirme',
-  refund: 'Ödeme iadesi', payment_method: 'Ödeme türü düzeltme', shift_open: 'Kasa açılışı', shift_close: 'Kasa kapanışı', drawer_open: 'Çekmece açma', cash_in: 'Kasaya giriş', cash_out: 'Kasadan çıkış',
-  item_price: 'Adisyonda fiyat değişikliği', waiter_change: 'Garson değişikliği', leave_decision: 'İzin kararı', voucher: 'Kupon', voucher_create: 'Kupon oluşturma', card_load: 'Kart yükleme', card_import: 'Toplu kart yükleme', supplier_payment: 'Tedarikçi ödemesi', purchase_purchase: 'Alış faturası', purchase_return: 'Alış iadesi', expense: 'Gider', expense_delete: 'Gider silme', production: 'Üretim', split: 'Parçalama', transfer_request: 'Şubeden istek', transfer_shipment: 'Şubeye sevkiyat', transfer_receive: 'Sevkiyat kabulü', staff_terms: 'Ücret tanımı', staff_payment: 'Personel ödemesi',
-  price_change: 'Fiyat değişikliği', staff_save: 'Personel kaydı', role_save: 'Rol kaydı', settings_save: 'Ayar değişikliği', account_charge: 'Veresiye', account_collect: 'Veresiye tahsilatı', credit_limit: 'Veresiye sınırı',
-  bank_account: 'Banka hesabı', bank_move: 'Banka hareketi', bank_move_delete: 'Banka hareketi silindi', cheque_given: 'Çek/senet verildi', cheque_received: 'Çek/senet alındı', cheque_paid: 'Çek/senet ödendi', cheque_endorse: 'Çek/senet cirosu', cheque_bounce: 'Karşılıksız çek/senet', cheque_cancel: 'Çek/senet geri alındı', cheque_undo: 'Çek/senet işlemi geri alındı',
-  purchase_approve: 'Satın alma onayı', purchase_reject: 'Satın alma reddi', period_close: 'Dönem kapanışı', incoming_plan: 'İleri saatli sipariş onayı', fiscal_no: 'Yazarkasa fişi', invoice: 'Fatura', invoice_cancel: 'Fatura iptali', courier_call: 'Kurye çağırma', courier_cancel: 'Kurye iptali', fiscal_bypass: 'Yazarkasasız tahsilat', fiscal_cancel: 'Yazarkasa işleminden vazgeçme', fiscal_resolve: 'Karşılıksız fiş incelemesi', customer_erase: 'Müşteri silme', deposit: 'Kapora', deposit_refund: 'Kapora iadesi', event_order: 'Etkinlik adisyonu', backup_restore: 'Yedeğe dönüş', stock_waste: 'Fire', stock_count: 'Stok sayımı', incoming_reject: 'Sipariş reddi', incoming_missing: 'Siparişten çıkarılan ürün',
-};
-function describe({ action, detail: d }) {
-  if (action === 'credit_limit') return `${tl(d.from)} → ${tl(d.to)}`;
-  if (action === 'item_price') return `${d.table}, ${d.product}: ${tl(d.from)} → ${tl(d.to)}, ${d.reason}`;
-  if (action === 'waiter_change') return `${d.table} → ${d.to}`;
-  if (action === 'staff_payment') return '';
-  if (action === 'price_change') return `${d.product}: ${tl(d.from)} → ${tl(d.to)}`;
-  if (action.startsWith('table_')) return `${d.from} → ${d.to}`;
-  if (action === 'shift_close') return `Fark ${tl(d.amount)}${d.card_difference != null ? `, kart farkı ${tl(d.card_difference)}` : ''}${d.reason ? `, ${d.reason}` : ''}`;
-  return [d.table, d.product && `${d.qty} × ${d.product}`, d.amount != null && tl(d.amount), d.reason, d.name].filter(Boolean).join(', ');
-}
 const list = (title, head, rows, empty) => h('section', { class: 'panel scroll' }, h('h2', {}, title), rows.length
   ? h('table', {}, h('tr', {}, head.map(([t, n]) => h('th', { class: n && 'num' }, t))), rows.map((r) => h('tr', {}, r.map((v, i) => h('td', { class: head[i][1] && 'num' }, v)))))
   : h('p', { class: 'muted' }, empty));
@@ -124,5 +107,5 @@ export async function loadReport(main, isCurrent, day = '') {
     list('KDV dökümü (bilgi amaçlı)', [['Oran'], ['KDV dahil satış', 1], ['KDV', 1]], r.vat.map((v) => [`%${v.rate}`, tl(v.gross), tl(v.vat)]), 'Bu gün satış yok.'),
     list('Kasalar', [['Açan'], ['Kapatan'], ['Olması gereken', 1], ['Sayılan', 1], ['Fark', 1], ['Kart farkı', 1]], r.shifts.map((s) => [`${s.opened_by} ${clock(s.opened_at)}`,
       s.closed_at ? `${s.closed_by} ${clock(s.closed_at)}` : 'Açık', ...(s.closed_at ? [tl(s.expected_cash), tl(s.counted_cash), tl(s.counted_cash - s.expected_cash), s.counted_card == null ? 'Sayılmadı' : tl(s.counted_card - s.expected_card)] : ['–', '–', '–', '–'])]), 'Bu gün kasa açılmadı.'),
-    list('İşlem kaydı', [['Saat'], ['Personel'], ['Onaylayan'], ['İşlem'], ['Ayrıntı']], r.log.map((l) => [clock(l.at), l.user_name, l.approver_name ?? '–', ACTIONS[l.action] ?? l.action, describe(l)]), 'Kayıt yok.'));
+    list('İşlem kaydı', [['Saat'], ['Personel'], ['Onaylayan'], ['İşlem'], ['Ayrıntı']], r.log.map((l) => [clock(l.at), l.user_name, l.approver_name ?? '–', actionOf(l.action)[1], describe(l)]), 'Kayıt yok.'));
 }

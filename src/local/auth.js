@@ -39,6 +39,9 @@ export const levelOf = (user, key) => (user.is_owner ? 'allow' : user.permission
 const USER_SQL = `select u.id, u.name, r.name role, r.is_owner, r.permissions, r.discount_limit
   from users u join roles r on r.id = u.role_id`;
 
+// Giriş ve çıkışlar işlem günlüğüne düşer. Kayıt yazılamasa da giriş engellenmez.
+const named = async (db, id) => (await db.query('select id, name from users where id = $1', [id])).rows[0];
+const note = (db, x) => import('./gunluk.js').then((g) => g.writeLog(db, { area: 'Giriş', ...x })).catch((e) => console.error('Giriş kaydı yazılamadı:', e.message));
 // Deneme hakkı PIN kontrolünden ÖNCE düşülür: paralel isteklerle sınır aşılamaz.
 async function verifyPin(db, userId, pin) {
   const { rows } = await db.query(
@@ -51,7 +54,7 @@ async function verifyPin(db, userId, pin) {
     throw known.rowCount ? new HttpError(429, 'Çok fazla hatalı deneme. 1 dakika bekleyin.') : new HttpError(403, 'Personel bulunamadı');
   }
   const [salt, hash] = rows[0].pin_hash.split(':').map((h) => Buffer.from(h, 'hex'));
-  if (typeof pin !== 'string' || pin.length > 8 || !timingSafeEqual(await scrypt(pin, salt, 32), hash)) throw new HttpError(403, 'PIN hatalı');
+  if (typeof pin !== 'string' || pin.length > 8 || !timingSafeEqual(await scrypt(pin, salt, 32), hash)) { await note(db, { user: await named(db, userId), title: 'Hatalı PIN' }); throw new HttpError(403, 'PIN hatalı'); }
   await db.query('update user_credentials set failed_count = 0, locked_until = null where user_id = $1', [userId]);
   return (await db.query(`${USER_SQL} where u.id = $1`, [userId])).rows[0];
 }
@@ -112,7 +115,7 @@ async function startSession(db, req, res, user, office = false) {
   await db.query(`insert into sessions(token_hash, user_id, expires_at, device_id, office_user_id, office_until) values ($1, $2, now() + make_interval(hours => $3), $4, $5, now() + interval '${OFFICE_MIN} minutes')`,
     [sha(token), user.id, SESSION_HOURS, device.id, office ? user.id : null]);
   res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 3600_000 }); device.cookie?.();
-  const kind = (await db.query('select kind from devices where id = $1', [device.id])).rows[0].kind;
+  const { kind, name: machine } = (await db.query('select kind, name from devices where id = $1', [device.id])).rows[0]; await note(db, { user, title: office ? 'Yönetime giriş' : 'Giriş yapıldı', device: machine });
   res.json({ user: publicUser({ ...user, device_kind: kind }) });
 }
 
@@ -150,7 +153,7 @@ export function mountAuth(app, db) {
   });
   app.post('/api/logout', async (req, res) => {
     const token = tokenOf(req);
-    if (token) await db.query('delete from sessions where token_hash = $1', [sha(token)]);
+    const gone = token && (await db.query('delete from sessions where token_hash = $1 returning user_id', [sha(token)])).rows[0]; if (gone) await note(db, { user: await named(db, gone.user_id), title: 'Çıkış yapıldı' });
     res.clearCookie(COOKIE, cookieOptions).json({ ok: true });
   });
 

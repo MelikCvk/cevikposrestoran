@@ -5,6 +5,7 @@ import { printLoop } from './printing.js';
 import { priceLoop } from './fiyat.js';
 import { plannedLoop } from './ileri.js';
 import { backupLoop } from './system.js';
+import { purgeLog } from './gunluk.js';
 import { createFiscal } from './okc/index.js';
 import { createInvoices } from './efatura/index.js';
 import { createCourier } from './kurye/index.js';
@@ -22,6 +23,7 @@ createLocalApp(db, { fiscal, invoices, courier, caller, qrmenu }).listen(port, h
 });
 // Güncelleme denemesinde yalnızca sağlık kontrolü yapılır.
 if (!process.env.POS_PROBE) {
+  setInterval(() => purgeLog(db).catch((e) => console.error('Eski işlem kayıtları silinemedi:', e.message)), 24 * 3600_000).unref();
   printLoop(db);
   backupLoop(db);
   priceLoop(db); plannedLoop(db);

@@ -12,6 +12,7 @@ export const MODULES = [
   { key: 'tables', label: 'Salon', text: 'Masalar, bölümler ve garson tabletleri.', tone: 'turuncu', icon: 'tables', views: ['layout'], core: true },
   { key: 'online', label: 'QR ve Online', text: 'QR menü, web sipariş ve kiosk.', tone: 'mavi', icon: 'link', views: ['online'], core: true },
   { key: 'reports', label: 'Raporlar', text: 'Tarih aralığına göre satışlar.', tone: 'mavi', icon: 'analysis', views: ['analysis'], core: true },
+  { key: 'log', label: 'Kayıtlar', text: 'Kim, ne zaman, ne yaptı.', tone: 'gri', icon: 'report', views: ['log'], core: true },
   { key: 'system', label: 'Ayarlar', text: 'Genel, yazıcılar, modüller, yedek ve lisans.', tone: 'gri', icon: 'settings', views: ['general', 'modules', 'printers', 'backup', 'license'], core: true },
 ];
 export const CLOSABLE = MODULES.filter((m) => !m.core).map((m) => m.key);

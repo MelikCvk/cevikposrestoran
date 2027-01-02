@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { HttpError, BUSINESS_DAY_SQL } from '../shared/util.js';
 
 export const MAX_KURUS = 100_000_000;
@@ -76,7 +77,9 @@ export async function getSettings(c) {
 }
 
 // who: authorize() sonucu; işlemi yapan ve varsa onaylayan kişi.
-export const audit = (c, who, action, orderId = null, detail = {}) => c.query(
+export const auditScope = new AsyncLocalStorage(); // denetim kaydı yazılan istek işlem günlüğüne ikinci kez yazılmaz (gunluk.js)
+const counted = (v) => { const s = auditScope.getStore(); if (s) s.audits++; return v; };
+export const audit = (c, who, action, orderId = null, detail = {}) => counted(c).query(
   `insert into audit_log(business_day, user_id, user_name, approver_id, approver_name, action, order_id, detail)
    values (${BUSINESS_DAY_SQL}, $1, $2, $3, $4, $5, $6, $7)`,
   [who.user.id, who.user.name, who.approver?.id, who.approver?.name, action, orderId, JSON.stringify(detail)]);
