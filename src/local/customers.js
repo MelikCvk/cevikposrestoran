@@ -5,9 +5,8 @@ import { loyaltyOf } from './sadakat.js';
 import { openDrawer } from './printing.js';
 import { need, authorize, ownerHere } from './auth.js';
 
-export const balanceOf = async (c, id) => (await c.query(
-  `select (select coalesce(sum(amount), 0)::int from customer_ledger where customer_id = $1) balance,
-     (select coalesce(sum(amount), 0)::int from points_ledger where customer_id = $1) points`, [id])).rows[0];
+// Geçerli hesap: bu şube ve ortak hesap açıksa öbür şubeler. strict=false son bilinen toplamı verir, harcamada kullanılmaz.
+export const balanceOf = async (c, id, strict = true) => (await c.query('select * from customer_money($1, $2)', [id, strict])).rows[0];
 
 export function phoneField(v, required = false) {
   const p = normalizePhone(v);
@@ -15,16 +14,15 @@ export function phoneField(v, required = false) {
   return p || null;
 }
 const VIEW = `select c.id, c.name, c.phone, c.note, c.credit_limit, c.active, c.card_no, to_char(c.birthday, 'YYYY-MM-DD') birthday,
-  (select coalesce(sum(amount), 0)::int from customer_ledger where customer_id = c.id) balance,
-  (select coalesce(sum(amount), 0)::int from points_ledger where customer_id = c.id) points,
+  m.balance, m.points, m.credit_limit spend_limit, m.other_balance, m.other_points, m.stale,
   (select coalesce(json_agg(json_build_object('id', a.id, 'label', a.label, 'address', a.address) order by a.label), '[]') from customer_addresses a where a.customer_id = c.id and a.active) addresses
-  from customers c`;
+  from customers c cross join lateral customer_money(c.id) m`;
 
 // KVKK silme talebi: satış tutarları kalır, kişiyi tanıtan her alan temizlenir.
 export const eraseCustomer = (db, who, id) => withTx(db, async (c) => {
   const cust = (await c.query('select name, phone from customers where id = $1 for update', [id])).rows[0];
   if (!cust) throw new HttpError(404, 'Müşteri bulunamadı');
-  if ((await balanceOf(c, id)).balance !== 0) throw new HttpError(409, 'Borcu veya kaporası olan müşteri silinemez');
+  if ((await balanceOf(c, id, false)).balance !== 0) throw new HttpError(409, 'Borcu veya kaporası olan müşteri silinemez');
   if ((await c.query(`select 1 from orders where customer_id = $1 and status = 'open'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin açık adisyonu var');
   if ((await c.query(`select 1 from reservations where customer_id = $1 and status = 'booked'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin bekleyen rezervasyonu var');
   await c.query(`update incoming_orders set name = '', phone = '', address = '', note = '' where phone = $2 and $2 <> '' or order_id in (select id from orders where customer_id = $1)`, [id, cust.phone ?? '']);
@@ -32,6 +30,7 @@ export const eraseCustomer = (db, who, id) => withTx(db, async (c) => {
   await c.query(`update reservations set name = 'Silindi', phone = '', note = '', place = '' where customer_id = $1`, [id]);
   await c.query('update balance_links set customer_id = null where customer_id = $1', [id]);
   await c.query('delete from customer_addresses where customer_id = $1', [id]);
+  await c.query('delete from customer_pool where customer_id = $1', [id]);
   await c.query(`delete from messages where title like 'Müşteri kaydı:%' and starts_with(body, $1 || ' için')`, [cust.name]);
   await c.query(`update customers set name = 'Silinen müşteri', phone = null, note = '', card_no = null, birthday = null, credit_limit = 0, active = false where id = $1`, [id]);
   await c.query('insert into customer_sync(customer_id, erased) values ($1, true) on conflict (customer_id) do update set erased = true, erase_wanted = false, base = null', [id]);

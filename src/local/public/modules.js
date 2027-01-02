@@ -91,7 +91,9 @@ const detail = guard(async (id, ui) => {
       formDialog(deposit ? 'Kapora al' : 'Veresiye tahsilatı', [field('Tutar (TL)', amount), field('Ödeme', method)], async () => { await api(`/customers/${id}/collect`, { amount: needTl(amount), method: method.value, deposit }); toast('Tahsilat kaydedildi'); ui.reload(); }, 'Tahsil et');
     };
     return h('div', { class: 'stack' }, h('h2', {}, c.name), h('p', { class: 'muted' }, [phone(c.phone), c.note].filter(Boolean).join(' · ')),
-      h('div', { class: 'stats flat' }, cell(c.balance < 0 ? 'Kapora' : 'Borç', tl(Math.abs(c.balance))), cell('Veresiye sınırı', tl(c.credit_limit)), cell('Puan', tl(c.points)), c.tier ? cell('Seviye', c.tier) : null, c.stamps ? cell('Damga', c.stamps.free ? `${c.stamps.free} ikram hakkı` : `${c.stamps.count}/${c.stamps.every}`) : null),
+      h('div', { class: 'stats flat' }, cell(c.balance < 0 ? 'Kapora' : 'Borç', tl(Math.abs(c.balance))), cell('Veresiye sınırı', tl(c.spend_limit)), cell('Puan', tl(c.points)), c.tier ? cell('Seviye', c.tier) : null, c.stamps ? cell('Damga', c.stamps.free ? `${c.stamps.free} ikram hakkı` : `${c.stamps.count}/${c.stamps.every}`) : null),
+      c.stale ? h('p', { class: 'muted' }, 'Merkeze ulaşılamıyor. Öbür şubelerdeki puanı ve kaporası bağlantı gelince kullanılır.')
+        : c.other_points || c.other_balance ? h('p', { class: 'muted' }, 'Öbür şubelerden gelen: ', [c.other_points && `puan ${tl(c.other_points)}`, c.other_balance && (c.other_balance > 0 ? `borç ${tl(c.other_balance)}` : `kapora ${tl(-c.other_balance)}`)].filter(Boolean).join(', ')) : null,
       c.addresses.map((a) => h('p', {}, h('b', {}, `${a.label}: `), a.address)),
       c.ledger.length ? h('div', { class: 'scroll' }, table([['Tarih'], ['Hareket'], ['Tutar', 1]], c.ledger.slice(0, 15).map((l) => [date(l.created_at), l.note, tl(l.amount)]))) : null,
       c.orders.length ? h('div', { class: 'scroll' }, table([['Tarih'], ['Sipariş'], ['Tutar', 1]], c.orders.slice(0, 8).map((o) => [date(o.closed_at), o.items, tl(o.total)]))) : null,

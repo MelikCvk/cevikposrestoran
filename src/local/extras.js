@@ -121,7 +121,7 @@ export function mountExtras(app, db) {
   };
   app.get('/api/reservations', need('order'), async (req, res) => res.json((await db.query(
     `select r.id, r.name, r.phone, r.at, r.party, r.table_id, t.area || ' ' || t.name table_name, r.note, r.status, r.kind, r.customer_id, r.price, r.menu, r.place, r.source, r.created_at,
-       (select coalesce(-sum(amount), 0)::int from customer_ledger where customer_id = r.customer_id) credit
+       coalesce((select -balance from customer_money(r.customer_id)), 0) credit
      from reservations r left join dining_tables t on t.id = r.table_id where r.at > now() - interval '12 hours' or r.status = 'requested' order by r.at limit 300`)).rows));
   // Etkinlikte fiyat da belirlendiği için fiyat yetkisi gerekir.
   const mayPrice = async (req, id = null) => {

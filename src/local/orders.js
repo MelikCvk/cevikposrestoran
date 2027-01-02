@@ -90,10 +90,10 @@ async function applyCustomer(c, order, { method, amount, creditOnly }, user) {
   if (!['account', 'points'].includes(method)) return;
   if (!order.customer_id) throw new HttpError(409, 'Önce adisyona müşteri ekleyin');
   const customer = (await c.query('select * from customers where id = $1 for update', [order.customer_id])).rows[0];
-  const { balance, points } = await balanceOf(c, customer.id);
+  const { balance, points, credit_limit: limit } = await balanceOf(c, customer.id);
   if (method === 'account') {
     if (creditOnly && balance + amount > 0) throw new HttpError(409, 'Müşterinin hesabındaki tutar yetersiz');
-    if (amount > 0 && balance + amount > Math.max(0, customer.credit_limit)) throw new HttpError(409, 'Müşterinin veresiye sınırı yetersiz');
+    if (amount > 0 && balance + amount > Math.max(0, limit)) throw new HttpError(409, 'Müşterinin veresiye sınırı yetersiz');
     await c.query(`insert into customer_ledger(customer_id, amount, order_id, method, note, user_id) values ($1, $2, $3, 'account', $4, $5)`,
       [customer.id, amount, order.id, amount > 0 ? 'Veresiye' : 'Veresiye iadesi', user.id]);
   } else {

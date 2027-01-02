@@ -3,17 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
 import { FIELDS, clean, same } from '../shared/musteri.js';
 import { moduleOpen } from './public/moduller.js';
-import { balanceOf, eraseCustomer } from './customers.js';
+import { eraseCustomer } from './customers.js';
 
 const CENTRAL = { user: { id: '00000000-0000-0000-0000-000000000000', name: 'Merkez' } };
 const LABEL = { phone: 'telefon', card_no: 'kart numarası' };
 const put = (c, key, value) => c.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [key, JSON.stringify(value)]);
 async function card(c, id) {
-  const r = (await c.query(`select name, phone, note, card_no, to_char(birthday, 'YYYY-MM-DD') birthday, active, credit_limit, (select coalesce(json_agg(json_build_object('label', label, 'address', address)), '[]') from customer_addresses where customer_id = $1 and active) addresses from customers where id = $1`, [id])).rows[0];
-  return r && { fields: clean(r), credit_limit: r.credit_limit };
+  const r = (await c.query(`select name, phone, note, card_no, to_char(birthday, 'YYYY-MM-DD') birthday, active, credit_limit, (select coalesce(json_agg(json_build_object('label', label, 'address', address)), '[]') from customer_addresses where customer_id = $1 and active) addresses,
+    (select coalesce(sum(amount), 0)::int from customer_ledger where customer_id = $1) balance, (select coalesce(sum(amount), 0)::int from points_ledger where customer_id = $1) points from customers where id = $1`, [id])).rows[0];
+  return r && { fields: clean(r), credit_limit: r.credit_limit, balance: r.balance, points: r.points };
 }
 // Adsız hediye kartı kişi değildir, merkeze gitmez.
 const plainCard = (f) => !f.phone && f.card_no && f.name === `Kart ${f.card_no}`;
+
+// Öbür şubelerin toplamı; ortak hesap kapalıysa satır silinir.
+async function pool(c, id, s) {
+  if (!s || !(s.share_points || s.share_credit)) return c.query('delete from customer_pool where customer_id = $1', [id]);
+  return c.query(`insert into customer_pool values ($1, $2, $3, $4, $5, $6) on conflict (customer_id) do update set balance = excluded.balance, points = excluded.points, credit_limit = excluded.credit_limit, share_points = excluded.share_points, share_credit = excluded.share_credit`, [id, s.balance, s.points, s.credit_limit, s.share_points, s.share_credit]);
+}
 
 // Merkezin kaydını yazar. baseline'dan sonra kasada değişmiş alan korunur ve sonraki turda merkeze gider.
 // Telefon veya kart kasadaki başka müşteride bekliyorsa false döner; o müşteri gönderilince yeniden denenir.
@@ -36,6 +43,7 @@ async function apply(c, id, centralId, baseline, record) {
     for (const a of next.addresses) await c.query('insert into customer_addresses(customer_id, label, address) values ($1, $2, $3)', [id, a.label, a.address]);
   }
   await c.query('insert into customer_sync(customer_id, central_id, base) values ($1, $2, $3) on conflict (customer_id) do update set central_id = excluded.central_id, base = excluded.base', [id, centralId, JSON.stringify(base)]);
+  await pool(c, id, record.shared);
   return true;
 }
 const fromCentral = (db, fn) => withTx(db, async (c) => { await c.query(`select set_config('pos.from_central', '1', true)`); return fn(c); });
@@ -43,7 +51,7 @@ const fromCentral = (db, fn) => withTx(db, async (c) => { await c.query(`select 
 // Şube başka firmaya geçtiyse eski firmanın ortak kartları yenisine taşınmaz; yalnız bu kasada işlemi olanlar gider.
 const changeCompany = (db, company) => withTx(db, async (c) => {
   await c.query('update customer_sync set central_id = null, base = null where not erased');
-  await c.query('delete from customer_changes');
+  await c.query('delete from customer_changes'); await c.query('delete from customer_pool');
   await c.query(`insert into customer_changes(customer_id) select id from customers c where not exists (select 1 from customer_sync s where s.customer_id = c.id and s.erased)
     and (not exists (select 1 from customer_sync s where s.customer_id = c.id) or exists (select 1 from orders where customer_id = c.id) or exists (select 1 from customer_ledger where customer_id = c.id) or exists (select 1 from points_ledger where customer_id = c.id))`);
   await put(c, 'crm_state', { company, rev: 0 });
@@ -59,7 +67,7 @@ async function push(db, call, share) {
       const k = r.erased ? null : await card(db, r.id);
       if (!r.erased && (!k || (plainCard(k.fields) && !r.central_id))) { await done(db, r); continue; }
       sent.set(r.id, { ...r, now: k?.fields });
-      items.push({ local_id: r.id, central_id: r.central_id, ...(r.erased ? { erased: true } : { ...(await balanceOf(db, r.id)), credit_limit: k.credit_limit, fields: Object.fromEntries(FIELDS.filter((f) => !r.base || !same(k.fields[f], r.base[f])).map((f) => [f, k.fields[f]])) }) });
+      items.push({ local_id: r.id, central_id: r.central_id, ...(r.erased ? { erased: true } : { balance: k.balance, points: k.points, credit_limit: k.credit_limit, fields: Object.fromEntries(FIELDS.filter((f) => !r.base || !same(k.fields[f], r.base[f])).map((f) => [f, k.fields[f]])) }) });
     }
     if (!items.length) continue;
     const { results } = await call('/api/sync/customers', { items });
@@ -105,7 +113,9 @@ export async function syncCustomers(db, call, settings) {
   // Firma göndermeden önce öğrenilir: şube başka firmaya geçtiyse eski bağlantılar sıfırlanır.
   if (share && (await db.query('select 1 from customer_changes limit 1')).rowCount) { const { company } = await call(`/api/sync/customers?since=${state.rev}`); if (company !== state.company) await moved(company); }
   await push(db, call, share);
-  if (share) { const company = await pull(db, call, state); if (company) { await moved(company); await push(db, call, share); await pull(db, call, state); } }
+  if (share) { const company = await pull(db, call, state); if (company) { await moved(company); await push(db, call, share); await pull(db, call, state); }
+    await db.query('update customer_pool_seen set at = now() where exists (select 1 from customer_pool)');
+  } else await db.query('delete from customer_pool');
   // Borcu, açık adisyonu veya rezervasyonu olan müşteri işi bitince silinir.
   for (const { customer_id: id } of (await db.query('select customer_id from customer_sync where erase_wanted and not erased')).rows) await eraseCustomer(db, CENTRAL, id).catch((e) => { if (!(e instanceof HttpError)) throw e; });
 }

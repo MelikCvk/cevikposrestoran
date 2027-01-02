@@ -10,6 +10,12 @@ const COLS = `c.id, c.name, c.phone, c.note, c.card_no, to_char(c.birthday, 'YYY
 const lock = (c, company) => c.query('select pg_advisory_xact_lock(727405, hashtext($1::text))', [company]);
 const one = async (c, sql, args) => (await c.query(sql, args)).rows[0];
 const taken = async (c, company, k, v, except = null) => !!v && !!(await one(c, `select 1 from customers where company_id = $1 and ${k === 'phone' ? 'phone' : 'card_no'} = $2 and id is distinct from $3::uuid`, [company, v, except]));
+// Müşterinin, soran şube dışındaki şubelerdeki hesabı ve firmanın ortak hesap seçimi.
+const SHARED = (cid, branch) => `(select json_build_object('balance', greatest(-2000000000, least(2000000000, coalesce(sum(b.balance), 0))), 'points', greatest(-2000000000, least(2000000000, coalesce(sum(b.points), 0))), 'credit_limit', coalesce(max(b.credit_limit), 0), 'share_points', k.share_points, 'share_credit', k.share_credit)
+  from companies k left join (restaurants r join customer_branches b on b.restaurant_id = r.id and b.customer_id = ${cid} and r.id <> ${branch}) on r.company_id = k.id where k.id = $1 group by k.id)`;
+const bump = (c, company, branch = null) => c.query(`update customers set rev = nextval('customer_rev') where company_id = $1 and not erased and exists (select 1 from customer_branches b where b.customer_id = id and ($2::uuid is null or b.restaurant_id = $2))`, [company, branch]);
+// Şube firmadan ayrılınca kalan şubelerin ortak hesabı yeniden hesaplanır.
+export const leaveCompany = async (c, company, branch) => { await lock(c, company); await bump(c, company, branch); };
 const values = (r) => FIELDS.map((k) => (k === 'addresses' ? JSON.stringify(r[k]) : r[k]));
 const insert = async (c, company, r) => one(c, `insert into customers as c (company_id, name, phone, note, card_no, birthday, active, addresses) values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${COLS}`, [company, ...values(r)]);
 const update = async (c, id, r) => one(c, `update customers c set name = $2, phone = $3, note = $4, card_no = $5, birthday = $6, active = $7, addresses = $8, rev = nextval('customer_rev') where id = $1 returning ${COLS}`, [id, ...values(r)]);
@@ -43,9 +49,13 @@ async function receive(c, branch, company, x) {
   else if (Object.keys(f).some((k) => !same(f[k], cur[k]))) cur = await update(c, cur.id, { ...cur, ...f });
   const n = (v) => (Number.isInteger(v) && Math.abs(v) < 2_000_000_000 ? v : 0);
   await c.query('delete from customer_branches where restaurant_id = $1 and customer_id = $2 and local_id <> $3', [branch, cur.id, x.local_id]);
+  const was = await one(c, 'select balance, points, credit_limit from customer_branches where restaurant_id = $1 and customer_id = $2', [branch, cur.id]) ?? { balance: 0, points: 0, credit_limit: 0 };
   await c.query(`insert into customer_branches(restaurant_id, local_id, customer_id, balance, points, credit_limit) values ($1, $2, $3, $4, $5, $6)
     on conflict (restaurant_id, local_id) do update set customer_id = excluded.customer_id, balance = excluded.balance, points = excluded.points, credit_limit = excluded.credit_limit, updated_at = now()`, [branch, x.local_id, cur.id, n(x.balance), n(x.points), n(x.credit_limit)]);
-  return { record: cur, conflicts };
+  const shared = (await one(c, `select ${SHARED('$2', '$3')} s`, [company, cur.id, branch])).s;
+  // Hesap değiştiyse öbür şubeler yeni toplamı alsın.
+  if ((shared.share_points && was.points !== n(x.points)) || (shared.share_credit && (was.balance !== n(x.balance) || was.credit_limit !== n(x.credit_limit)))) await c.query(`update customers set rev = nextval('customer_rev') where id = $1`, [cur.id]);
+  return { record: { ...cur, shared }, conflicts };
 }
 
 export function mountCrmSync(sync, db) {
@@ -63,7 +73,7 @@ export function mountCrmSync(sync, db) {
   sync.get('/customers', async (req, res) => {
     const since = Number(req.query.since ?? 0); if (!Number.isSafeInteger(since) || since < 0) throw new HttpError(400, 'Geçersiz sıra');
     const company = await companyOf(db, req);
-    const { rows } = await db.query(`select ${COLS}, c.rev::float8 rev, coalesce(b.local_id, c.id) local_id from customers c left join customer_branches b on b.customer_id = c.id and b.restaurant_id = $2 where c.company_id = $1 and c.rev > $3 order by c.rev limit 500`, [company, req.restaurant.id, since]);
+    const { rows } = await db.query(`select ${COLS}, c.rev::float8 rev, coalesce(b.local_id, c.id) local_id, ${SHARED('c.id', '$2')} shared from customers c left join customer_branches b on b.customer_id = c.id and b.restaurant_id = $2 where c.company_id = $1 and c.rev > $3 order by c.rev limit 500`, [company, req.restaurant.id, since]);
     res.json({ company, max: (await one(db, 'select coalesce(max(rev), 0)::float8 m from customers where company_id = $1', [company])).m, customers: rows });
   });
 }
@@ -90,6 +100,19 @@ export function mountCrm(app, db) {
     [company, days, q, q.replace(/[\\%_]/g, '\\$&'), normalizePhone(q), page * 100]);
     res.json({ total: rows[0]?.n ?? 0, customers: rows.map(({ n, ...r }) => r) });
   });
+  // Ortak puan ve veresiye. Eski sürüm kasa öbür şubede harcananı bilmez, aynı puan iki kez harcanır; hepsi güncellenmeden açılmaz.
+  const behind = async (company) => (await db.query('select name, app_version v from restaurants where company_id = $1 and active and app_version is not null order by name', [company])).rows.filter(({ v }) => { const [a, b] = v.split('.').map(Number); return !(a > 0 || b >= 19); }).map((r) => r.name);
+  app.get('/api/panel/crm/share', async (req, res) => {
+    const company = firm(req); const [k, old, rows] = await Promise.all([one(db, 'select share_points points, share_credit credit from companies where id = $1', [company]), behind(company),
+      db.query('select r.name, coalesce(sum(b.balance), 0)::float8 balance, coalesce(sum(b.points), 0)::float8 points from restaurants r left join customer_branches b on b.restaurant_id = r.id where r.company_id = $1 and (r.active or b.customer_id is not null) group by r.id order by r.name', [company])]);
+    res.json({ ...k, old, branches: rows.rows });
+  });
+  app.post('/api/panel/crm/share', json, async (req, res) => {
+    const company = firm(req); const points = req.body?.points === true; const credit = req.body?.credit === true; const old = points || credit ? await behind(company) : [];
+    if (old.length) throw new HttpError(409, `Önce bu şubelerin kasasını güncelleyin: ${old.join(', ')}`);
+    await withTx(db, async (c) => { await lock(c, company); await c.query('update companies set share_points = $2, share_credit = $3 where id = $1', [company, points, credit]); await bump(c, company); });
+    res.json({ ok: true });
+  });
   app.get('/api/panel/crm/:id', async (req, res) => {
     const cust = await own(db, req); const args = [cust.id, req.company];
     const MINE = `from customer_branches b join restaurants r on r.id = b.restaurant_id and r.company_id = $2 join orders o on o.restaurant_id = b.restaurant_id and o.customer_id = b.local_id and o.status = 'paid'`;
@@ -98,7 +121,8 @@ export function mountCrm(app, db) {
       db.query(`select r.name branch, o.order_no::int, o.type, o.total, o.closed_at, (select string_agg(i.qty || ' × ' || i.product_name, ', ') from order_items i where i.restaurant_id = o.restaurant_id and i.order_id = o.id and i.status <> 'void') items ${MINE} where b.customer_id = $1 order by o.closed_at desc limit 20`, args),
       db.query(`select i.product_name name, sum(i.qty)::int qty ${MINE} join order_items i on i.restaurant_id = o.restaurant_id and i.order_id = o.id and i.status = 'active' where b.customer_id = $1 group by 1 order by 2 desc, 1 limit 5`, args),
       db.query(`select count(*)::int visits, coalesce(sum(o.total), 0)::float8 total, max(o.closed_at) last ${MINE} where b.customer_id = $1`, args)]);
-    res.json({ ...cust, ...sum.rows[0], branches: branches.rows, orders: orders.rows, favorites: favorites.rows });
+    const share = await one(db, 'select share_points points, share_credit credit from companies where id = $1', [req.company]);
+    res.json({ ...cust, ...sum.rows[0], share, branches: branches.rows, orders: orders.rows, favorites: favorites.rows });
   });
   const save = async (req, res) => {
     const b = req.body ?? {}; const company = firm(req); const phone = normalizePhone(b.phone);
@@ -129,7 +153,8 @@ export function mountCrm(app, db) {
   app.post('/api/panel/crm/:id/erase', json, async (req, res) => {
     await withTx(db, async (c) => {
       await lock(c, firm(req)); const cust = await own(c, req);
-      const open = await one(c, 'select r.name from customer_branches b join restaurants r on r.id = b.restaurant_id where b.customer_id = $1 and b.balance <> 0 limit 1', [cust.id]);
+      const open = await one(c, `select min(r.name) name from customer_branches b join restaurants r on r.id = b.restaurant_id join companies k on k.id = r.company_id where b.customer_id = $1 and k.id = $2 and b.balance <> 0
+        having count(*) > 0 and (not bool_or(k.share_credit) or sum(b.balance) <> 0)`, [cust.id, req.company]);
       if (open) throw new HttpError(409, `Müşterinin ${open.name} şubesinde borcu veya kaporası var. Önce hesabı kapatın.`);
       await erase(c, req.company, cust);
     });

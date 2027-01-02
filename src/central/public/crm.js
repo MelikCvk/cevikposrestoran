@@ -18,6 +18,13 @@ export const crm = ({ h, tl, when, api, guard, table, form, field, scope }) => {
       guard(after)(r);
     });
   };
+  const share = guard(async () => {
+    const d = await api('/crm/share'); const box = (v) => h('input', { type: 'checkbox', checked: v }); const points = box(d.points); const credit = box(d.credit); const side = (v, plus, minus) => (v ? `${tl(Math.abs(v))} ${v > 0 ? plus : minus}` : '');
+    form('Ortak puan ve veresiye', [h('label', { class: 'row' }, points, 'Kazanılan puan bütün şubelerde kullanılsın'), h('label', { class: 'row' }, credit, 'Veresiye ve kapora bütün şubelerde ortak olsun'),
+      h('p', { class: 'muted' }, 'Veresiyede şubelerdeki en yüksek sınır geçerli olur. Kasanın interneti kesikse öbür şubelerin puanı ve kaporası harcanmaz, borcu yine sayılır.'), d.old.length > 0 && h('p', { class: 'stale', role: 'alert' }, `Açmak için önce kasası güncellenecek şubeler: ${d.old.join(', ')}`),
+      h('h3', { style: 'margin:0' }, 'Şubelerin hesabı'), table([['Şube'], ['Puan', 1], ['Veresiye', 1]], d.branches.map((b) => [b.name, side(b.points, 'verdi', 'fazla harcandı'), side(b.balance, 'alacağı var', 'kapora aldı')])), h('p', { class: 'muted' }, 'Bir şubede kazanılan puan başka şubede harcanınca aradaki fark burada görünür; şubelerin sahibi ayrıysa hesaplaşmada kullanın.')],
+    async () => { await api(`/crm/share${scope()}`, { points: points.checked, credit: credit.checked }); redraw(); });
+  });
   async function detail(id) {
     const c = await api(`/crm/${id}`); const again = () => detail(id);
     const limit = (b) => { const v = h('input', { value: String(b.credit_limit / 100).replace('.', ','), inputmode: 'decimal', required: true });
@@ -29,7 +36,8 @@ export const crm = ({ h, tl, when, api, guard, table, form, field, scope }) => {
     h('section', {}, h('p', {}, [phoneText(c.phone), c.birthday && `Doğum günü ${day(`${c.birthday}T12:00`)}`, c.card_no && `Kart ${c.card_no}`].filter(Boolean).join(' · ') || 'Telefon kayıtlı değil'), c.note && h('p', {}, c.note), c.addresses.map((a) => h('p', { class: 'muted' }, `${a.label}: ${a.address}`)),
       h('p', {}, h('b', {}, `${c.visits} ziyaret, toplam ${tl(c.total)}`), c.visits ? `, ortalama ${tl(Math.round(c.total / c.visits))}. Son geliş ${day(c.last)}.` : '')),
     c.favorites.length ? h('section', {}, h('h2', {}, 'En çok aldıkları'), h('p', {}, c.favorites.map((f) => `${f.name} (${f.qty})`).join(', '))) : '',
-    h('section', {}, h('h2', {}, 'Şubelerdeki hesabı'), h('p', { class: 'muted' }, 'Puan ve veresiye her şubenin kendi hesabıdır, kazanıldığı şubede kullanılır.'), table([['Şube'], ['Veresiye', 1], ['Puan', 1], ['Veresiye sınırı', 1], ['']], c.branches.map((b) => [b.name, b.balance < 0 ? `${tl(-b.balance)} alacaklı` : tl(b.balance), tl(b.points), tl(b.credit_limit), h('button', { onclick: () => limit(b) }, 'Sınırı değiştir')]), 'Henüz hiçbir şubede işlemi yok.')),
+    h('section', {}, h('h2', {}, 'Şubelerdeki hesabı'), h('p', { class: 'muted' }, c.share.points && c.share.credit ? 'Puan ve veresiye bütün şubelerde ortaktır.' : c.share.points ? 'Puan ortaktır. Veresiye her şubenin kendi hesabıdır.' : c.share.credit ? 'Veresiye ortaktır; şubelerdeki en yüksek sınır geçerlidir. Puan her şubenin kendi hesabıdır.' : 'Puan ve veresiye her şubenin kendi hesabıdır, kazanıldığı şubede kullanılır.'),
+      (c.share.points || c.share.credit) && c.branches.length ? h('p', {}, h('b', {}, [c.share.points && `Ortak puan ${tl(c.branches.reduce((a, b) => a + b.points, 0))}`, c.share.credit && ((b) => (b < 0 ? `${tl(-b)} alacaklı` : `ortak veresiye ${tl(b)}`))(c.branches.reduce((a, b) => a + b.balance, 0))].filter(Boolean).join(', '))) : '', table([['Şube'], ['Veresiye', 1], ['Puan', 1], ['Veresiye sınırı', 1], ['']], c.branches.map((b) => [b.name, b.balance < 0 ? `${tl(-b.balance)} alacaklı` : tl(b.balance), tl(b.points), tl(b.credit_limit), h('button', { onclick: () => limit(b) }, 'Sınırı değiştir')]), 'Henüz hiçbir şubede işlemi yok.')),
     h('section', {}, h('h2', {}, 'Son siparişleri'), table([['Tarih'], ['Şube'], ['İçerik'], ['Tutar', 1]], c.orders.map((o) => [when(o.closed_at), o.branch, h('span', { style: 'white-space:normal' }, o.items ?? ''), tl(o.total)]), 'Kapanmış siparişi yok.')));
     scrollTo(0, 0);
   }
@@ -37,7 +45,7 @@ export const crm = ({ h, tl, when, api, guard, table, form, field, scope }) => {
     if (!scope.ready()) { el.replaceChildren(h('h1', {}, 'Müşteriler (CRM)'), h('p', {}, 'Önce üstten firma seçin.')); return; }
     const d = await api(`/crm?group=${state.group}&page=${state.page}&q=${encodeURIComponent(state.q)}`); const pages = Math.ceil(d.total / 100);
     const q = h('input', { type: 'search', value: state.q, placeholder: 'Ad, telefon veya kart numarası', 'aria-label': 'Müşteri ara', style: 'flex:1;min-width:220px' });
-    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Müşteriler (CRM)'), h('button', { class: 'primary', onclick: () => edit(null, (r) => detail(r.id)) }, 'Müşteri ekle')),
+    el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Müşteriler (CRM)'), h('div', { class: 'row' }, h('button', { onclick: share }, 'Ortak puan ve veresiye'), h('button', { class: 'primary', onclick: () => edit(null, (r) => detail(r.id)) }, 'Müşteri ekle'))),
       h('form', { class: 'row', style: 'margin-top:14px', onsubmit: (e) => { e.preventDefault(); state.q = q.value.trim(); state.page = 0; redraw(); } }, q, h('button', {}, 'Ara')),
       h('div', { class: 'row', role: 'group', 'aria-label': 'Müşteri grubu', style: 'flex-wrap:wrap;margin:12px 0' }, LIST.map(([k, t]) => h('button', { class: k === state.group && 'primary', 'aria-pressed': String(k === state.group), onclick: () => { state.group = k; state.page = 0; redraw(); } }, t))),
       h('p', { class: 'muted' }, HINT[state.group] ?? 'Kasada veya burada yapılan değişiklik bütün şubelere gider.'),

@@ -113,7 +113,7 @@ export function mountLoyalty(app, db) {
 
 // Değişen bakiyeleri merkeze yazar; silinen müşterinin bağlantısını kapatır.
 export async function pushBalances(db, call) {
-  const { rows } = await db.query(`select * from (select l.token, l.sent, case when c.active then json_build_object('balance', (select coalesce(sum(amount), 0) from customer_ledger where customer_id = c.id), 'points', (select coalesce(sum(amount), 0) from points_ledger where customer_id = c.id))::text else 'yok' end now
+  const { rows } = await db.query(`select * from (select l.token, l.sent, case when c.active then (select json_build_object('balance', m.balance, 'points', m.points) from customer_money(c.id, false) m)::text else 'yok' end now
     from balance_links l left join customers c on c.id = l.customer_id) x where sent is distinct from now limit 200`);
   if (!rows.length) return;
   const hash = (t) => createHash('sha256').update(t).digest('hex');

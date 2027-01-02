@@ -7,7 +7,7 @@ import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
-import { mountCrm, mountCrmSync } from './crm.js';
+import { leaveCompany, mountCrm, mountCrmSync } from './crm.js';
 import { mountTemplates, mountTemplateSync } from './sablon.js';
 import { mountStockAdmin } from './stok.js';
 import { mountStaffSync, mountStaffPage, mountStaffAdmin } from './personel.js';
@@ -209,7 +209,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
       await c.query('update restaurants set name = $2, active = $3, pilot = $4 where id = $1', f);
       if (!to || to === old.company_id) return;
       if (!(await c.query('select 1 from companies where id = $1 and active', [to])).rowCount) throw new HttpError(404, 'Firma bulunamadı veya kapalı');
-      await c.query('update restaurants set company_id = $2 where id = $1', [id, to]);
+      await c.query('update restaurants set company_id = $2 where id = $1', [id, to]); await leaveCompany(c, old.company_id, id);
       await c.query('delete from owner_restaurants where restaurant_id = $1', [id]); // eski patron yeni firmanın şubesini görmesin
       await c.query('update companies set active = false where id = $1 and not exists (select 1 from restaurants where company_id = $1)', [old.company_id]);
     });
