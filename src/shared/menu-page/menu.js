@@ -29,7 +29,7 @@ const EN = {
   "Siparişiniz onaylandı, hazırlanıyor.": "Order confirmed, being prepared.",
   "Sipariş durumu": "Order status",
   "Tamam": "OK",
-  "Kişisel verilerin korunması": "Privacy notice (Turkish)",
+  "Kişisel verilerin korunması": "Privacy notice (Turkish)", "Gizlilik ve çerezler": "Privacy and cookies (Turkish)",
   "Sepet": "Order",
   "Sipariş alınamadı": "Order declined",
   "Bakiyeniz": "Your balance", "Borcunuz": "Amount due", "Kullanılabilir bakiye": "Available credit", "Puan": "Points", "Yenile": "Refresh",
@@ -83,6 +83,7 @@ function render() {
   $('lang').hidden = ![...menu.categories, ...menu.products].some((x) => x.name_en);
   $('lang').textContent = en ? 'Türkçe' : 'English';
   $('lang').lang = en ? 'tr' : 'en';
+  $('gizlilik').hidden = !!menu.kiosk; $('gizlilik').textContent = t('Gizlilik ve çerezler'); // kiosk kasadan açılır, orada bu sayfa yoktur
   document.title = $('title').textContent = menu.name;
   $('info').textContent = [menu.table, menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));

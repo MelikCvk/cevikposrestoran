@@ -27,7 +27,7 @@ function login() {
   const user = h('input', { autocomplete: 'username', autocapitalize: 'none', required: true }); const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   const error = h('p', { class: 'bad', role: 'alert' });
   main.replaceChildren(h('form', { onsubmit: async (e) => { e.preventDefault(); error.textContent = ''; try { await api('/login', { username: user.value, password: pass.value }); await load(); } catch (x) { error.textContent = x.message; } } },
-    h('h1', {}, 'Giriş'), h('label', {}, 'Kullanıcı adı', user), h('label', {}, 'Şifre', pass), error, h('button', { class: 'primary' }, 'Giriş yap')));
+    h('h1', {}, 'Giriş'), h('label', {}, 'Kullanıcı adı', user), h('label', {}, 'Şifre', pass), error, h('button', { class: 'primary' }, 'Giriş yap'), h('a', { class: 'muted', href: '/gizlilik' }, 'Gizlilik ve çerezler')));
 }
 const rows = (title, list, empty) => h('section', {}, h('h2', {}, title), list.length ? list.map(([a, b]) => h('div', { class: 'row' }, h('span', {}, a), h('span', { class: 'n' }, b))) : h('p', { class: 'muted' }, empty));
 function chart(days) {

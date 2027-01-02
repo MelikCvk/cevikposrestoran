@@ -6,6 +6,7 @@ import { mountUpdates, mountReleaseAdmin } from './releases.js';
 import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
+import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
@@ -121,6 +122,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountPublicApi(app, db);
   platforms.mountHooks(app);
   mountReportFiles(app);
+  mountPrivacyPage(app, db);
   mountOwner(app, db);
   mountActivation(app, db);
   mountDownload(app, db);
@@ -249,6 +251,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountCompanies(app, db);
   mountFounder(app, db);
   mountSales(app, db);
+  mountLegalAdmin(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

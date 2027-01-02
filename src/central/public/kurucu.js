@@ -126,6 +126,15 @@ export const founder = ({ h, tl, when, api, guard, table, form, field, check, sh
         h('p', { class: 'muted' }, 'Aylık faturalar ayın 1’inde kendiliğinden çıkar, 10 gün içinde ödenir. 15 günden fazla gecikirse o şubenin QR, web sipariş, stok ve kiosk modülleri kapanır; ödeme girilince açılır. Satış hiç durmaz.'),
         h('section', {}, invoiceTable(d.list, () => show('invoices'))));
     }],
+    legal: ['Gizlilik metni', async (root) => {
+      const d = await api('/legal'); const text = (k, max, required = false) => h('input', { value: d[k] ?? '', maxlength: max, required }); const f = { title: text('title', 150, true), address: text('address', 300, true), email: text('email', 120, true), kep: text('kep', 120), host: text('host', 150) };
+      const abroad = check('Sunucu veya veritabanı Türkiye dışında', d.abroad === true); const done = h('p', { role: 'status' });
+      root.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Gizlilik ve çerez metni'), h('a', { class: 'button', href: '/gizlilik', target: '_blank' }, 'Sayfayı aç')),
+        h('p', { class: 'muted' }, 'Giriş ekranlarında ve QR menüde bağlantısı vardır. Yayınlamadan önce avukata okutun.'),
+        h('section', {}, h('form', { style: 'display:grid;gap:12px;max-width:560px', onsubmit: (e) => { e.preventDefault(); guard(async () => { done.textContent = ''; await api('/legal', { ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])), abroad: abroad.value }, 'PUT'); done.textContent = 'Kaydedildi, sayfa güncellendi.'; })(); } },
+          field('Ticari unvanınız (şahıs firmasında ad soyad ve vergi unvanı)', f.title), field('Adres', f.address), field('KVKK başvuru e-postası', f.email), field('KEP adresi (varsa)', f.kep), field('Sunucu sağlayıcı ve ülkesi', f.host), abroad.el,
+          h('p', { class: 'muted' }, 'Yurt dışındaysa KVKK 9. madde gereği sağlayıcıyla standart sözleşme imzalanır ve 5 iş günü içinde Kurum’a bildirilir. En kolayı gerçek müşteri verisini Türkiye’deki sunucuda tutmaktır.'), done, h('div', {}, h('button', { class: 'primary' }, 'Kaydet')))));
+    }],
   };
   return { views, card, licenseFields };
 };

@@ -1,17 +1,20 @@
-# Müşteri aydınlatma metni (TASLAK, hukuki görüş değildir)
+# KVKK metinleri (TASLAK, hukuki görüş değildir)
 
-Köşeli parantezleri doldurun, avukata onaylatın, sonra **Ayarlar > Genel > KVKK aydınlatma metni** alanına yapıştırın.
+Üç ayrı metin vardır. Hepsini yayınlamadan önce avukata okutun.
 
-**Veri sorumlusu:** [Restoranın ticari unvanı], [adres], [telefon / e-posta]
+| Metin | Kimin için | Nerede |
+|---|---|---|
+| Gizlilik ve çerez sayfası | Firma, patron, QR menü ziyaretçisi. Veri sorumlusu: siz | Kurucu paneli > **Gizlilik metni**. Sayfa: `/gizlilik` |
+| Müşteri aydınlatma metni | Restoranın müşterisi. Veri sorumlusu: restoran | Kasa > Arka Ofis > Ayarlar > Genel > **Hazır metni koy** |
+| Veri işleme sözleşmesi | Siz ve restoran | [veri-isleme-sozlesmesi-taslak.md](veri-isleme-sozlesmesi-taslak.md) |
 
-**İşlenen veriler:** Ad, telefon, teslimat adresi, sipariş içeriği ve notu; veresiye veya puan kullananlarda hesap hareketleri.
+## Yayına çıkmadan önce
 
-**Amaç:** Siparişi hazırlamak ve teslim etmek, ödeme ve hesap takibi, yasal yükümlülükler.
+1. Ticari unvan, adres ve başvuru e-postasını panele yazın.
+2. Sunucunun ve veritabanının hangi ülkede olduğunu yazın. Türkiye dışındaysa KVKK 9. madde gereği standart sözleşme imzalanır ve 5 iş günü içinde Kurum'a bildirilir. Gerçek müşteri verisi için Türkiye'deki sunucu en kolay yoldur; yurt dışındaki veritabanını yalnız örnek verilerle deneme için kullanın.
+3. VERBİS kaydı gerekip gerekmediğini avukata veya mali müşavire sorun.
+4. Her restoranla veri işleme sözleşmesi imzalayın.
 
-**Toplama yöntemi ve hukuki sebep:** Telefon, web formu veya sözlü bildirim yoluyla; [sözleşmenin ifası, hukuki yükümlülük: avukat doğrulamalı].
+## Çerez kuralı
 
-**Aktarım:** Siparişi taşıyan kurye, yemek platformu ve yazılım hizmeti sağlayıcısı [unvan]; talep hâlinde yetkili kurumlar.
-
-**Saklama:** [süre]. Süre dolunca silinir veya anonimleştirilir.
-
-**Haklar:** KVKK madde 11 kapsamındaki bilgi alma, düzeltme, silme ve itiraz talepleri için yukarıdaki adrese başvurabilirsiniz.
+Bugün reklam, takip ve ölçüm çerezi yoktur; bu yüzden onay penceresi gerekmez. Google Analytics, Meta pikseli veya reklam etiketi eklenirse **önce** onay penceresi yapılır, izin verilmeden hiçbiri çalıştırılmaz ve liste güncellenir (`src/central/yasal.js`).

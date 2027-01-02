@@ -34,7 +34,7 @@ function loginPage() {
   const user = h('input', { autocomplete: 'username', autocapitalize: 'none', required: true, maxlength: 40 }); const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true, maxlength: 200 }); const error = h('p', { class: 'stale', role: 'alert' });
   const go = async (e) => { e.preventDefault(); error.textContent = ''; const res = await fetch('/api/panel-giris', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify({ username: user.value, password: pass.value }) }).catch(() => null); const d = await res?.json().catch(() => ({})); if (!res?.ok) { error.textContent = d?.error ?? 'Bağlantı kurulamadı'; return; } location.replace(d.go === location.pathname ? location.href : d.go); };
   document.body.replaceChildren(h('div', { class: 'giris' }, h('div', { class: 'tanitim' }, logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'), h('p', {}, FOUNDER ? 'Bütün firmalar, lisanslar ve abonelikler' : 'Şubelerinizin satışı, menüsü ve kampanyaları tek yerde'), h('small', {}, FOUNDER ? 'Yalnız ÇevikPOS ekibi içindir.' : 'Kullanıcı adı ve şifrenizi ÇevikPOS verir.')),
-    h('form', { onsubmit: go }, h('h1', {}, FOUNDER ? 'Kurucu girişi' : 'Firma girişi'), h('label', { class: 'f' }, 'Kullanıcı adı', user), h('label', { class: 'f' }, 'Şifre', pass), error, h('button', { class: 'primary' }, 'Giriş yap')))); user.focus();
+    h('form', { onsubmit: go }, h('h1', {}, FOUNDER ? 'Kurucu girişi' : 'Firma girişi'), h('label', { class: 'f' }, 'Kullanıcı adı', user), h('label', { class: 'f' }, 'Şifre', pass), error, h('button', { class: 'primary' }, 'Giriş yap'), h('a', { class: 'muted', href: '/gizlilik', target: '_blank' }, 'Gizlilik ve çerezler')))); user.focus();
 }
 const guard = (fn) => async (...a) => { try { $('error').textContent = ''; await fn(...a); } catch (e) { $('error').textContent = e.message; } };
 const table = (head, rows, empty) => (rows.length ? h('table', {}, h('tr', {}, head.map(([t, n]) => h('th', { class: n && 'n' }, t))), rows.map((r) => h('tr', {}, r.map((v, i) => h('td', { class: head[i][1] && 'n' }, v))))) : h('p', { class: 'muted' }, empty));
@@ -171,7 +171,7 @@ const views = {
     el.replaceChildren(h('h1', {}, 'Güncellemeler'), h('section', {}, table([['Sürüm'], ['Kime gidiyor'], ['Not'], ['Boyut', 1], ['Tarih'], ['']], list.map((r) => [r.version + (r.urgent ? ' (öncelikli)' : ''), STAGE[r.stage], r.notes, `${(r.size / 1048576).toFixed(1)} MB`, when(r.created_at), h('button', { 'aria-label': `${r.version} yönet`, onclick: () => edit(r) }, 'Yönet')]), 'Henüz sürüm yok. Bilgisayarınızda "npm run yayinla" çalıştırın.')));
   }],
 };
-const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'users']]]
+const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'legal', 'users']]]
   : [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
@@ -185,7 +185,7 @@ async function drawFilter() {
 const show = guard(async (name) => {
   current = name;
   await drawFilter();
-  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k), views[k][0]))] : []; }));
+  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k === 'legal' ? 'shield' : k), views[k][0]))] : []; }));
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];

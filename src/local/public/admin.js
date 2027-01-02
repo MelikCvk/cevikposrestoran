@@ -118,6 +118,20 @@ export async function loadSettings() {
   return { tables: tables?.tables.map(({ id, area, name }) => ({ id, area, name })), admin, system, devices };
 }
 // Ayarlar sekmeleri; her panel başlığına göre bir sekmeye düşer.
+// Restoranın kendi müşterisine gösterdiği metin; veri sorumlusu restorandır.
+const privacySample = (name) => `Veri sorumlusu: [ticari unvan] (${name}), [adres], [e-posta veya telefon]
+
+İşlenen veriler: Ad, telefon, teslimat adresi, sipariş ve notu, rezervasyon bilgisi. Puan, kart veya veresiye kullanırsanız hesap hareketleriniz.
+
+Amaç ve hukuki sebep: Siparişi hazırlamak, ulaştırmak ve rezervasyonu tutmak (KVKK 5/2-c); fiş, fatura ve hesap kaydı (5/2-ç); şikâyet ve alacak takibi (5/2-e ve f).
+
+Toplama yöntemi: Web menüsü, telefon, yemek platformu veya restoranda sözlü olarak.
+
+Aktarım: Siparişi taşıyan kurye, siparişi verdiğiniz yemek platformu, yazılım ve sunucu hizmeti sağlayıcısı; istendiğinde yetkili kurumlar. Reklam amacıyla paylaşılmaz.
+
+Saklama: Müşteri kaydı siz silinmesini isteyene veya [süre, örneğin 2 yıl] işlem yapılmayana kadar; fatura kayıtları kanundaki süre boyunca.
+
+Haklarınız: KVKK 11. madde kapsamında bilgi alma, düzeltme, silme, aktarılanları öğrenme, itiraz ve zararın giderilmesini isteme hakkınız vardır. Yukarıdaki adrese başvurabilirsiniz; en geç 30 gün içinde yanıt verilir.`;
 const TAB_OF = { 'Personel': 'people', 'Roller ve yetkiler': 'people', 'Masalar': 'layout', 'Garson tableti ve telefonu': 'layout', 'Fiş yazıcıları': 'printers', 'Yazarkasa': 'cashset', 'e-Fatura ve e-Arşiv': 'cashset', 'Sadakat': 'loyalty', 'Kurye firması': 'delset', 'Arayan numara': 'delset', 'QR, web ve kiosk': 'online', 'QR Menü sitesi': 'online' };
 export function renderSettings({ tables, admin, system, devices }, ui, tab, title) {
   const save = async (path, body, method) => { await api(path, body, method); ui.reload(); };
@@ -160,11 +174,12 @@ export function renderSettings({ tables, admin, system, devices }, ui, tab, titl
       const kitchen = select([none, ...printers.map((p) => [p.id, p.name])], s.kitchen_printer_id ?? '');
       const receipt = select([['', 'Bilgisayarın kendi yazıcısı'], ...printers.map((p) => [p.id, p.name])], s.receipt_printer_id ?? '');
       const meals = h('textarea', { rows: 3 }, s.meal_cards.join('\n'));
-      const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 4, maxlength: 5000 }, s.privacy_text);
+      const fiscal = check('Yazarkasa fişi kesilmeyen adisyonları göster', s.fiscal_tracking); const privacy = h('textarea', { rows: 6, maxlength: 5000 }, s.privacy_text); const sample = h('button', { type: 'button', onclick: () => { if (!privacy.value.trim() || confirm('Yazdığınız metnin yerine hazır metin konsun mu?')) privacy.value = privacySample(name.value); } }, 'Hazır metni koy');
       const dir2 = text(s.backup_dir2, { maxlength: 200, required: false, placeholder: 'D:\\Yedek' });
       const shift = check('Kasa açılmadan ödeme alınmasın', s.require_shift); const office = check('Arka ofise girerken yetkili PIN’i sorulsun', s.office_lock); const remote = check('Merkez; personel, yetki, yazıcı ve ayar gönderebilsin', s.central_manage);
       formDialog('Genel ayarlar', [field('Restoran adı', name), field('Fiş alt yazısı', footer), field('Otomatik kilit (dakika, 0 = kapalı)', lock),
-        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), office.el, shift.el, fiscal.el, remote.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy)], async () => {
+        field('İptal sebepleri (her satıra bir tane)', reasons), field('Genel mutfak yazıcısı', kitchen), field('Hesap fişi yazıcısı', receipt), field('Yemek kartları (her satıra bir tane)', meals), field('İkinci yedek klasörü (USB disk veya başka bilgisayar)', dir2), office.el, shift.el, fiscal.el, remote.el, field('KVKK aydınlatma metni (web siparişinde gösterilir)', privacy), h('div', {}, sample), h('p', { class: 'muted' }, 'Hazır metinde köşeli parantezli yerleri doldurun. Yayınlamadan önce avukata okutun.')], async () => {
+        const blank = /\[[^\]]+\]/.exec(privacy.value); if (blank) throw new Error(`KVKK metninde doldurulmamış yer var: ${blank[0]}`);
         state.settings = await api('/settings', { restaurant_name: name.value, receipt_footer: footer.value, auto_lock_minutes: Number(lock.value), require_shift: shift.value, office_lock: office.value,
           void_reasons: reasons.value.split('\n').map((x) => x.trim()).filter(Boolean), kitchen_printer_id: kitchen.value || null, receipt_printer_id: receipt.value || null,
           backup_dir2: dir2.value, fiscal_tracking: fiscal.value, privacy_text: privacy.value, meal_cards: meals.value.split('\n').map((x) => x.trim()).filter(Boolean), central_manage: remote.value }, 'PUT');

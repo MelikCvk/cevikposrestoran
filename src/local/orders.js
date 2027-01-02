@@ -313,7 +313,7 @@ export const eventToOrder = (db, id, productId, req) => withTx(db, async (c) => 
   const { options } = (await c.query('select options from products where id = $1', [productId])).rows[0] ?? { options: [] };
   await addItem(c, orderId, { product_id: productId, qty: 1, options: options.flatMap((g, n) => (g.required ? [[n, 0]] : [])), note: `Etkinlik, ${e.party} kişi` }, req.user, e.price);
   await c.query(`update reservations set status = 'seated' where id = $1`, [id]);
-  await audit(c, req, 'event_order', orderId, { name: customer.name, amount: e.price });
+  await audit(c, req, 'event_order', orderId, { amount: e.price });
   return orderView(c, orderId);
 });
 
