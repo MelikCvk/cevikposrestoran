@@ -10,7 +10,7 @@ let pad = null; let field = null; let page = 'abc'; let upper = false; let touch
 
 // Tabletin ve telefonun kendi klavyesi vardır; "auto" yalnız Windows/Linux kasada dokununca açar.
 const wanted = () => { const m = keyboardMode(); return m === 'on' || (m === 'auto' && touched && !/Android|iPhone|iPad/i.test(navigator.userAgent)); };
-const typable = (el) => el && !el.readOnly && !el.disabled && !el.classList.contains('pin') && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type)));
+const typable = (el) => el && !el.readOnly && !el.disabled && !el.classList.contains('pin') && !el.closest('.tuslu') && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type)));
 const numeric = (el) => el.type === 'number' || el.type === 'tel' || ['numeric', 'decimal'].includes(el.dataset.mode ?? el.inputMode);
 
 function put(text) {

@@ -153,6 +153,7 @@ const ui = {
 };
 const refresh = guard(async () => {
   if (!state.user || !view) return;
+  document.body.classList.toggle('satista', orders.isOpen()); // satışta yan menü kapanır, ekranın tamamı ürüne kalır
   const g = generation;
   if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); if (g === generation) dress(); return; }
   if (view === 'analysis') { if (!main.children.length) await modules.loadAnalysis(main, () => g === generation); if (g === generation) dress(); return; }
@@ -166,7 +167,7 @@ async function showLogin() {
   if (state.user && view) last = { user: (state.login ?? state.user).id, view: inOffice(view) && locked() ? 'home' : view };
   state.user = null; state.login = null; state.office = false; view = null; lastData = '';
   document.querySelectorAll('dialog').forEach((d) => d.close());
-  document.body.classList.add('locked');
+  document.body.classList.remove('satista'); document.body.classList.add('locked');
   const s = await api('/session');
   if (s.user) { await api('/office/close', {}); return enter(s.user); } // sayfa yenilenince arka ofis açık kalmaz
   if (!s.users.length) return main.replaceChildren(setupForm());
