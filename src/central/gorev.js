@@ -1,7 +1,7 @@
 // Merkezin şubelere ve personele verdiği görevler ile firmanın uyarı sınırları.
 import express from 'express';
 import { HttpError, withTx } from '../shared/util.js';
-import { ownBranches } from './firma.js';
+import { ownBranches, only } from './firma.js';
 
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i; const TODAY = `(now() at time zone 'Europe/Istanbul')::date`;
 const str = (v, max, label) => { const s = typeof v === 'string' ? v.trim() : ''; if (s.length > max) throw new HttpError(400, `${label} en çok ${max} harf olabilir`); return s; };
@@ -31,9 +31,9 @@ export function mountTaskAdmin(app, db) {
     const [tasks, branches, users] = await Promise.all([
       db.query(`select t.id, t.title, t.note, t.due_day::text, t.status, t.status = 'open' and t.due_day < ${TODAY} late, t.created_by, t.done_by, t.done_note, t.done_at, t.created_at, r.name branch, u.name user_name, k.done_at is not null delivered, k.error
         from tasks t join restaurants r on r.id = t.restaurant_id left join users u on u.restaurant_id = t.restaurant_id and u.id = t.user_id left join lateral (select done_at, error from commands where restaurant_id = t.restaurant_id and type = 'task' and payload->>'id' = t.id::text limit 1) k on true
-        where ($1::uuid is null or r.company_id = $1) and (t.status = 'open' or t.created_at > now() - interval '60 days') order by t.status = 'open' desc, t.due_day nulls last, t.created_at desc limit 300`, [req.company]),
-      db.query('select r.id, r.name, c.name company from restaurants r join companies c on c.id = r.company_id where r.active and ($1::uuid is null or r.company_id = $1) order by r.name', [req.company]),
-      db.query('select u.id, u.restaurant_id, u.name from users u join restaurants r on r.id = u.restaurant_id where u.active and r.active and ($1::uuid is null or r.company_id = $1) order by u.name', [req.company])]);
+        where ($1::uuid is null or r.company_id = $1)${only(req)} and (t.status = 'open' or t.created_at > now() - interval '60 days') order by t.status = 'open' desc, t.due_day nulls last, t.created_at desc limit 300`, [req.company]),
+      db.query(`select r.id, r.name, c.name company from restaurants r join companies c on c.id = r.company_id where r.active and ($1::uuid is null or r.company_id = $1)${only(req)} order by r.name`, [req.company]),
+      db.query(`select u.id, u.restaurant_id, u.name from users u join restaurants r on r.id = u.restaurant_id where u.active and r.active and ($1::uuid is null or r.company_id = $1)${only(req)} order by u.name`, [req.company])]);
     res.json({ tasks: tasks.rows, branches: branches.rows, users: users.rows });
   });
   app.post('/api/panel/tasks', json, async (req, res) => {
@@ -48,7 +48,7 @@ export function mountTaskAdmin(app, db) {
   });
   app.delete('/api/panel/tasks/:id', async (req, res) => {
     await withTx(db, async (c) => {
-      const r = UUID.test(req.params.id) && (await c.query(`update tasks t set status = 'cancelled' from restaurants r where t.id = $1 and r.id = t.restaurant_id and t.status = 'open' and ($2::uuid is null or r.company_id = $2) returning t.restaurant_id`, [req.params.id, req.company])).rows[0];
+      const r = UUID.test(req.params.id) && (await c.query(`update tasks t set status = 'cancelled' from restaurants r where t.id = $1 and r.id = t.restaurant_id and t.status = 'open' and ($2::uuid is null or r.company_id = $2)${only(req)} returning t.restaurant_id`, [req.params.id, req.company])).rows[0];
       if (!r) throw new HttpError(409, 'Görev bitmiş veya kaldırılmış'); await send(c, r.restaurant_id, 'task_cancel', { id: req.params.id });
     });
     res.json({ ok: true });

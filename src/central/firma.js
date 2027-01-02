@@ -8,15 +8,18 @@ const str = (v, max, required = false) => { const s = typeof v === 'string' ? v.
 
 // Firma kullanıcısı her zaman kendi firmasını görür; adresteki süzgeç onu değiştiremez.
 export function companyScope(req, res, next) {
-  req.company = req.panelUser?.company_id ?? (req.query.company ? id(req.query.company) : null);
+  req.branches = req.panelUser?.branch_ids ?? null; req.company = req.panelUser?.company_id ?? (req.query.company ? id(req.query.company) : null);
   next();
 }
+// Bölge müdürünün sorgularına eklenir. Numaralar veritabanındaki uuid sütunundan gelir; yine de denetlenir.
+export const only = (req, column = 'r.id') => (req.branches ? ` and ${column} in (${[...req.branches.map(id), '00000000-0000-0000-0000-000000000000'].map((x) => `'${x}'`).join(', ')})` : '');
 // Gönderim tek firmaya yapılır; bir müşterinin fiyatı başkasına gitmesin. mixed: duyuru gibi herkese gidebilen işler.
 export async function ownBranches(db, req, ids, mixed = false) {
   const list = [...new Set(ids.map(id))];
   const { rows } = await db.query('select id, company_id from restaurants where id = any($1::uuid[])', [list]);
   const own = req.panelUser?.company_id;
   if (own && (rows.length !== list.length || rows.some((r) => r.company_id !== own))) throw new HttpError(403, 'Bu şube firmanıza ait değil');
+  if (req.branches && list.some((x) => !req.branches.includes(x))) throw new HttpError(403, 'Bu şube sizin sorumluluğunuzda değil');
   if (!mixed && new Set(rows.map((r) => r.company_id)).size > 1) throw new HttpError(409, 'Seçtiğiniz şubeler farklı firmalara ait. Tek firma seçin.');
   return list;
 }

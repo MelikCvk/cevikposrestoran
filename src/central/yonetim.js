@@ -4,7 +4,7 @@ import express from 'express';
 import { randomInt } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
 import { hashPin } from '../shared/pin.js';
-import { ownBranches } from './firma.js';
+import { ownBranches, only } from './firma.js';
 import { branchMenu } from './sablon.js';
 import { parseImage, sendImage } from '../shared/image.js';
 
@@ -114,8 +114,8 @@ export function mountManagement(app, db) {
 
   app.get('/api/panel/feedback', async (req, res) => {
     const [list, summary] = await Promise.all([
-      db.query(`select f.score, f.comment, f.contact, f.created_at, r.name restaurant from feedback f join restaurants r on r.id = f.restaurant_id where ${OF} order by f.created_at desc limit 200`, [req.company]),
-      db.query(`select r.name restaurant, count(*)::int n, round(avg(f.score), 1)::float score from feedback f join restaurants r on r.id = f.restaurant_id where f.created_at > now() - interval '30 days' and ${OF} group by r.id order by score`, [req.company])]);
+      db.query(`select f.score, f.comment, f.contact, f.created_at, r.name restaurant from feedback f join restaurants r on r.id = f.restaurant_id where ${OF}${only(req)} order by f.created_at desc limit 200`, [req.company]),
+      db.query(`select r.name restaurant, count(*)::int n, round(avg(f.score), 1)::float score from feedback f join restaurants r on r.id = f.restaurant_id where f.created_at > now() - interval '30 days' and ${OF}${only(req)} group by r.id order by score`, [req.company])]);
     res.json({ list: list.rows, summary: summary.rows });
   });
   app.get('/api/panel/tickets', async (req, res) => res.json((await db.query(`select t.id, t.user_name, t.body, t.reply, t.closed_at, t.created_at, r.name restaurant from tickets t join restaurants r on r.id = t.restaurant_id where ${OF} order by t.closed_at is not null, t.created_at desc limit 200`, [req.company])).rows));

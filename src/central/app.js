@@ -16,7 +16,7 @@ import { mountStaffSync, mountStaffPage, mountStaffAdmin } from './personel.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
-import { companyScope, ownBranches, mountCompanies } from './firma.js';
+import { companyScope, ownBranches, only, mountCompanies } from './firma.js';
 import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
 import { dailyBrief } from './karne.js';
@@ -189,15 +189,15 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
            (select count(*)::int from tasks t where t.restaurant_id = r.id and t.status = 'open' and t.due_day < (now() at time zone 'Europe/Istanbul')::date) late_tasks,
            (select count(*)::int from web_orders w where w.restaurant_id = r.id and w.status = 'pending' and w.created_at between now() - interval '3 hours' and now() - interval '10 minutes') waiting_orders
          from restaurants r left join payments p on p.restaurant_id = r.id and p.business_day = $1
-         where r.active and ($2::uuid is null or r.company_id = $2) group by r.id order by total desc, r.name`, [day, req.company]),
+         where r.active and ($2::uuid is null or r.company_id = $2)${only(req)} group by r.id order by total desc, r.name`, [day, req.company]),
       db.query(
         `select i.product_name name, sum(i.qty)::float8 qty, sum(i.qty * i.unit_price)::float8 total
          from order_items i join orders o on o.restaurant_id = i.restaurant_id and o.id = i.order_id
-         where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and ($2::uuid is null or o.restaurant_id in (select id from restaurants where company_id = $2))
+         where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and ($2::uuid is null or o.restaurant_id in (select id from restaurants where company_id = $2))${only(req, 'o.restaurant_id')}
          group by 1 order by total desc limit 10`, [day, req.company]),
     ]);
     const today = (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
-    res.json({ day, brief: req.company && day === today ? await dailyBrief(db, restaurants.rows.map((r) => r.id), today) : null, rules: req.company ? alertRules(restaurants.rows[0]?.rules) : null, restaurants: restaurants.rows.map(({ rules, checks, ...r }) => ({ ...r, alerts: branchAlerts({ ...r, checks: checks ?? [], day }, alertRules(rules)) })), products: products.rows });
+    res.json({ day, brief: req.company && day === today ? await dailyBrief(db, restaurants.rows.map((r) => r.id), today) : null, rules: req.company && !req.branches ? alertRules(restaurants.rows[0]?.rules) : null, restaurants: restaurants.rows.map(({ rules, checks, ...r }) => ({ ...r, alerts: branchAlerts({ ...r, checks: checks ?? [], day }, alertRules(rules)) })), products: products.rows });
   });
 
   const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };
@@ -206,7 +206,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   const json = express.json({ limit: '200kb' });
   app.get('/api/panel/branches', async (req, res) => res.json((await db.query(
     `select r.id, r.name, r.company_id, c.name company, r.slug, r.active, r.pilot, r.app_version, r.update_error, r.last_seen_at, r.integration_key_hash is not null has_integration, r.data_key_hash is not null has_data, r.profile
-     from restaurants r join companies c on c.id = r.company_id where $1::uuid is null or r.company_id = $1 order by r.active desc, c.name, r.name`, [req.company])).rows));
+     from restaurants r join companies c on c.id = r.company_id where ($1::uuid is null or r.company_id = $1)${only(req)} order by r.active desc, c.name, r.name`, [req.company])).rows));
   app.post('/api/panel/branches', json, async (req, res) => {
     const name = text(req.body?.name, 80); const company = req.body.company_id ? branchId(req.body.company_id) : null;
     if (company && !(await db.query('select 1 from companies where id = $1 and active', [company])).rowCount) throw new HttpError(404, 'Firma bulunamadı veya kapalı');

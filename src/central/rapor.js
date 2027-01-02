@@ -2,6 +2,7 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { HttpError, BUSINESS_DAY_SQL } from '../shared/util.js';
+import { only } from './firma.js';
 import { menuMap, branchScores } from './karne.js';
 
 const IST = `at time zone 'Europe/Istanbul'`;
@@ -79,6 +80,6 @@ export async function sendReport(db, req, res, list) {
 
 const BRANCH = `r.id, r.name, r.active, r.last_seen_at, coalesce(r.last_seen_at < now() - interval '15 minutes', true) stale, c.name company from restaurants r join companies c on c.id = r.company_id`;
 export function mountPanelReport(app, db) {
-  app.get('/api/panel/reports', async (req, res) => sendReport(db, req, res, (await db.query(`select ${BRANCH} where $1::uuid is null or r.company_id = $1 order by c.name, r.name`, [req.company])).rows));
+  app.get('/api/panel/reports', async (req, res) => sendReport(db, req, res, (await db.query(`select ${BRANCH} where ($1::uuid is null or r.company_id = $1)${only(req)} order by c.name, r.name`, [req.company])).rows));
 }
 export const ownerBranches = async (db, owner) => (await db.query(`select ${BRANCH} join owner_branches x on x.restaurant_id = r.id where x.owner_id = $1 and r.active order by c.name, r.name`, [owner])).rows;

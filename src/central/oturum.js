@@ -14,7 +14,7 @@ export function createSessions(db, masterHash, users) {
     // null: oturum yok. { user: null }: kurucu.
     async read(req) {
       const token = tokenOf(req); if (!token) return null;
-      const s = (await db.query(`select s.secret_hash, s.user_id, u.id, u.username, u.name, u.password_hash, u.sections, u.company_id, c.name company from panel_sessions s left join panel_users u on u.id = s.user_id left join companies c on c.id = u.company_id
+      const s = (await db.query(`select s.secret_hash, s.user_id, u.id, u.username, u.name, u.password_hash, u.sections, u.company_id, u.branch_ids, c.name company from panel_sessions s left join panel_users u on u.id = s.user_id left join companies c on c.id = u.company_id
         where s.token_hash = $1 and s.expires_at > now() and (s.user_id is null or (u.active and coalesce(c.active, true)))`, [sha(token)])).rows[0];
       if (!s || s.secret_hash !== (s.user_id ? sha(s.password_hash) : master)) return null;
       return { user: s.user_id ? s : null };
