@@ -2,10 +2,11 @@
 // Sahip rolüne ve sahip hesaplarına merkezden dokunulamaz.
 import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, int, text, getSettings } from './lib.js';
+import { decideLeave } from './izin.js';
 import { PERMISSIONS } from './auth.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
-export const REMOTE = ['roles', 'staff', 'printer', 'branch_settings', 'customer_limit'];
+export const REMOTE = ['roles', 'staff', 'printer', 'branch_settings', 'customer_limit', 'shift_plan', 'leave_decision'];
 
 export const applyRemote = (db, type, p) => withTx(db, async (c) => {
   if (!(await getSettings(c)).central_manage) throw new Error('Şubede merkez yönetimi kapalı (Ayarlar > Genel)');
@@ -20,6 +21,13 @@ export const applyRemote = (db, type, p) => withTx(db, async (c) => {
       if (old) await c.query('update roles set permissions = $2, discount_limit = $3 where id = $1', [old.id, f[1], f[2]]); else await c.query('insert into roles(name, permissions, discount_limit) values ($1, $2, $3)', f);
       await log('role_save', { name: f[0] });
     }
+    return;
+  }
+  if (type === 'leave_decision') { const l = await decideLeave(c, p.id, p.approve === true, text(p.by, 90, 'ad')); if (!l) throw new Error('İzin isteği şubede zaten yanıtlanmış'); await log('leave_decision', { reason: p.approve ? 'Onaylandı' : 'Reddedildi' }); return; }
+  if (type === 'shift_plan') {
+    if (!(await c.query('select 1 from users where id = $1 and active', [p.user_id])).rowCount) throw new Error('Personel şubede bulunamadı');
+    if (!p.kind) await c.query('delete from shift_plans where user_id = $1 and day = $2', [p.user_id, p.day]);
+    else await c.query('insert into shift_plans(user_id, day, kind, start_time, end_time, note) values ($1, $2, $3, $4, $5, $6) on conflict (user_id, day) do update set kind = excluded.kind, start_time = excluded.start_time, end_time = excluded.end_time, note = excluded.note', [p.user_id, p.day, p.kind, p.start_time, p.end_time, p.note ?? '']);
     return;
   }
   if (type === 'customer_limit') {

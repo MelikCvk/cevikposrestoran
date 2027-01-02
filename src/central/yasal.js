@@ -6,6 +6,7 @@ import { HttpError } from '../shared/util.js';
 export const COOKIES = [
   ['panel', 'Zorunlu', 'Firma ve yönetim paneline girişi açık tutar.', '12 saat'],
   ['patron', 'Zorunlu', 'Patron ekranına girişi açık tutar.', '30 gün'],
+  ['personel', 'Zorunlu', 'Personelin kendi telefonunda vardiya sayfasını açık tutar (tarayıcı kaydı).', 'Silinene kadar'],
   ['deneme', 'Zorunlu', 'Deneme kasasına izinli girişi tanır.', '30 gün'],
   ['pos_session', 'Zorunlu', 'Kasada PIN ile girişi açık tutar.', '16 saat'],
   ['pos_cihaz', 'Zorunlu', 'Kasaya bağlanan tablet veya bilgisayarı tanır.', '400 gün'],
@@ -27,6 +28,7 @@ function page(d) {
 <h2>1. Veri sorumlusu</h2>${ready ? list(`<b>${who}</b>`, esc(d.address), esc(d.email), d.kep && `KEP: ${esc(d.kep)}`) : '<p>Veri sorumlusu bilgileri henüz girilmedi.</p>'}
 <p>QR menüden sipariş veya rezervasyon verdiğinizde <b>veri sorumlusu o restorandır</b>; ${who} veriyi restoran adına işler. Restoranın kendi aydınlatma metni sipariş ekranındadır.</p>
 <h2>2. Hangi verileri, neden işliyoruz?</h2><div class="kay"><table><tr><th>Kimin</th><th>Veri</th><th>Amaç ve hukuki sebep</th></tr>
+<tr><td>Restoran personeli</td><td>Ad, görev, vardiya, mesai saati ve izin isteği</td><td>İş sözleşmesinin yürütülmesi (KVKK 5/2-c)</td></tr>
 <tr><td>Firma yetkilisi, patron, panel kullanıcısı</td><td>Ad, kullanıcı adı, telefon, yapılan işlem ve zamanı</td><td>Hizmeti vermek (KVKK 5/2-c), hesap güvenliği (5/2-f), fatura (5/2-ç)</td></tr>
 <tr><td>Restoran personeli</td><td>Ad, rol, kasadaki işlem kaydı</td><td>Restoran adına işlenir</td></tr>
 <tr><td>QR menü ve web sipariş müşterisi</td><td>Ad, telefon, adres, sipariş ve notu; yazarsa değerlendirme ve iletişim bilgisi</td><td>Restoran adına, siparişi ulaştırmak için işlenir</td></tr>

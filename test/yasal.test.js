@@ -10,7 +10,7 @@ const ok = (r, code = 200) => { assert.equal(r.status, code, JSON.stringify(r.da
 
 test('koddaki her çerez ve tarayıcı kaydı sayfada yazar', () => {
   const src = readdirSync('src', { recursive: true }).filter((f) => /\.(js|html)$/.test(f) && !f.includes('onizleme')).map((f) => readFileSync(`src/${f}`, 'utf8')).join('\n');
-  assert.equal(src.match(/set-cookie'|\.cookie\(/gi).length, 7, 'çerez yazan yer eklendi veya silindi: src/central/yasal.js listesini kontrol edin'); assert.equal(src.match(/localStorage\.setItem\(/g).length, 4, 'tarayıcı kaydı eklendi: src/central/yasal.js listesini kontrol edin');
+  assert.equal(src.match(/set-cookie'|\.cookie\(/gi).length, 7, 'çerez yazan yer eklendi veya silindi: src/central/yasal.js listesini kontrol edin'); assert.equal(src.match(/localStorage\.setItem\(/g).length, 5, 'tarayıcı kaydı eklendi: src/central/yasal.js listesini kontrol edin');
   for (const [name] of COOKIES) for (const k of name.split(', ')) assert.ok(src.includes(k.replace('…', '')), k);
   assert.equal(/googletagmanager|google-analytics|connect\.facebook|doubleclick/i.test(src), false, 'takip kodu onay penceresi olmadan eklenemez');
 });

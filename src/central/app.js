@@ -10,6 +10,7 @@ import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
 import { mountCrm, mountCrmSync } from './crm.js';
 import { mountTemplates, mountTemplateSync } from './sablon.js';
 import { mountStockAdmin } from './stok.js';
+import { mountStaffSync, mountStaffPage, mountStaffAdmin } from './personel.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
@@ -122,6 +123,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountInbox(sync, db);
   mountCrmSync(sync, db);
   mountTemplateSync(sync, db);
+  mountStaffSync(sync, db);
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
@@ -129,6 +131,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountReportFiles(app);
   mountPrivacyPage(app, db);
   mountOwner(app, db);
+  mountStaffPage(app, db);
   mountActivation(app, db);
   mountDownload(app, db);
 
@@ -260,6 +263,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountCrm(app, db);
   mountTemplates(app, db);
   mountStockAdmin(app, db);
+  mountStaffAdmin(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

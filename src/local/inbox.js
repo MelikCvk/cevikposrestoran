@@ -9,6 +9,7 @@ import { pushOutgoing } from './merkez.js';
 import { saveVouchers, pushBalances } from './sadakat.js';
 import { REMOTE, applyRemote } from './uzaktan.js';
 import { cleanAllergens } from '../shared/marka/alerjen.js';
+import { pushStaff, addLeave } from './izin.js';
 import { syncCustomers } from './crm.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
@@ -96,6 +97,7 @@ async function runCommand(db, { id, type, payload }) {
     });
     return;
   }
+  if (type === 'leave_request') { await withTx(db, (c) => addLeave(c, payload)); return; }
   if (type === 'stock_items') {
     // Merkez boş bıraktıysa şubenin kendi kritik ve hedef seviyesi kalır.
     await withTx(db, async (c) => { for (const i of payload.items) {
@@ -132,7 +134,7 @@ export async function pollInbox({ db, url, apiKey }) {
   if (rights !== undefined) for (const [k, v] of [['device_rights', rights], ['modules', modules ?? null], ['closed_modules', closed ?? []], ['license_due', due ?? null]]) await db.query(`insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [k, JSON.stringify(v)]);
   if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
   // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
-  if (peers) for (const push of [pushOutgoing, pushBalances, pushRecipes]) await push(db, call, s).catch((e) => console.error('Merkeze iletilemedi:', e.message));
+  if (peers) for (const push of [pushOutgoing, pushBalances, pushRecipes, pushStaff]) await push(db, call, s).catch((e) => console.error('Merkeze iletilemedi:', e.message));
   if (peers) await syncCustomers(db, call, await getSettings(db)).catch((e) => console.error('Müşteriler eşitlenemedi:', e.message));
   for (const id of missing) {
     const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];

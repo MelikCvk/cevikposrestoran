@@ -13,10 +13,10 @@ const planText = (p) => (!p ? '–' : p.kind === 'work' ? `${p.start_time}-${p.e
 export const staff = {
   load: async () => {
     week ??= monday(today());
-    const [lists, mine, manage] = await Promise.all([api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets'), api(`/payslips?month=${month ?? today().slice(0, 7)}`)]) : null]);
-    return { lists, mine, shifts: manage?.[0], payroll: manage?.[1], assets: manage?.[2], slips: manage?.[3] };
+    const [myLeaves, lists, mine, manage] = await Promise.all([api('/my-leaves'), api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api('/leaves'), api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets'), api(`/payslips?month=${month ?? today().slice(0, 7)}`)]) : null]);
+    return { myLeaves, lists, mine, leaves: manage?.[0], shifts: manage?.[1], payroll: manage?.[2], assets: manage?.[3], slips: manage?.[4] };
   },
-  render({ lists, mine, shifts, payroll, assets, slips }, ui) {
+  render({ myLeaves, lists, mine, leaves, shifts, payroll, assets, slips }, ui) {
     const done = () => ui.reload();
     const run = (l) => () => {
       const rows = l.items.map((i) => { const c = i.kind === 'check' ? check(i.label, false) : null; const n = c ? null : input('', { inputmode: 'decimal', required: true }); const note = input('', { maxlength: 200, placeholder: 'Açıklama (sorun varsa)', 'aria-label': `${i.label} açıklama` });
@@ -43,6 +43,13 @@ export const staff = {
     out.push(h('section', { class: 'panel scroll' }, head('Bugünkü kontrol listeleri', can('staff') ? h('button', { onclick: () => editList() }, 'Liste ekle') : null), table([['Liste'], ['Durum'], ['', 1]], lists.lists.filter((l) => l.active || can('staff')).map((l) => { const n = lists.runs.filter((r) => r.checklist_id === l.id); const bad = n.filter((r) => r.problems).length;
       return [l.name + (l.active ? '' : ' (kapalı)'), h('span', { class: bad ? 'bad' : '' }, `${n.length}/${l.per_day} yapıldı${bad ? `, ${bad} kayıtta sorun` : ''}`), h('span', { class: 'row end' }, n.length ? h('button', { 'aria-label': `${l.name} son kayıt`, onclick: showRun(n[0]) }, 'Son kayıt') : null, l.active ? h('button', { class: n.length < l.per_day ? 'primary' : '', 'aria-label': `${l.name} doldur`, onclick: run(l) }, 'Doldur') : null, can('staff') ? h('button', { 'aria-label': `${l.name} düzenle`, onclick: () => editList(l) }, 'Düzenle') : null)]; }), 'Açılış, kapanış ve hijyen kontrolleri için liste ekleyin.')));
     if (mine.length) out.push(panel('Benim vardiyam', table([['Gün'], ['Plan'], ['Not']], mine.map((p) => [new Date(`${p.day}T12:00:00`).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }), planText(p), p.note]))));
+    const span = (l) => `${shortDay(l.from_day)}${l.days > 1 ? ` - ${shortDay(l.to_day)} (${l.days} gün)` : ''}`; const LEAVE = { pending: 'Bekliyor', approved: 'Onaylandı', rejected: 'Reddedildi' };
+    const ask = () => { const kind = select([['off', 'İzin'], ['annual', 'Yıllık izin'], ['sick', 'Rapor']]); const from = dateInput(); const to = dateInput(); from.addEventListener('change', () => { if (to.value < from.value) to.value = from.value; }); const note = input('', { maxlength: 200 });
+      formDialog('İzin iste', [field('Tür', kind), h('div', { class: 'actions' }, field('İlk gün', from), field('Son gün', to)), field('Not', note)], async () => { await api('/my-leaves', { kind: kind.value, from_day: from.value, to_day: to.value, note: note.value }); toast('İstek müdüre iletildi'); done(); }, 'İste'); };
+    out.push(h('section', { class: 'panel scroll' }, head('İzinlerim', h('button', { onclick: ask }, 'İzin iste')), table([['Gün'], ['Tür'], ['Durum']], myLeaves.slice(0, 5).map((l) => [span(l), PLAN[l.kind], h('span', { class: l.status === 'rejected' ? 'bad' : '' }, LEAVE[l.status])]), 'İzin isteğiniz yok.')));
+    const waitingLeaves = leaves?.list.filter((l) => l.status === 'pending') ?? [];
+    if (waitingLeaves.length) { const decide = (l, a) => guard(async () => { await api(`/leaves/${l.id}/${a}`, {}); toast(a === 'approve' ? 'Onaylandı, vardiya planına işlendi' : 'Reddedildi'); done(); });
+      out.push(h('section', { class: 'panel scroll' }, head('Bekleyen izin istekleri'), table([['Ad'], ['Gün'], ['Tür'], ['Not'], ['', 1]], waitingLeaves.map((l) => [l.user_name, span(l), `${PLAN[l.kind]}${l.kind === 'annual' ? ` (bu yıl ${leaves.annual[l.user_id] ?? 0} gün kullandı)` : ''}`, l.note, h('span', { class: 'row end' }, h('button', { class: 'danger', 'aria-label': `${l.user_name} iznini reddet`, onclick: decide(l, 'reject') }, 'Reddet'), h('button', { class: 'onay', 'aria-label': `${l.user_name} iznini onayla`, onclick: decide(l, 'approve') }, 'Onayla'))])))); }
     if (shifts) {
       const days = Array.from({ length: 7 }, (_, i) => addDays(shifts.start, i));
       const editPlan = (u, d) => {
@@ -51,9 +58,12 @@ export const staff = {
         const hours = h('div', { class: 'actions' }, field('Başlangıç', a), field('Bitiş', b)); const sync = () => { hours.hidden = kind.value !== 'work'; }; kind.addEventListener('change', sync); sync();
         formDialog(`${u.name}, ${shortDay(d)}`, [field('Durum', kind), hours, field('Not', note)], async () => { await api('/shifts', { user_id: u.id, day: d, kind: kind.value, start_time: a.value, end_time: b.value, note: note.value }, 'PUT'); done(); });
       };
+      const phones = () => { const show = (u) => guard(async () => { const r = await api(`/staff/${u.id}/phone`, {}); const qr = h('div', { style: 'width:240px;margin:auto' }); qr.innerHTML = r.svg;
+          dialog(`${u.name}: telefon sayfası`, (close) => h('div', { class: 'stack' }, h('h2', {}, u.name), h('p', {}, 'Personel bu kodu kendi telefonuyla okutsun. Vardiyasını ve mesaisini görür, izin ister. Ücret bilgisi görünmez.'), qr, h('p', { class: 'muted' }, 'Kod kişiye özeldir; başkasına göstermeyin. Yeniden açarsanız eskisi kapanır.'), h('button', { class: 'quiet', onclick: () => { close(); done(); } }, 'Kapat'))); });
+        dialog('Telefon sayfaları', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Personel telefon sayfası'), shifts.users.map((u) => { const on = leaves.phones.includes(u.id); return h('div', { class: 'spread' }, h('span', {}, u.name, on ? h('span', { class: 'muted' }, ' (açık)') : ''), h('span', { class: 'row' }, on ? h('button', { 'aria-label': `${u.name} sayfasını kapat`, onclick: guard(async () => { await api(`/staff/${u.id}/phone`, undefined, 'DELETE'); close(); done(); }) }, 'Kapat') : null, h('button', { 'aria-label': `${u.name} kodunu göster`, onclick: () => { close(); show(u)(); } }, on ? 'Yeni kod' : 'Kodu göster'))); }), h('button', { class: 'quiet', onclick: close }, 'Kapat'))); };
       const go = (n) => () => { week = addDays(shifts.start, n); done(); };
       out.push(h('section', { class: 'panel scroll' }, head('Vardiya planı', h('button', { 'aria-label': 'Önceki hafta', onclick: go(-7) }, '‹'), h('span', {}, `${shortDay(days[0])} - ${shortDay(days[6])}`), h('button', { 'aria-label': 'Sonraki hafta', onclick: go(7) }, '›'),
-        h('button', { onclick: guard(async () => { const r = await api('/shifts/copy', { start: shifts.start }); toast(`${r.copied} plan sonraki haftaya kopyalandı`); week = addDays(shifts.start, 7); done(); }) }, 'Sonraki haftaya kopyala')),
+        h('button', { onclick: () => phones() }, 'Telefondan görsünler'), h('button', { onclick: guard(async () => { const r = await api('/shifts/copy', { start: shifts.start }); toast(`${r.copied} plan sonraki haftaya kopyalandı`); week = addDays(shifts.start, 7); done(); }) }, 'Sonraki haftaya kopyala')),
       h('table', { class: 'week' }, h('tr', {}, h('th', {}, 'Ad'), days.map((d) => h('th', {}, new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', { weekday: 'short', day: 'numeric' })))), shifts.users.map((u) => h('tr', {}, h('td', {}, u.name), days.map((d) => { const p = shifts.plans.find((x) => x.user_id === u.id && x.day === d); return h('td', {}, h('button', { class: p && p.kind !== 'work' ? 'reserved' : '', 'aria-label': `${u.name} ${shortDay(d)}: ${planText(p)}`, onclick: () => editPlan(u, d) }, planText(p))); }))))));
     }
     if (payroll) {

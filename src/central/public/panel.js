@@ -3,6 +3,7 @@ import { founder } from './kurucu.js';
 import { crm } from './crm.js';
 import { templates } from './sablon.js';
 import { stock } from './stok.js';
+import { staff } from './personel.js';
 import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -175,7 +176,7 @@ const views = {
   }],
 };
 const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'legal', 'users']]]
-  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['templates', 'menu', 'stock', 'send', 'audits']], ['Gelir', ['royalty']]];
+  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['templates', 'menu', 'stock', 'staff', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {
@@ -202,7 +203,7 @@ const { releases, ...rest } = views; for (const k of Object.keys(views)) delete 
 const scope = Object.assign(() => (company ? `?company=${company}` : ''), { ready: () => !!(company || me.company) });
 const firm = (...screens) => Object.assign({}, ...screens.map((f) => f({ h, tl, when, api, guard, table, form, field, check, many, branchLabel, picker, scope, show })));
 const ours = founder({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker });
-Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : firm(crm, templates, stock), { releases });
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : firm(crm, templates, stock, staff), { releases });
 const allowed = GROUPS.flatMap(([, k]) => k); for (const k of Object.keys(views)) if (!allowed.includes(k)) delete views[k];
 $('brand').replaceWith(logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'));
 $('cikis').addEventListener('click', async () => { await fetch('/api/panel-cikis', { method: 'POST' }).catch(() => {}); location.replace(FOUNDER ? '/kurucu/' : '/'); });
