@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Kasayı ve merkezi tek tek denemek için işaretlenebilir kontrol listesi. -->
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ÇevikPOS test listesi</title>
+<style>
+body { margin: 0; font: 17px/1.45 system-ui, sans-serif; background: #f5f6f7; color: #101820; } main { max-width: 780px; margin: auto; padding: 16px; }
+header { position: sticky; top: 0; background: #101820; color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; z-index: 1; } header b { font-size: 19px; }
+button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #b84d0b; color: #fff; font: inherit; } section { background: #fff; border-radius: 14px; padding: 14px 16px; margin: 0 0 14px; } h2 { margin: 0 0 6px; font-size: 19px; }
+.is { padding: 12px 0; border-top: 1px solid #e4e7ea; } .is label { display: grid; grid-template-columns: 28px 1fr; gap: 10px; cursor: pointer; } .is input[type=checkbox] { width: 24px; height: 24px; accent-color: #1f7a35; margin: 0; } .olmali { color: #55606b; display: block; }
+.is textarea { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 10px; border: 1px solid #a9b1b9; border-radius: 8px; font: inherit; min-height: 46px; } .tamam { opacity: .55; } @media print { header button, textarea { display: none; } }
+</style></head><body><header><b>ÇevikPOS test listesi</b><span id="sayi"></span><button id="kopya">Sorunları kopyala</button></header><main id="liste"></main>
+<script>
+// [yapılacak, görülmesi gereken]
+const L = {
+  'Başlamadan': [
+    ['Adınıza dokunup kurulumda belirlediğiniz PIN ile girin.', 'Ana sayfada Satış ve Arka Ofis görünür.'],
+    ['Arka Ofis > Personel > Personel ve yetki > Personel ekle ile bir garson açın. Kilitle düğmesine basıp garsonla girin.', 'Garson Arka Ofis\'i görmez.'],
+  ],
+  'Masa satışı': [
+    ['Satış > Masalar > boş bir masa > 2 Lahmacun (örnek menüde ₺140).', 'Toplam ₺280 yazar.'],
+    ['Mutfağa gönder, sonra Satış > Mutfak.', 'Sipariş mutfak ekranında görünür.'],
+    ['Aynı masada Nakit.', 'Hesap kapanır, masalar ekranına dönülür, masa boşalır.'],
+    ['Yeni masa > 2 Lahmacun > Böl, diğer > Yarısı > Kart. Kalanını Nakit alın.', 'Önce ₺140 kalır, sonra masa kapanır.'],
+    ['Taşı, birleştir ile hesabı başka masaya taşıyın.', 'Eski masa boş, yeni masa dolu olur.'],
+    ['İndirim > İndirim yap. Garson ile deneyin.', 'Yetkisi yoksa yetkili PIN\'i ister.'],
+    ['Mutfağa gönderilmiş bir ürünü azaltın.', 'Sebep sorar; gün sonunda işlem kaydında görünür.'],
+  ],
+  'Al götür ve paket': [
+    ['Satış > Al Götür > 1 Ayran > Kart.', 'Masa açmadan satış biter.'],
+    ['Satış > Paket Servis > yeni sipariş, telefon ve adres yazın.', 'Sipariş listede görünür, adres kayıtlı kalır.'],
+    ['Aynı telefonla ikinci sipariş açın.', 'Ad ve adres kendiliğinden gelir.'],
+  ],
+  'Kasa': [
+    ['Satış > Kasa > Para ekle ve Para çıkar.', 'İki işlem de listede görünür.'],
+    ['Kasayı kapat, parayı bilerek ₺10 eksik sayın.', '₺10 eksik yazar.'],
+    ['Arka Ofis > Kasa > Gün Sonu.', 'Nakit ve kart toplamları yaptığınız satışlarla aynıdır.'],
+  ],
+  'Menü ve stok': [
+    ['Arka Ofis > Menü > Ürün ekle, fiyat yazın.', 'Ürün satış ekranında çıkar.'],
+    ['Stok > Malzeme ekle (Un, gram) > Alış 10 kg.', 'Stok 10 kg olur.'],
+    ['Ürün maliyetleri > Reçete: 1 Lahmacun 100 g Un. Sonra 2 Lahmacun satın.', 'Un 200 g azalır.'],
+    ['Stok > Toplu sayım, Un için farklı miktar yazın.', 'Fark, Sayımlar bölümünde görünür.'],
+    ['Stok > Satın alma iste > teklif girin > onaylayın > teslim alın.', 'Stok artar, tedarikçi borcu oluşur.'],
+  ],
+  'Alış, gider, banka ve çek': [
+    ['Alış ve Gider > Tedarikçi ekle, Alış faturası gir.', 'Borç ve stok artar.'],
+    ['Banka ve çek > Hesap ekle, bakiye ₺1.000. Sonra ₺100 gideri Havale ile girin.', 'Bakiye ₺900 olur.'],
+    ['Çek/senet ver: tedarikçi seçin, vade yarın.', 'Tedarikçi borcu düşer, menüde sayı çıkar; banka bakiyesi değişmez.'],
+    ['O çekte Ödendi.', 'Banka bakiyesi düşer, menüdeki sayı gider.'],
+  ],
+  'Müşteri ve personel': [
+    ['Müşteri ekle. Adisyonda Müşteri ile seçip satış yapın.', 'Satış müşteri geçmişinde görünür.'],
+    ['Ayarlar > Genel içinden günlük yemek hakkı yazın. Adisyonda İndirim > Personel yemeği.', 'Hak kadar tutar düşer.'],
+    ['Mesai başlat, sonra mesaiyi bitirin.', 'Puantajda süre görünür.'],
+    ['Personel ve yetki > Personel ekle, yeni kişiyle girin.', 'Yalnız rolünün izin verdiği ekranları görür.'],
+  ],
+  'Merkez': [
+    ['Kurucu paneline girin: firma ve şube ekleyin, aktivasyon kodu üretin.', 'Kod bir kez gösterilir, Kopyala çalışır.'],
+    ['Firma paneline girin.', 'Yalnız o firmanın şubeleri görünür.'],
+    ['Kasada satış yapın, bir dakika sonra merkezde Raporlar\'a bakın.', 'Ciro kasadakiyle aynıdır.'],
+  ],
+  'Gerçek cihazla': [
+    ['Kasada interneti kesip satış yapın, interneti geri açın.', 'Satış durmaz; bağlantı gelince "Merkezle eşit" yazar.'],
+    ['Yazıcı ekleyip hesap ve mutfak fişi yazdırın.', 'Türkçe harfler düzgün, kâğıt kesilir.'],
+    ['Nakit ödemede para çekmecesine bakın.', 'Çekmece açılır.'],
+    ['Garson telefonundan, aynı ağda sipariş girin.', 'Kasada hemen görünür.'],
+  ],
+};
+const KEY = 'cevikpos-test'; let S = {}; try { S = JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { /* kayıt kapalı */ }
+const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
+const all = Object.values(L).flat().length; const say = () => { document.getElementById('sayi').textContent = `${Object.values(S).filter((x) => x.ok).length} / ${all}`; };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* kayıt kapalı */ } say(); };
+for (const [b, isler] of Object.entries(L)) document.getElementById('liste').append(el('section', {}, el('h2', { textContent: b }), ...isler.map(([y, o]) => {
+  const d = S[y] ??= {}; const row = el('div', { className: d.ok ? 'is tamam' : 'is' }); const c = el('input', { type: 'checkbox', checked: !!d.ok, onchange: () => { d.ok = c.checked; row.className = d.ok ? 'is tamam' : 'is'; save(); } });
+  const n = el('textarea', { value: d.not ?? '', placeholder: 'Sorun varsa yazın', rows: 1, ariaLabel: `Sorun: ${y}`, oninput: () => { d.not = n.value; save(); } }); row.append(el('label', {}, c, el('span', {}, y, el('span', { className: 'olmali', textContent: `Olması gereken: ${o}` }))), n); return row; })));
+document.getElementById('kopya').onclick = async (e) => { const t = Object.entries(S).filter(([, d]) => d.not?.trim()).map(([y, d]) => `- ${y}\n  Sorun: ${d.not.trim()}`).join('\n') || 'Sorun yazılmadı.'; try { await navigator.clipboard.writeText(t); e.target.textContent = 'Kopyalandı'; } catch { prompt('Buradan kopyalayın:', t); } };
+say();
+</script></body></html>

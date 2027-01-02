@@ -13,7 +13,7 @@ export function int(v, min, max, label) {
   return v;
 }
 export function text(v, max, label, required = true) {
-  const s = v == null ? '' : typeof v === 'string' ? v.trim() : null;
+  const s = v == null ? '' : typeof v === 'string' ? v.replaceAll('\0', '').trim() : null; // bazı barkod okuyucular boş karakter yollar
   if (s === null || s.length > max || (required && !s)) throw new HttpError(400, `Geçersiz ${label}`);
   return s;
 }

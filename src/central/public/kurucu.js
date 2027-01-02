@@ -1,4 +1,5 @@
 // Kurucu ekranları: Takip, Lisanslar, şube kartı. Ortak yardımcılar panel.js'ten gelir.
+import { copyText } from '/marka/kopyala.js';
 export const founder = ({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker }) => {
   const date = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00`).toLocaleDateString('tr-TR') : '–'); const el = () => document.getElementById('view');
   const STATE = { waiting: 'Bekliyor', used: 'Kullanıldı', expired: 'Süresi doldu' }; const PLATFORM = { trendyol: 'Trendyol Go', getir: 'GetirYemek', yemeksepeti: 'Yemeksepeti' };
@@ -78,7 +79,7 @@ export const founder = ({ h, tl, when, api, guard, table, form, field, check, sh
         const f = file.files[0]; if (!f) throw new Error('Önce dosyayı seçin'); up.disabled = true; status.textContent = 'Yükleniyor, sayfayı kapatmayın...';
         try { const r = await fetch('/api/panel/installers', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-panel': '1', 'x-file-name': f.name.replace(/ \(\d+\)(?=\.)/, '').replace(/[^\w.-]/g, '_') }, body: f }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? 'Dosya yüklenemedi'); await show('setup'); } finally { up.disabled = false; status.textContent = ''; }
       });
-      const up = h('button', { type: 'button', onclick: upload }, 'Yükle'); const copy = h('button', { type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(link); copy.textContent = 'Kopyalandı'; }) }, 'Bağlantıyı kopyala');
+      const up = h('button', { type: 'button', onclick: upload }, 'Yükle'); const copy = h('button', { type: 'button', onclick: guard(async () => { if (await copyText(link)) copy.textContent = 'Kopyalandı'; }) }, 'Bağlantıyı kopyala');
       el.replaceChildren(h('h1', {}, 'Deneme ve kurulum'),
         h('section', { class: 'kurulum' }, h('h2', {}, 'Deneme kasası'), h('p', { class: 'muted' }, 'Kasanın aynısı, sunucuda örnek verilerle çalışır. Satışları panelde ÇevikPOS Deneme şubesinde görünür, müşteri verisine karışmaz.'),
           demo.ready ? h('div', { class: 'row', style: 'gap:28px;align-items:flex-start;flex-wrap:wrap' }, h('div', { class: 'kurulum' }, h('p', {}, h('button', { class: 'primary', onclick: guard(async () => { const w = window.open('', '_blank'); try { const d = await api('/demo'); if (w) w.location = d.link; else location.href = d.link; } catch (e) { w?.close(); throw e; } }) }, 'Deneme kasasını aç')), table([['Kişi'], ['PIN']], [['Sahip', '1234'], ['Müdür', '2222'], ['Kasiyer', '3333'], ['Garson', '4444']])),

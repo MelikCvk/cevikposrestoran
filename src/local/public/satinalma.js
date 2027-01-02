@@ -1,5 +1,6 @@
 // Satın alma istekleri, teklif karşılaştırma, sayım raporu ve dönem kapanışı ekranları.
 import { h, tl, plain, needTl, toast, guard, dialog, formDialog, field, select, api } from './core.js';
+import { copyText } from '/marka/kopyala.js';
 import { table, head, lines, qty, shortDay, dateInput, today } from './ofis.js';
 
 const STATUS = { open: 'Karar bekliyor', approved: 'Onaylandı, mal bekleniyor', received: 'Mal alındı', rejected: 'Reddedildi' };
@@ -33,7 +34,7 @@ function compare(o, suppliers, done) {
   });
 }
 export function ordersPanel(list, suppliers, receive, done) {
-  const copy = (o) => guard(async () => { const t = `Merhaba, siparişimiz:\n${o.items.filter((i) => o.prices[i.id] != null).map((i) => `- ${i.name}: ${qty(i.qty, i.unit)}`).join('\n')}${o.need_by ? `\n${shortDay(o.need_by)} gününe kadar rica ederiz.` : ''}`; await navigator.clipboard.writeText(t); toast('Sipariş yazısı kopyalandı, tedarikçiye gönderebilirsiniz'); });
+  const copy = (o) => guard(async () => { const t = `Merhaba, siparişimiz:\n${o.items.filter((i) => o.prices[i.id] != null).map((i) => `- ${i.name}: ${qty(i.qty, i.unit)}`).join('\n')}${o.need_by ? `\n${shortDay(o.need_by)} gününe kadar rica ederiz.` : ''}`; if (await copyText(t)) toast('Sipariş yazısı kopyalandı, tedarikçiye gönderebilirsiniz'); });
   const reject = (o) => () => { const why = input('', { required: true, maxlength: 200 }); formDialog('İstek reddedilsin mi?', [h('p', {}, text(o.items)), field('Sebep', why)], async () => { await api(`/purchase-orders/${o.id}/reject`, { reason: why.value }); done(); }, 'Reddet'); };
   return h('section', { class: 'panel scroll' }, head('Satın alma istekleri'), table([['Tarih'], ['Malzeme'], ['İsteyen'], ['Durum'], ['', 1]], list.map((o) => [shortDay(o.created_at.slice(0, 10)), h('span', {}, text(o.items), o.need_by ? h('div', { class: 'muted' }, `${shortDay(o.need_by)} gününe kadar`) : null), o.user_name ?? '–',
     h('span', {}, state(o), o.status === 'open' ? h('div', { class: 'muted' }, o.offers.length ? `${o.offers.length} teklif${full(o)[0] ? `, tamamı için en düşük ${tl(full(o)[0].total)}` : ', hiçbiri tam değil'}` : 'Teklif yok') : null, o.status === 'received' && o.received_total !== o.total ? h('div', { class: 'bad' }, `Fatura ${tl(o.received_total)}: onaydan ${tl(Math.abs(o.received_total - o.total))} ${o.received_total > o.total ? 'fazla' : 'az'}`) : null),

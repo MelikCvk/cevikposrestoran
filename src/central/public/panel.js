@@ -8,6 +8,7 @@ import { orderPage } from './siparis.js';
 import { tasks } from './gorev.js';
 import { reportView, briefView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
+import { copyText } from '/marka/kopyala.js';
 
 const $ = (id) => document.getElementById(id);
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
@@ -55,7 +56,7 @@ const check = (label, checked) => { const i = h('input', { type: 'checkbox', che
 const showKey = (title, key) => form(title, [h('p', {}, 'Bu anahtar bir daha gösterilmez. Şimdi kopyalayın:'), h('code', {}, key)], async () => {}, 'Kopyaladım');
 
 // Kod adresiyle birlikte verilir; kasada Ayarlar > Lisans ekranına yazılır.
-const showCode = (name, r) => form(`${name}: aktivasyon kodu`, [h('p', {}, 'Kasada Ayarlar > Lisans ekranına yazılır. Tek kullanımlıktır, 14 gün geçerlidir ve bir daha gösterilmez.'), h('code', {}, `${location.host}/${r.code}`), h('button', { type: 'button', onclick: (e) => navigator.clipboard?.writeText(`${location.host}/${r.code}`).then(() => { e.target.textContent = 'Kopyalandı'; }) }, 'Kopyala')], async () => {}, 'Tamam');
+const showCode = (name, r) => form(`${name}: aktivasyon kodu`, [h('p', {}, 'Kasada Ayarlar > Lisans ekranına yazılır. Tek kullanımlıktır, 14 gün geçerlidir ve bir daha gösterilmez.'), h('code', {}, `${location.host}/${r.code}`), h('button', { type: 'button', onclick: (e) => copyText(`${location.host}/${r.code}`).then((ok) => { if (ok) e.target.textContent = 'Kopyalandı'; }) }, 'Kopyala')], async () => {}, 'Tamam');
 const many = (list) => new Set(list.map((x) => x.company)).size > 1; // birden çok firma varsa adı da yazılır
 const branchLabel = (b, list) => (many(list) ? `${b.company}: ${b.name}` : b.name);
 const picker = (options, value) => h('select', {}, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));

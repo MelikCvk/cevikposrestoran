@@ -1,4 +1,5 @@
 // Rapor ekranı: merkez paneli ve patron sayfası birlikte kullanır.
+import { copyText } from '/marka/kopyala.js';
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
 const round = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 });
 const num = (n) => n.toLocaleString('tr-TR');
@@ -61,7 +62,7 @@ export function briefView(b) {
   if (!b) return ''; const name = date(b.day, { weekday: 'long', day: 'numeric', month: 'long' });
   if (!b.total && !b.orders) return h('section', { class: 'sabah' }, h('h2', {}, 'Dün'), h('p', { class: 'kucuk' }, `${name}: satış kaydı yok.`));
   const text = [`${name}: ${tl(b.total)}, ${num(b.orders)} adisyon`, ...b.good, ...(b.watch.length ? ['Dikkat:', ...b.watch] : [])].join('\n');
-  const share = h('button', { type: 'button', onclick: async () => { try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); share.textContent = 'Kopyalandı'; } } catch { /* vazgeçildi */ } } }, navigator.share ? 'Paylaş' : 'Kopyala');
+  const share = h('button', { type: 'button', onclick: async () => { try { if (navigator.share) await navigator.share({ text }); else { if (await copyText(text)) share.textContent = 'Kopyalandı'; } } catch { /* vazgeçildi */ } } }, navigator.share ? 'Paylaş' : 'Kopyala');
   return h('section', { class: 'sabah' }, h('div', { class: 'ust' }, h('div', {}, h('h2', {}, `Dün, ${name}`), h('p', {}, h('b', {}, tl(b.total)), ` ${num(b.orders)} adisyon`)), share), h('ul', {}, b.good.map((t) => h('li', {}, t))), b.watch.length ? [h('h3', {}, 'Bugün bakılacaklar'), h('ul', { class: 'bak' }, b.watch.map((t) => h('li', {}, t)))] : null);
 }
 const GROUPS = [['star', 'Yıldızlar', 'Çok satıyor, çok kazandırıyor. Menüde öne koyun, kalitesini değiştirmeyin.'], ['cheap', 'Kârı düşük', 'Çok satıyor, az kazandırıyor. Fiyatını veya porsiyon maliyetini gözden geçirin.'], ['hidden', 'Gizli kazanç', 'Az satıyor, çok kazandırıyor. Garson önersin, menüde görünür yere alın.'], ['weak', 'Zayıflar', 'Az satıyor, az kazandırıyor. Yenileyin veya menüden çıkarın.']];

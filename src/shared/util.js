@@ -35,8 +35,11 @@ export async function withTx(pool, fn) {
 }
 
 // Express hata yakalayıcısı: beklenen hataları mesajıyla, beklenmeyenleri gizleyerek döner.
+// Denetimden kaçan hatalı değerler: program hatası değil, anlaşılır uyarıdır.
+const BAD_VALUE = { '22021': [400, 'Yazıda geçersiz karakter var'], '22P05': [400, 'Yazıda geçersiz karakter var'], '22003': [400, 'Sayı çok büyük'], '23503': [409, 'Bağlı kayıt bulunamadı. Ekranı yenileyip tekrar deneyin'] };
 export function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
+  const known = BAD_VALUE[err.code]; if (known) { console.error(err.message); return res.status(known[0]).json({ error: known[1] }); }
   const status = err.status ?? 500;
   if (status >= 500) console.error(err);
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'İstek okunamadı' });
