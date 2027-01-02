@@ -67,8 +67,8 @@ export const render = (data, ui) => (table ? renderOrder(data, ui) : renderTable
 // Al götür: açık adisyonlar ve yeni sipariş.
 export function renderTakeaway({ takeaway }, ui) {
   scan = null; const list = takeaway.filter((t) => t.type !== 'delivery'); const flag = (t) => (t.unsent ? h('span', { class: 'unsent' }, 'Gönderilmedi') : t.billed ? h('span', { class: 'unsent istendi' }, 'Hesap istendi') : null);
-  return [h('div', { class: 'spread head' }, h('h1', {}, 'Al Götür'), h('div', { class: 'row' }, h('span', { class: 'durum-cip dolu' }, 'Açık', h('b', {}, String(list.length))))), h('section', {}, h('div', { class: 'tables' },
-    can('order') ? h('button', { class: 'table', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni al götür')) : null,
+  return [h('div', { class: 'spread head' }, h('h1', {}, 'Al Götür'), h('div', { class: 'row' }, h('span', { class: 'durum-cip dolu' }, 'Açık', h('b', {}, String(list.length))))), h('section', {}, h('div', { class: 'tables genis-kart' },
+    can('order') ? h('button', { class: 'table yeni', onclick: () => newOrder('takeaway', ui) }, h('b', {}, '+'), h('span', {}, 'Yeni al götür')) : null,
     list.map((t) => h('button', { class: `table busy${t.billed ? ' billed' : ''}`, onclick: () => ui.openOrder({ orderId: t.order_id, name: t.name }) }, h('div', { class: 'ust' }, h('b', {}, t.name), h('span', { class: 'muted' }, age(t.opened_at))), flag(t) ?? h('span', { class: 'muted' }, `Adisyon ${t.order_no}`), h('span', { class: 'num' }, tl(t.due))))))];
 }
 
@@ -487,16 +487,17 @@ export function renderKitchen(items, ui) {
   const names = [...new Set([...items.map((i) => i.category), ...(station ? [station] : [])])].sort((a, b) => a.localeCompare(b, 'tr'));
   const filter = h('div', { class: 'cats head' }, [['', 'Tümü'], ...names.map((n) => [n, n])].map(([v, label]) => h('button', { 'aria-pressed': String(station === v), onclick: () => { station = v; localStorage.setItem('mutfak-istasyon', v); ui.reload(); } }, label)));
   items = items.filter((i) => !station || i.category === station);
-  if (!items.length) return [filter, h('p', { class: 'muted' }, 'Bekleyen sipariş yok.')];
   const orders = items.reduce((m, i) => m.set(i.order_id, [...(m.get(i.order_id) ?? []), i]), new Map());
-  return [filter, h('div', { class: 'tickets' }, [...orders.values()].map((list) => {
+  const title = h('div', { class: 'spread head' }, h('h1', {}, 'Mutfak'), h('span', { class: 'durum-cip dolu' }, 'Bekleyen', h('b', {}, String(orders.size))));
+  if (!items.length) return [title, filter, h('p', { class: 'bos-ekran' }, 'Bekleyen sipariş yok.')];
+  return [title, filter, h('div', { class: 'tickets' }, [...orders.values()].map((list) => {
     const min = Math.max(0, Math.floor((Date.now() - new Date((list.find((i) => i.fired) ?? list[0]).sent_at)) / 60000));
-    return h('section', { class: `panel${min >= 15 ? ' late' : ''}` },
-      h('div', { class: 'spread' }, h('h1', {}, list[0].table_name), h('span', { class: 'muted' }, `${list[0].customer_label ? `${list[0].customer_label}, ` : ''}${min} dk`)),
+    return h('section', { class: `panel fis ${min >= 15 ? 'late' : min >= 8 ? 'orta' : 'taze'}` },
+      h('div', { class: 'spread fis-bas' }, h('div', {}, h('h2', {}, list[0].table_name), list[0].customer_label ? h('small', {}, list[0].customer_label) : null), h('b', { class: 'num' }, `${min} dk`)),
       list.map((i) => h('div', { class: 'line' },
         h('div', {}, h('b', {}, `${i.qty} × `), itemName(i), i.course > 1 ? h('span', { class: 'muted' }, ` ${i.course}. servis`) : null, i.fired ? null : h('div', { class: 'note' }, 'Marş bekleyin'), i.options.length ? h('div', { class: 'muted' }, optionText(i)) : null, i.note ? h('div', { class: 'note' }, i.note) : null),
-        h('button', { 'aria-label': `${i.product_name} hazır`, 'data-key': i.id, onclick: ready([i], ui) }, 'Hazır'))),
-      list.filter((i) => i.fired).length > 1 ? h('button', { class: 'primary big all', 'data-key': `hepsi-${list[0].order_id}`, onclick: ready(list.filter((i) => i.fired), ui) }, 'Hepsi hazır') : null);
+        h('button', { class: 'onay-acik', 'aria-label': `${i.product_name} hazır`, 'data-key': i.id, onclick: ready([i], ui) }, 'Hazır'))),
+      list.filter((i) => i.fired).length > 1 ? h('button', { class: 'onay big all', 'data-key': `hepsi-${list[0].order_id}`, onclick: ready(list.filter((i) => i.fired), ui) }, 'Hepsi hazır') : null);
   }))];
 }
 

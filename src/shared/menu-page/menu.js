@@ -79,6 +79,7 @@ function dialog(build) {
 }
 
 function render() {
+  document.body.classList.toggle('kiosk', !!menu.kiosk);
   document.documentElement.lang = en ? 'en' : 'tr';
   $('lang').hidden = ![...menu.categories, ...menu.products].some((x) => x.name_en);
   $('lang').textContent = en ? 'Türkçe' : 'English';
@@ -87,11 +88,11 @@ function render() {
   document.title = $('title').textContent = menu.name;
   $('info').textContent = [menu.table, menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
-  $('cats').replaceChildren(...cats.map((c) => h('button', { onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
-  $('main').replaceChildren(...cats.map((c) => h('section', { id: c.id }, h('h2', {}, nameOf(c)), menu.products.filter((p) => p.category_id === c.id).map((p) => {
-    const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price))];
-    return menu.modes.length && !p.sold_out ? h('button', { class: 'item', onclick: () => choose(p) }, inner) : h('div', { class: 'item' }, inner.filter(Boolean));
-  }))));
+  $('cats').replaceChildren(...cats.map((c, n) => h('button', { class: `renk-${(n % 7) + 1}`, onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
+  $('main').replaceChildren(...cats.map((c, n) => h('section', { id: c.id, class: `renk-${(n % 7) + 1}` }, h('h2', {}, nameOf(c)), h('div', { class: 'liste' }, menu.products.filter((p) => p.category_id === c.id).map((p) => {
+    const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price)), menu.modes.length && !p.sold_out ? h('span', { class: 'ekle', 'aria-hidden': 'true' }, '+') : null];
+    return menu.modes.length && !p.sold_out ? h('button', { class: `item${p.image ? ' resimli' : ''}`, onclick: () => choose(p) }, inner) : h('div', { class: `item${p.image ? ' resimli' : ''}${p.sold_out ? ' yok' : ''}` }, inner.filter(Boolean));
+  })))));
   $('extra').replaceChildren(...(slug ? [menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
   const n = cart.reduce((a, i) => a + i.qty, 0);
   $('cart').hidden = !n;
@@ -116,7 +117,7 @@ function choose(p) {
       close(); render();
     } }, h('h2', { style: 'margin:0' }, nameOf(p)),
     p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name, g.count ? ` (${g.count})` : ''), inputs.filter((x) => x.g === gi).map((x) => h('label', { class: 'check' }, x.el, x.c.name, x.c.out ? t(' · Tükendi') : '', x.c.price ? h('span', { class: 'muted' }, `+${tl(x.c.price)}`) : null)))),
-    h('label', {}, t('Not'), note), error, h('button', { class: 'primary' }, t('Sepete ekle')), h('button', { type: 'button', onclick: close }, t('Vazgeç')));
+    h('label', {}, t('Not'), note), error, h('button', { class: 'primary', autofocus: true }, t('Sepete ekle')), h('button', { type: 'button', onclick: close }, t('Vazgeç')));
   });
 }
 function checkout() {

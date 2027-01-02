@@ -34,6 +34,7 @@ const VIEWS = {
     { label, load: admin.loadSettings, render: (d, ui) => admin.renderSettings(d, ui, tab, label), ok: () => state.user.is_owner || (tab === 'layout' && can('tables')) }])),
 };
 // İki alan vardır: Satış herkese açık, Arka Ofis yetkili PIN'iyle açılır. Arka Ofis modüllere, modüller sekmelere ayrılır (moduller.js).
+const TABS = ['general', 'people', 'layout', 'printers', 'cashset', 'loyalty', 'delset', 'online', 'backup'];
 const isOn = (k) => moduleOpen(state.settings, k); let deliveries = 0;
 const SALES = [['Satış', ['tables', 'takeaway', 'delivery', 'kitchen', 'cash', 'reservations', 'customers', 'mine']]];
 const inOffice = (k) => k === 'back' || MODULES.some((m) => m.views.includes(k));
@@ -56,7 +57,8 @@ const box = (k) => h('span', { class: `kutu ${LOOK[k]?.[0] ?? 'gri'}` }, icon(IC
 // Ekran başlığına renkli simge ve açıklama ekler.
 function dress() {
   const t = main.querySelector('h1'); if (!t || !LOOK[view] || view === 'back' || orders.isOpen() || t.closest('.ekran-bas')) return;
-  const w = h('div', { class: 'ekran-bas' }); t.replaceWith(w); w.append(box(view), h('div', {}, t, h('p', {}, LOOK[view][1])));
+  const own = t.nextElementSibling?.matches('span.muted') ? t.nextElementSibling : null; own?.remove(); // ekranın kendi durum yazısı açıklamanın yerine geçer
+  const w = h('div', { class: 'ekran-bas' }); t.replaceWith(w); w.append(box(view), h('div', {}, t, h('p', {}, own?.textContent ?? LOOK[view][1])));
 }
 VIEWS.home = {
   label: 'Ana Sayfa', ok: () => state.user?.device_kind !== 'kitchen',
@@ -72,8 +74,8 @@ VIEWS.home = {
         fact('turuncu', 'tables', 'Dolu masa', `${busy.length} / ${tables.length}`, tables.length ? `Doluluk %${Math.round((busy.length / tables.length) * 100)}` : null), fact('mavi', 'office', 'Açık hesap', tl(open.reduce((n, t) => n + t.due, 0)), `${open.length} adisyon`),
         fact('mor', 'report', 'Hesap bekleyen', String(open.filter((t) => t.billed).length), open.some((t) => t.unsent) ? `${open.filter((t) => t.unsent).length} adisyon mutfağa gitmedi` : 'Mutfağa gitmeyen yok')),
       h('div', { class: 'iki-alan' },
-        h('section', { class: 'alan-kart satis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Satış', onclick: () => go('tables') }, icon('cash'), h('span', {}, h('b', {}, 'Satış'), h('span', {}, 'Masa, al götür, paket servis')), h('i', {}, 'Satışa gir')),
-          h('div', { class: 'kisayol' }, allowed(SALES[0][1]).map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, live[k])), badge(counts[k]))))),
+        h('section', { class: 'alan-kart satis' }, h('h2', {}, 'Satış'),
+          h('div', { class: 'kisayol' }, allowed(SALES[0][1]).map((k) => h('button', { class: LOOK[k][0], 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('span', {}, h('b', {}, VIEWS[k].label), h('span', {}, live[k])), badge(counts[k]))))),
         hasOffice() ? h('section', { class: 'alan-kart ofis' }, h('button', { class: 'alan-dugme', 'aria-label': 'Arka Ofis', onclick: () => go('back') }, icon('shield'), h('span', {}, h('b', {}, 'Arka Ofis'), h('span', {}, locked() ? 'Yetkili PIN’i ile açılır' : 'Yönetim ekranları'))),
           shown.length ? h('div', { class: 'kisayol' }, shown.map((k) => h('button', { 'aria-label': `${VIEWS[k].label} aç`, onclick: () => go(k) }, icon(ICONS[k] ?? k), h('b', {}, k === 'report' ? 'Gün Sonu' : moduleOf(k).label)))) : null) : null),
       h('section', { class: 'panel acik' }, h('div', { class: 'spread' }, h('h2', {}, 'Açık hesaplar'), h('span', { class: 'muted' }, open.length > 8 ? `En eski 8 / ${open.length}` : 'En eskisi başta')),
@@ -153,7 +155,7 @@ const ui = {
 };
 const refresh = guard(async () => {
   if (!state.user || !view) return;
-  document.body.classList.toggle('satista', orders.isOpen()); // satışta yan menü kapanır, ekranın tamamı ürüne kalır
+  document.body.classList.toggle('satista', orders.isOpen()); document.body.classList.toggle('mutfakta', view === 'kitchen' && state.user.device_kind === 'kitchen'); main.classList.toggle('ayar', TABS.includes(view)); // satışta yan menü kapanır, ekranın tamamı ürüne kalır
   const g = generation;
   if (view === 'report') { if (!main.children.length) await cash.loadReport(main, () => g === generation); if (g === generation) dress(); return; }
   if (view === 'analysis') { if (!main.children.length) await modules.loadAnalysis(main, () => g === generation); if (g === generation) dress(); return; }
@@ -167,7 +169,7 @@ async function showLogin() {
   if (state.user && view) last = { user: (state.login ?? state.user).id, view: inOffice(view) && locked() ? 'home' : view };
   state.user = null; state.login = null; state.office = false; view = null; lastData = '';
   document.querySelectorAll('dialog').forEach((d) => d.close());
-  document.body.classList.remove('satista'); document.body.classList.add('locked');
+  document.body.classList.remove('satista', 'mutfakta'); main.classList.remove('ayar'); document.body.classList.add('locked');
   const s = await api('/session');
   if (s.user) { await api('/office/close', {}); return enter(s.user); } // sayfa yenilenince arka ofis açık kalmaz
   if (!s.users.length) return main.replaceChildren(setupForm());
@@ -296,6 +298,12 @@ async function refreshStatus() {
   } catch { el.className = 'warn'; el.textContent = 'Kasa bağlantısı yok'; }
 }
 
+// Satırın veya ayar kutusunun her yeri, içindeki tek Düzenle/Ayrıntı düğmesi gibi çalışır.
+main.addEventListener('click', (e) => {
+  if (e.target.closest('button, a, input, select, textarea, label, summary') || getSelection()?.toString()) return;
+  const list = e.target.closest('tr, .ayar > section.panel')?.querySelectorAll('button:not(:disabled), a, input, select') ?? [];
+  if (list.length === 1 && ['Düzenle', 'Ayrıntı'].includes(list[0].textContent)) list[0].click();
+});
 $('#brand').replaceWith(Object.assign(logo(), { id: 'brand', onclick: () => state.user && go('home') }));
 guard(showLogin)();
 setInterval(() => { if (!document.hidden) refresh(); }, 3000);

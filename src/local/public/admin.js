@@ -69,10 +69,10 @@ export async function loadMenu() {
   return { ...menu, campaigns, vouchers, plans, printers: admin?.printers ?? null };
 }
 export function renderMenu({ categories, products, printers, campaigns, vouchers, plans }, ui) {
-  const editProduct = (p) => {
+  const editProduct = (p, inCategory) => {
     const name = text(p?.name, { maxlength: 80 });
     const price = text(p ? plain(p.price) : '', { inputmode: 'decimal' });
-    const cat = select(categories.map((c) => [c.id, c.name]), p?.category_id);
+    const cat = select(categories.map((c) => [c.id, c.name]), p?.category_id ?? inCategory);
     const vat = select([...new Set([1, 10, 20, p?.vat_rate ?? 10])].map((v) => [String(v), `%${v}`]), String(p?.vat_rate ?? 10));
     const options = h('textarea', { rows: 3, placeholder: 'Porsiyon*: Tam, Bir buçuk +150 x1.5\nEkstra+: Acı sos, Kaşar +30' }, p ? optionsToText(p.options) : '');
     const nameEn = text(p?.name_en, { maxlength: 80, required: false }); const desc = text(p?.description, { maxlength: 300, required: false }); const descEn = text(p?.description_en, { maxlength: 300, required: false });
@@ -104,10 +104,12 @@ export function renderMenu({ categories, products, printers, campaigns, vouchers
     h('div', { class: 'spread head' }, h('h1', {}, 'Menü'), h('div', { class: 'row wrap' }, h('a', { class: 'button', href: '/api/menu/export', download: true }, 'Excel\'e aktar'), h('button', { onclick: () => importMenu(ui) }, 'Excel\'den yükle'), h('button', { disabled: !products.length, onclick: () => bulkPrices(categories, ui) }, 'Toplu fiyat'), h('button', { onclick: () => editCategory() }, 'Kategori ekle'),
       h('button', { class: 'primary', disabled: !categories.length, onclick: () => editProduct() }, 'Ürün ekle'))),
     ...[planPanel(plans, ui)].filter(Boolean),
-    ...categories.map((c) => h('section', { class: 'panel scroll' }, head(c.name, edit(c.name, () => editCategory(c))), h('table', {},
-      products.filter((p) => p.category_id === c.id).map((p) => h('tr', {},
-        h('td', {}, p.name, p.active ? null : h('span', { class: 'muted' }, ' (satışta değil)'), p.sold_out ? h('span', { class: 'bad' }, ' tükendi') : null, p.options.length ? h('div', { class: 'muted' }, p.options.map((g) => g.name).join(', ')) : null),
-        h('td', { class: 'num' }, `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`, p.takeaway_price == null ? null : h('div', { class: 'muted' }, `paket ${tl(p.takeaway_price)}`)), h('td', { class: 'num' }, edit(p.name, () => editProduct(p)))))))),
+    categories.length > 3 ? h('div', { class: 'cats menu-git' }, categories.map((c, n) => h('button', { class: `renk-${(n % 7) + 1}`, onclick: () => document.getElementById(`kat-${c.id}`).scrollIntoView({ behavior: 'smooth' }) }, c.name))) : '',
+    // Ürünler satış ekranındaki renk ve sırayla durur; dokununca düzenlenir.
+    ...categories.map((c, n) => h('section', { class: `panel menu-kat renk-${(n % 7) + 1}`, id: `kat-${c.id}` }, head(c.name, edit(c.name, () => editCategory(c))), h('div', { class: 'urunler' },
+      products.filter((p) => p.category_id === c.id).map((p) => h('button', { class: p.active && !p.sold_out ? '' : 'pasif', 'aria-label': `${p.name} düzenle`, onclick: () => editProduct(p) }, h('b', {}, p.name),
+        h('small', {}, [!p.active && 'Satışta değil', p.sold_out && 'Tükendi', p.options.map((g) => g.name).join(', '), p.takeaway_price != null && `paket ${tl(p.takeaway_price)}`].filter(Boolean).join(' · ')), h('span', { class: 'num' }, `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`))),
+      h('button', { class: 'yeni-urun', 'aria-label': `${c.name}: ürün ekle`, onclick: () => editProduct(null, c.id) }, '+ Ürün')))),
     campaignPanel(campaigns, categories, ui), voucherPanel(vouchers, ui),
   ];
 }

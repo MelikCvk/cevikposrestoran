@@ -39,13 +39,14 @@ export function render({ cash, closed, fiscal: device, invoices }, ui) {
   const missing = closed.filter((o) => o.status === 'paid' && o.total > 0 && !o.fiscal_no);
   return [
     h('div', { class: 'spread head' }, h('div', {}, h('h1', {}, 'Kasa'), h('span', { class: 'muted' }, shift ? `${shift.opened_by} açtı, ${clock(shift.opened_at)}` : 'Kasa kapalı')),
-      h('div', { class: 'row wrap' }, shift ? [
-        h('button', { onclick: card }, 'Kart yükle'),
-        can('cash_movement') ? [h('button', { onclick: movement('in') }, 'Para ekle'), h('button', { onclick: movement('out') }, 'Para çıkar')] : null,
-        can('shift') ? h('button', { class: 'primary', onclick: closeShift }, 'Kasayı kapat') : null,
-      ] : can('shift') ? h('button', { class: 'primary', onclick: openShift }, 'Kasayı aç') : null)),
+      s ? h('div', { class: 'cekmece' }, h('span', {}, 'Çekmecede olmalı'), h('b', { class: 'num' }, tl(s.expected))) : null),
+    h('div', { class: 'tuslar' }, shift ? [
+      can('cash_movement') ? [h('button', { class: 'yesil', onclick: movement('in') }, 'Para ekle'), h('button', { class: 'kirmizi', onclick: movement('out') }, 'Para çıkar')] : null,
+      h('button', { class: 'mavi', onclick: card }, 'Kart yükle'),
+      can('shift') ? h('button', { class: 'siyah', onclick: closeShift }, 'Kasayı kapat') : null,
+    ] : can('shift') ? h('button', { class: 'yesil', onclick: openShift }, 'Kasayı aç') : null),
     s ? h('div', { class: 'panel stats' }, cell('Açılış', tl(s.opening_amount)), cell('Nakit satış', tl(s.cash)), cell('Kart satış', tl(s.card)),
-      cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Veresiye tahsilatı', tl(s.collected)), cell('Çekmecede olmalı', tl(s.expected))) : null,
+      cell('Giren / çıkan', `${tl(s.cash_in)} / ${tl(s.cash_out)}`), cell('Veresiye tahsilatı', tl(s.collected))) : null,
     foreign?.length ? h('p', { class: 'panel' }, `Dövizle alınan: ${foreign.map((f) => `${f.total.toLocaleString('tr-TR')} ${f.code}`).join(', ')} (TL karşılığı nakit satışın içinde)`) : null,
     movements?.length ? h('section', { class: 'panel scroll' }, h('h2', {}, 'Para hareketleri'), h('table', {}, movements.map((m) => h('tr', {},
       h('td', {}, clock(m.created_at)), h('td', {}, m.reason), h('td', { class: 'num' }, `${m.kind === 'in' ? '+' : '−'}${tl(m.amount)}`))))) : null,

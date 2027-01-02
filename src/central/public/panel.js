@@ -183,10 +183,16 @@ async function drawFilter() {
   const el = $('firma'); el.hidden = firms.length < 2 && !me.company;
   el.replaceChildren(me.company ? h('b', {}, me.company) : field('Firma', h('select', { onchange: (e) => { company = e.target.value; show(current); } }, [['', 'Bütün firmalar'], ...firms].map(([v, t]) => h('option', { value: v, selected: v === company }, t)))));
 }
+const symbol = (k) => icon({ legal: 'shield', crm: 'customers' }[k] ?? k);
+// Bölüm başlığına menüdeki simge eklenir; renk menü grubuna göredir.
+new MutationObserver(() => {
+  const t = $('view').querySelector('h1'); if (!t || t.parentElement.matches('.bas') || t.previousElementSibling) return;
+  const w = h('div', { class: `bas ton-${GROUPS.findIndex(([, keys]) => keys.includes(current)) % 5}` }); t.replaceWith(w); w.append(symbol(current), t);
+}).observe($('view'), { childList: true, subtree: true });
 const show = guard(async (name) => {
   current = name;
   await drawFilter();
-  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon({ legal: 'shield', crm: 'customers' }[k] ?? k), views[k][0]))] : []; }));
+  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, symbol(k), views[k][0]))] : []; }));
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
