@@ -33,6 +33,7 @@ export async function receipt({ settings, order }) {
     ]),
     { hr: true },
     ...(order.discount ? [{ t: 'Ara toplam', r: tl(order.subtotal) }, { t: 'İndirim', r: `-${tl(order.discount)}` }] : []),
+    ...(order.exempt ? [{ t: 'KDV istisnalı satış' }] : []),
     { t: 'TOPLAM', r: tl(order.total), bold: true },
     ...(order.paid ? [{ t: 'Ödenen', r: tl(order.paid) }, { t: 'Kalan', r: tl(order.total - order.paid) }] : []),
     { t: '' }, { t: settings.receipt_footer, center: true },

@@ -238,8 +238,13 @@ function renderOrder({ order, menu }, ui) {
   const staffMeal = guard(async () => { const list = await api('/staff-meals'); const set = (user_id) => act(`/orders/${order.id}/staff-meal`, { user_id })();
     dialog('Personel yemeği', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Kimin yemeği?'), h('p', { class: 'muted' }, 'Günlük hakkı kadar hesaptan düşer, üstü normal ödenir.'), list.map((u) => h('button', { class: 'pick', disabled: u.remaining <= 0, onclick: () => { close(); set(u.id); } }, h('span', {}, u.name), h('span', { class: 'num muted' }, u.remaining > 0 ? `${tl(u.remaining)} hakkı var` : 'Bugün kullandı'))),
       /^Personel yemeği: /.test(order.discount_reason ?? '') ? h('button', { class: 'danger', onclick: () => { close(); set(null); } }, 'Personel yemeğini kaldır') : null, h('button', { class: 'quiet', onclick: close }, 'Vazgeç'))); });
+  const exempt = () => {
+    if (order.exempt) return formDialog('KDV istisnası kaldırılsın mı?', [h('p', {}, 'Fiyatlar eski hâline döner, sonra ürün ekleyip çıkarabilirsiniz.')], async () => update(await api(`/orders/${order.id}/exempt`, { on: false })), 'Kaldır');
+    const name = h('input', { maxlength: 120, autocomplete: 'off', required: true }); const doc = h('input', { maxlength: 60, autocomplete: 'off', required: true });
+    formDialog('KDV istisnası (diplomatik)', [h('p', { class: 'muted' }, 'Önce bütün ürünleri ekleyin. İstisna belgesinin aslını görün; faturayı istisna koduyla kesin.'), field('Ad veya temsilcilik', name), field('İstisna belgesi veya kimlik kartı no', doc)], async () => update(await api(`/orders/${order.id}/exempt`, { name: name.value, doc_no: doc.value })), 'KDV’siz yap');
+  };
   // İndirim düğmesi: başka hesap işlemi açıksa önce seçtirir.
-  const cuts = () => [can('discount') && ['İndirim yap', discount], can('comp') && state.settings.staff_meal > 0 && ['Personel yemeği', staffMeal]].filter(Boolean);
+  const cuts = () => [can('discount') && ['İndirim yap', discount], can('comp') && state.settings.staff_meal > 0 && ['Personel yemeği', staffMeal], can('price') && (state.settings.exempt_sales || order?.exempt) && [order?.exempt ? 'KDV istisnasını kaldır' : 'KDV istisnası (diplomatik)', exempt]].filter(Boolean);
   const cut = () => { const list = cuts(); if (list.length === 1) return list[0][1](); dialog('Hesap işlemleri', (close) => h('div', { class: 'stack' }, h('h2', {}, 'Hesap işlemleri'), list.map(([label, fn]) => h('button', { onclick: () => { close(); fn(); } }, label)), h('button', { class: 'quiet', onclick: close }, 'Vazgeç'))); };
   const move = guard(async () => {
     const { tables } = await api('/tables');
@@ -272,7 +277,7 @@ function renderOrder({ order, menu }, ui) {
     tool(table.id ? '‹ Masalar' : '‹ Geri', back, true, 'geri'),
     can('order') ? tool('Not', () => writeNote(fresh.find((i) => i.product_id === lastAdded) ?? fresh.at(-1)), fresh.length, 'not') : null,
     can('customers') ? tool(order?.customer?.name ?? 'Müşteri', customer, order || table.takeaway) : null,
-    cuts().length ? tool(can('discount') ? 'İndirim' : 'Personel yemeği', cut, order) : null, tool('Kupon', voucher, order && !order.discount_kind),
+    cuts().length ? tool(can('discount') || cuts().length > 1 ? 'İndirim' : cuts()[0][0], cut, order) : null, tool('Kupon', voucher, order && !order.discount_kind),
     table.id ? tool('Kişi, garson', info, order) : null,
     can('table_move') ? tool(table.id ? 'Taşı, birleştir' : 'Masaya aktar', move, order) : null,
     can('refund') ? tool('Ödemeler', () => paymentsDialog(order, update), order?.payments.length) : null,
@@ -349,6 +354,7 @@ function renderOrder({ order, menu }, ui) {
         i.status === 'active' && can('order') ? h('button', { 'aria-label': `${i.product_name} 1 adet artır`, onclick: () => again(i) }, '+') : h('span')))),
       (order?.gifts ?? []).map((g) => h('button', { class: 'hediye', onclick: () => { const p = products.find((x) => x.id === g.product_id); if (!p || p.sold_out) return toast(`${g.name} ${p ? 'tükendi' : 'bu satışta yok'}`); if (p.options.length) choose(p); else add(p, {}, g.qty); } }, `Hediyeyi ekle: ${g.qty} × ${g.name}`, h('span', {}, g.campaign))),
       h('div', {},
+        order?.exempt ? h('div', { class: 'spread muted' }, `KDV istisnası: ${order.exempt}`, h('span', {}, 'KDV’siz')) : null,
         order?.discount ? h('div', { class: 'spread muted' }, /^Personel yemeği: /.test(order.discount_reason ?? '') ? order.discount_reason : `İndirim${order.discount_kind === 'percent' ? ` %${order.discount_value}` : ''}`, h('span', { class: 'num' }, `−${tl(order.discount)}`)) : null,
         order?.paid ? h('div', { class: 'spread muted' }, 'Ödenen', h('span', { class: 'num' }, tl(order.paid))) : null,
         h('div', { class: 'spread total' }, order?.paid ? 'Kalan' : 'Toplam', h('span', { class: 'num' }, tl(due)))),

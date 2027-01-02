@@ -304,6 +304,7 @@ export async function loadAnalysis(main, isCurrent, from, to) {
     f0.ingredients.length ? table([['Malzeme'], ['Gereken', 1], ['Stok', 1]], f0.ingredients.map((i) => [i.name, qty(i.need, i.unit), h('span', { class: i.stock < i.need ? 'bad' : '' }, qty(i.stock, i.unit))])) : ''),
   panel('Personel', table([['Ad'], ['Adisyon', 1], ['Satış', 1], ['İptal', 1], ['İkram', 1], ['Mesai', 1]], r.staff.map((s) => [s.name, s.orders, tl(s.total), tl(s.voids), tl(s.comps), r.worked.find((w) => w.name === s.name) ? `${r.worked.find((w) => w.name === s.name).hours.toLocaleString('tr-TR')} saat` : '–']), 'Satış yok.')),
   panel('Sipariş kanalları', table([['Kanal'], ['Tür'], ['Adisyon', 1], ['Ciro', 1]], r.types.map((x) => [SOURCES[x.source] ?? x.source, { table: 'Masa', takeaway: 'Al götür', delivery: 'Paket' }[x.type], x.orders, tl(x.total)]), 'Satış yok.')),
+  r.exempt.length ? panel('KDV istisnalı satışlar', table([['Gün'], ['Adisyon', 1], ['Ad'], ['Belge no'], ['Tutar', 1], ['Alınmayan KDV', 1]], r.exempt.map((x) => [new Date(`${x.day}T12:00:00`).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }), x.order_no, x.name, x.doc_no, tl(x.total), tl(x.vat)]))) : '',
   panel('Ürünler', table([['Ürün'], ['Adet', 1], ['Tutar', 1]], r.products.map((p) => [p.name, p.qty, tl(p.total)]), 'Satış yok.')));
 }
 

@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   receipt_footer: 'Teşekkür ederiz',
   auto_lock_minutes: 5,
   staff_meal: 0, // personelin günlük yemek hakkı (kuruş), 0 kapalı
+  exempt_sales: false, // KDV istisnalı (diplomatik) satış adisyonda görünür
   office_lock: true, // arka ofise (menü, stok, rapor, ayar...) girerken yetkili PIN'i sorulur
   require_shift: true,
   void_reasons: ['Müşteri vazgeçti', 'Yanlış girildi', 'Ürün sorunlu'],

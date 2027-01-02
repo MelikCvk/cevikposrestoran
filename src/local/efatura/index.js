@@ -24,7 +24,7 @@ export function invoiceLines(items, total) {
   const list = items.filter((i) => i.status === 'active' && i.unit_price > 0);
   if (!list.length || total <= 0) throw new HttpError(409, 'Faturaya yazılacak ürün yok');
   const zero = list.find((i) => i.vat_rate === 0);
-  if (zero) throw new HttpError(409, `${zero.product_name} KDV'siz. Muafiyet sebebi gerektiren faturayı Nilvera ekranından kesin.`);
+  if (zero) throw new HttpError(409, `${zero.product_name} KDV'siz. İstisna kodu gerektiren faturayı Nilvera ekranından kesin.`);
   const gross = list.map((i) => i.unit_price * i.qty); const paid = share(total, gross);
   return list.map((i, n) => {
     const net = Math.round((paid[n] * 100) / (100 + i.vat_rate)); const full = Math.round((gross[n] * 100) / (100 + i.vat_rate));

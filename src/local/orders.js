@@ -7,13 +7,14 @@ import { consumeStock } from './stock.js';
 import { queueKitchen, queuePrint, openDrawer, receipt, kitchenTicket } from './printing.js';
 import { applyDeals, pendingGifts, RUNNING } from './kampanya.js';
 import { loyaltyOf, checkVoucher } from './sadakat.js';
+import { assertTaxed } from './istisna.js';
 
 export const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
 
 export async function orderView(c, id) {
   const order = (await c.query(
     `select o.id, o.order_no::int, o.type, o.table_id, o.table_name, o.status, o.opened_at, o.discount_kind, o.discount_value, o.discount_reason,
-       o.customer_id, o.customer_label, o.phone, o.address, o.delivery_note, o.source, o.delivery_status, o.courier_id, o.guests, o.voucher_id,
+       o.customer_id, o.customer_label, o.phone, o.address, o.delivery_note, o.source, o.delivery_status, o.courier_id, o.guests, o.voucher_id, (select name from tax_exempt where order_id = o.id) exempt,
        u.name opened_by from orders o left join users u on u.id = o.opened_by where o.id = $1`, [id])).rows[0];
   if (!order) throw new HttpError(404, 'Adisyon bulunamadı');
   const items = (await c.query(
@@ -155,7 +156,7 @@ async function activeCampaign(c, categoryId, productId) {
 async function addItem(c, orderId, body, user, fixedPrice = null) {
   const productId = uuid(body?.product_id);
   const qty = int(body.qty ?? 1, 1, 999, 'adet');
-  await assertNoFiscalJob(c, orderId);
+  await assertNoFiscalJob(c, orderId); await assertTaxed(c, orderId);
   const note = text(body.note, 200, 'not', false).replace(/[\s,]+$/, '');
   const product = (await c.query('select p.*, k.course from products p join categories k on k.id = p.category_id where p.id = $1 and p.active', [productId])).rows[0];
   if (!product) throw new HttpError(404, 'Ürün satışta değil');
@@ -469,7 +470,7 @@ export function mountOrders(app, db) {
       const reason = text(req.body?.reason, 200, 'sebep', kind === 'comp' || !isNew);
       const who = await authorize(db, req, kind === 'comp' ? 'comp' : isNew ? 'void_new' : 'void_sent');
       res.json(await withTx(db, async (c) => {
-        const order = await lockOpenOrder(c, seen.order_id);
+        const order = await lockOpenOrder(c, seen.order_id); await assertTaxed(c, order.id);
         const item = (await c.query('select * from order_items where id = $1 for update', [seen.id])).rows[0];
         const allowed = kind === 'comp' ? ['active'] : ['active', 'comp'];
         if (!allowed.includes(item.status) || qty > item.qty || item.order_id !== order.id || (item.kitchen_status === 'new') !== isNew) {
@@ -526,7 +527,7 @@ export function mountOrders(app, db) {
     const reason = text(req.body.reason, 200, 'sebep');
     const who = await authorize(db, req, 'price');
     res.json(await withTx(db, async (c) => {
-      const order = await lockOpenOrder(c, seen.order_id);
+      const order = await lockOpenOrder(c, seen.order_id); await assertTaxed(c, order.id);
       const old = (await c.query(`select unit_price from order_items where id = $1 and status = 'active'`, [seen.id])).rows[0];
       if (!old) throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
       await c.query('update order_items set unit_price = $2, price_by = $3, deal_id = null, deal_price = null where id = $1', [seen.id, price, (who.approver ?? who.user).id]); await applyDeals(c, order.id);
@@ -573,7 +574,7 @@ export function mountOrders(app, db) {
   app.post('/api/items/:id/stamp', need('order'), async (req, res) => {
     const seen = await findItem(req.params.id);
     res.json(await withTx(db, async (c) => {
-      const order = await lockOpenOrder(c, seen.order_id);
+      const order = await lockOpenOrder(c, seen.order_id); await assertTaxed(c, order.id);
       if (!order.customer_id) throw new HttpError(409, 'Önce adisyona müşteri ekleyin');
       await c.query('select 1 from customers where id = $1 for update', [order.customer_id]);
       const { stamps } = await loyaltyOf(c, order.customer_id);
@@ -627,6 +628,7 @@ export function mountOrders(app, db) {
       const other = locked.find((o) => o.id !== id);
       if (!source) throw new HttpError(409, 'Bu adisyon kapatılmış');
       for (const o of locked) await assertNoFiscalJob(c, o.id);
+      await assertTaxed(c, ...locked.map((o) => o.id));
       if (source.table_id === target) throw new HttpError(400, 'Adisyon zaten bu masada');
       const name = `${table.area} ${table.name}`;
       const detail = { from: source.table_name, to: name, ...(why && { reason: why }) };

@@ -220,7 +220,7 @@ export function mountAdmin(app, db) {
       scale_prefix: /^2\d$/.test(b.scale_prefix) ? b.scale_prefix : DEFAULT_SETTINGS.scale_prefix,
       currencies: list(b.currencies, 6).map((x) => { if (!/^[A-Z]{3}$/.test(x?.code ?? '') || x.code === 'TRY') throw new HttpError(400, 'Döviz kodu EUR gibi üç harf olmalı'); return { code: x.code, rate: int(x.rate, 1, 10_000_000, 'kur') }; }),
       loyalty_tiers: list(b.loyalty_tiers, 6).map((x) => ({ name: text(x?.name, 30, 'seviye adı'), min: int(x.min, 0, 2_000_000_000, 'seviye sınırı'), percent: int(x.percent, 0, 50, 'puan oranı') })).sort((x, y) => x.min - y.min),
-      staff_meal: int(b.staff_meal, 0, 10_000_000, 'personel yemeği'),
+      exempt_sales: b.exempt_sales === true, staff_meal: int(b.staff_meal, 0, 10_000_000, 'personel yemeği'),
       stamp_every: int(b.stamp_every, 0, 100, 'damga sayısı'), stamp_category_id: optUuid(b.stamp_category_id),
     };
     await checkModules(next);

@@ -67,7 +67,7 @@ export function mountReports(app, db) {
     if (from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > 366) throw new HttpError(400, 'Tarih aralığı en fazla bir yıl olabilir');
     const q = (sql) => db.query(sql, [from, to]).then((r) => r.rows);
     const paid = `o.business_day between $1 and $2 and o.status = 'paid'`;
-    const [days, hours, methods, staff, categories, products, types, cost, prep, hoursWorked, shifts, low] = await Promise.all([
+    const [days, hours, methods, staff, categories, products, types, cost, prep, hoursWorked, shifts, exempt, low] = await Promise.all([
       q(`select business_day::text as day, count(*)::float8 orders, coalesce(sum(total), 0)::float8 total from orders o where ${paid} group by 1 order by 1`),
       q(`select extract(hour from closed_at ${IST})::float8 as hour, count(*)::float8 orders, coalesce(sum(total), 0)::float8 total from orders o where ${paid} group by 1 order by 1`),
       q(`select method, sum(amount)::float8 total from payments where business_day between $1 and $2 group by 1 order by total desc`),
@@ -87,6 +87,7 @@ export function mountReports(app, db) {
       q(`select u.name, round((sum(extract(epoch from coalesce(t.out_at, now()) - t.in_at)) / 3600)::numeric, 1)::float hours from time_entries t join users u on u.id = t.user_id
          where (t.in_at ${IST})::date between $1 and $2 group by 1 order by 1`),
       q(`select coalesce(sum(counted_cash - expected_cash), 0)::float8 diff from cash_shifts where business_day between $1 and $2 and closed_at is not null`),
+      q(`select o.business_day::text as day, o.order_no::int, t.name, t.doc_no, o.total, coalesce(round(t.vat * o.total::numeric / nullif(o.subtotal, 0)), 0)::int vat from tax_exempt t join orders o on o.id = t.order_id where ${paid} order by o.closed_at`),
       db.query('select name, stock::float, unit from ingredients where active and min_stock > 0 and stock <= min_stock order by name').then((r) => r.rows),
     ]);
     const revenue = days.reduce((a, d) => a + d.total, 0);
@@ -103,10 +104,11 @@ export function mountReports(app, db) {
       if (last.total < avg * 0.6) alerts.push(`${last.day} cirosu dönem ortalamasının %${Math.round((last.total / avg) * 100)}'i`);
     }
     for (const i of low) alerts.push(`Kritik stok: ${i.name} (${i.stock} ${i.unit})`);
-    const report = { from, to, revenue, orders: days.reduce((a, d) => a + d.orders, 0), days, hours, methods, staff, categories, products, types, ...cost[0], prep_minutes: prep[0].minutes, worked: hoursWorked, alerts };
+    const report = { from, to, revenue, orders: days.reduce((a, d) => a + d.orders, 0), days, hours, methods, staff, categories, products, types, ...cost[0], prep_minutes: prep[0].minutes, worked: hoursWorked, exempt, alerts };
     if (req.query.format !== 'csv') return res.json(report);
     // Excel Türkçe ayarlarıyla açar: noktalı virgül, virgüllü ondalık. Formül enjeksiyonuna karşı kaçış.
-    const lines = [['Gün', 'Adisyon', 'Ciro'], ...days.map((d) => [d.day, d.orders, tl(d.total)]), [], ['Ürün', 'Adet', 'Tutar'], ...products.map((p) => [p.name, p.qty, tl(p.total)])];
+    const lines = [['Gün', 'Adisyon', 'Ciro'], ...days.map((d) => [d.day, d.orders, tl(d.total)]), [], ['Ürün', 'Adet', 'Tutar'], ...products.map((p) => [p.name, p.qty, tl(p.total)]),
+      ...(exempt.length ? [[], ['KDV istisnalı satış', 'Adisyon', 'Ad', 'Belge no', 'Tutar', 'Alınmayan KDV'], ...exempt.map((x) => [x.day, x.order_no, x.name, x.doc_no, tl(x.total), tl(x.vat)])] : [])];
     res.set('content-type', 'text/csv; charset=utf-8').attachment(`rapor-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
   });
 }

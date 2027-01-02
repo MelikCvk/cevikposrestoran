@@ -24,6 +24,7 @@ import { createQrMenu } from './qrmenu/index.js';
 import { mountLoyalty } from './sadakat.js';
 import { mountSupply } from './tedarik.js';
 import { mountStaffMeals } from './personel-yemegi.js';
+import { mountExempt } from './istisna.js';
 import { mountPurchasing } from './satinalma.js';
 import { mountStaff } from './personel.js';
 import { mountPayroll } from './bordro.js';
@@ -64,6 +65,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountSupply(app, db);
   mountPurchasing(app, db);
   mountStaffMeals(app, db);
+  mountExempt(app, db);
   mountStaff(app, db);
   mountPayroll(app, db);
   mountDepots(app, db);
