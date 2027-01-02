@@ -2,6 +2,7 @@ import { randomInt, randomBytes, createHash } from 'node:crypto';
 import QRCode from 'qrcode';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, int, text, audit, getSettings, dayParam } from './lib.js';
+import { openDrawer } from './printing.js';
 import { need, ownerHere } from './auth.js';
 import { parseTable } from './menu-import.js';
 
@@ -69,6 +70,7 @@ export function mountLoyalty(app, db) {
       if (!shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
       const { id } = (await c.query('insert into customers(name, card_no) values ($1, $2) on conflict (card_no) do update set active = true returning id', [name, no])).rows[0];
       await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, 'Kapora', $5)`, [id, -amount, method, shift.id, req.user.id]);
+      if (method === 'cash') await openDrawer(c, req.user);
       await audit(c, req, 'card_load', null, { amount, method });
       return { id };
     }));

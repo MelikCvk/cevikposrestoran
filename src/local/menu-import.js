@@ -73,7 +73,7 @@ export function mountMenuImport(app, db) {
         out.changed++;
         if (old.price !== i.price) out.prices.push({ name: old.name, from: old.price, to: i.price });
         if (preview) continue;
-        await c.query('update products set category_id = $2, price = $3, vat_rate = $4, description = $5 where id = $1', [old.id, cat, i.price, vat, description]);
+        await c.query('update products set category_id = $2, price = $3::int, half_price = round(half_price::numeric * $3::int / nullif(price, 0))::int, vat_rate = $4, description = $5 where id = $1', [old.id, cat, i.price, vat, description]);
         if (old.price !== i.price) await audit(c, req, 'price_change', null, { product: old.name, from: old.price, to: i.price });
       }
       return out;

@@ -1,4 +1,5 @@
 // QR menü, web siparişi (/m/<şube>) ve kasadaki kiosk ekranı (/kiosk/) aynı sayfayı kullanır.
+import { allergenNames } from '/marka/alerjen.js';
 const slug = /^\/m\/([\w-]+)/.exec(location.pathname)?.[1];
 const base = slug ? `/api/public/${slug}` : '/api/public';
 const tableId = new URLSearchParams(location.search).get('t');
@@ -45,9 +46,13 @@ const EN = {
   "Gönder": "Send",
   "Teşekkür ederiz.": "Thank you.",
   "Çok iyi": "Excellent", "İyi": "Good", "Orta": "Average", "Kötü": "Poor", "Çok kötü": "Very poor",
+  "Alerjen": "Allergens", "İçindekiler": "Ingredients", "Bildirilen alerjen yok": "No declared allergens", "Alerjen bilgisi için personele sorun.": "Please ask our staff about allergens.",
   "azalt": "less",
   "artır": "more"
 };
+// Alerjen ve kalori: bilgi girilmemişse müşteri yanılmasın diye açıkça söylenir.
+const facts = (p) => [p.kcal != null && `${p.kcal} kcal`, p.allergens == null ? null : p.allergens.length ? `${t('Alerjen')}: ${allergenNames(p.allergens, en)}` : t('Bildirilen alerjen yok')].filter(Boolean).join(' · ');
+const factBox = (p) => h('div', { class: 'muted besin' }, p.contents ? h('p', {}, `${t('İçindekiler')}: ${p.contents}`) : null, h('p', {}, facts(p)), p.allergens == null ? h('p', {}, t('Alerjen bilgisi için personele sorun.')) : null);
 const t = (s) => (en && EN[s]) || s;
 const nameOf = (x) => (en && x.name_en) || x.name;
 const $ = (id) => document.getElementById(id);
@@ -90,7 +95,7 @@ function render() {
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
   $('cats').replaceChildren(...cats.map((c, n) => h('button', { class: `renk-${(n % 7) + 1}`, onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
   $('main').replaceChildren(...cats.map((c, n) => h('section', { id: c.id, class: `renk-${(n % 7) + 1}` }, h('h2', {}, nameOf(c)), h('div', { class: 'liste' }, menu.products.filter((p) => p.category_id === c.id).map((p) => {
-    const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null), h('span', { class: 'num' }, tl(p.price)), menu.modes.length && !p.sold_out ? h('span', { class: 'ekle', 'aria-hidden': 'true' }, '+') : null];
+    const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null, facts(p) ? h('span', { class: 'muted besin', style: 'display:block' }, facts(p)) : null), h('span', { class: 'num' }, tl(p.price)), menu.modes.length && !p.sold_out ? h('span', { class: 'ekle', 'aria-hidden': 'true' }, '+') : null];
     return menu.modes.length && !p.sold_out ? h('button', { class: `item${p.image ? ' resimli' : ''}`, onclick: () => choose(p) }, inner) : h('div', { class: `item${p.image ? ' resimli' : ''}${p.sold_out ? ' yok' : ''}` }, inner.filter(Boolean));
   })))));
   $('extra').replaceChildren(...(slug ? [menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
@@ -115,7 +120,7 @@ function choose(p) {
       const same = cart.find((i) => i.key === key);
       if (same) same.qty++; else cart.push({ key, product_id: p.id, name: nameOf(p), detail: picked.map((x) => x.c.name).join(', '), options, note: note.value.trim(), qty: 1, price: p.price + picked.reduce((a, x) => a + x.c.price, 0) });
       close(); render();
-    } }, h('h2', { style: 'margin:0' }, nameOf(p)),
+    } }, h('h2', { style: 'margin:0' }, nameOf(p)), factBox(p),
     p.options.map((g, gi) => h('fieldset', {}, h('legend', {}, g.name, g.count ? ` (${g.count})` : ''), inputs.filter((x) => x.g === gi).map((x) => h('label', { class: 'check' }, x.el, x.c.name, x.c.out ? t(' · Tükendi') : '', x.c.price ? h('span', { class: 'muted' }, `+${tl(x.c.price)}`) : null)))),
     h('label', {}, t('Not'), note), error, h('button', { class: 'primary', autofocus: true }, t('Sepete ekle')), h('button', { type: 'button', onclick: close }, t('Vazgeç')));
   });

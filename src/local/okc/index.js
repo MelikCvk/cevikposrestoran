@@ -7,6 +7,7 @@ import { MAX_KURUS, uuid, int, text, audit, getSettings } from '../lib.js';
 import { need, ownerOnly } from '../auth.js';
 import { DATA_DIR } from '../system.js';
 import { orderView, totals, lockOpenOrder, insertPayment, currentShift, settle, refreshFiscal, foreignDetail } from '../orders.js';
+import { openDrawer } from '../printing.js';
 import { buildBasket, paidWith } from './sepet.js';
 import { tokenDriver } from './token.js';
 import { trialDriver } from './deneme.js';
@@ -58,7 +59,7 @@ export function createFiscal(db, { drivers = DRIVERS } = {}) {
       if (job.amount > total - paid) throw new HttpError(409, 'Tutar kalan borçtan fazla');
       const shift = await currentShift(c);
       ids = [];
-      for (const p of paidWith(r, job)) { const id = randomUUID(); ids.push(id); await insertPayment(c, { ...p, id, order_id: order.id, shift_id: shift, user }); }
+      for (const p of paidWith(r, job)) { const id = randomUUID(); ids.push(id); await insertPayment(c, { ...p, id, order_id: order.id, shift_id: shift, user }); if (p.method === 'cash' && job.from_till) await openDrawer(c); }
     }
     await c.query(`update fiscal_jobs set status = 'done', error = null, payment_ids = $2, receipt_no = $3, z_no = $4, result = $5, done_at = now() where id = $1`,
       [job.id, ids, String(r.receiptNo ?? ''), String(r.zNo ?? ''), r]);
@@ -96,8 +97,8 @@ export function createFiscal(db, { drivers = DRIVERS } = {}) {
     const items = (await c.query(`select product_name, options, qty, unit_price, vat_rate, status from order_items where order_id = $1 and status <> 'void' order by created_at, id`, [order.id])).rows;
     const receipted = Object.fromEntries((await c.query(`select v.key, sum(v.value::int)::int n from fiscal_jobs j, jsonb_each_text(j.vat) v where j.order_id = $1 and j.status = 'done' group by 1`, [order.id])).rows.map((x) => [x.key, x.n]));
     const { vat, basket } = buildBasket({ id, order, items, ...t, amount, method, receipted, sections: st.sections, map: (await getSettings(c)).fiscal_sections });
-    await c.query(`insert into fiscal_jobs(id, order_id, kind, method, detail, amount, vat, basket, payment_ids, user_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [id, order.id, jobKind, method, detail ?? null, amount, vat, basket, payments, user.id]);
+    await c.query(`insert into fiscal_jobs(id, order_id, kind, method, detail, amount, vat, basket, payment_ids, user_id, from_till) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [id, order.id, jobKind, method, detail ?? null, amount, vat, basket, payments, user.id, !['mobile', 'kitchen'].includes(user.device_kind)]);
     return id;
   }
   const createSale = (orderId, { id, method, detail, amount, user }) => withTx(db, async (c) => {

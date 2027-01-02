@@ -2,6 +2,7 @@ import { HttpError, withTx } from '../shared/util.js';
 import { normalizePhone } from '../shared/incoming.js';
 import { MAX_KURUS, uuid, int, text, audit, dayParam } from './lib.js';
 import { loyaltyOf } from './sadakat.js';
+import { openDrawer } from './printing.js';
 import { need, authorize, ownerHere } from './auth.js';
 
 export const balanceOf = async (c, id) => (await c.query(
@@ -50,6 +51,7 @@ export function mountCustomers(app, db) {
       const shift = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
       if (!shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
       await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, 'Kapora iadesi', $5)`, [id, amount, method, shift.id, who.user.id]);
+      if (method === 'cash') await openDrawer(c, req.user);
       await audit(c, who, 'deposit_refund', null, { amount, method });
     });
     res.json({ ok: true });
@@ -124,6 +126,7 @@ export function mountCustomers(app, db) {
       const shift = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
       if (!shift) throw new HttpError(409, 'Önce kasayı açın (Kasa ekranı)');
       await c.query(`insert into customer_ledger(customer_id, amount, method, shift_id, note, user_id) values ($1, $2, $3, $4, $6, $5)`, [id, -amount, method, shift.id, req.user.id, deposit ? 'Kapora' : 'Tahsilat']);
+      if (method === 'cash') await openDrawer(c, req.user);
       await audit(c, req, deposit ? 'deposit' : 'account_collect', null, { amount, method });
     });
     res.json({ ok: true });

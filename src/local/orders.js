@@ -4,7 +4,7 @@ import { MAX_KURUS, uuid, optUuid, int, text, audit, getSettings } from './lib.j
 import { authorize, need } from './auth.js';
 import { balanceOf } from './customers.js';
 import { consumeStock } from './stock.js';
-import { queueKitchen, queuePrint, receipt, kitchenTicket } from './printing.js';
+import { queueKitchen, queuePrint, openDrawer, receipt, kitchenTicket } from './printing.js';
 import { loyaltyOf, checkVoucher } from './sadakat.js';
 
 export const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
@@ -161,7 +161,10 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
   if (product.sold_out) throw new HttpError(409, `${product.name} tükendi`);
   const { type } = (await c.query('select type from orders where id = $1', [orderId])).rows[0];
   if (fixedPrice === null && product.channel !== 'all' && (product.channel === 'table') !== (type === 'table')) throw new HttpError(409, `${product.name} ${type === 'table' ? 'yalnızca paket ve al götür' : 'yalnızca masa'} siparişinde satılır`);
-  const options = resolveOptions(product, body.options);
+  // Yarım ve bir buçuk porsiyon: fiyatı ürünün yarım porsiyon fiyatından gelir, reçete aynı oranda düşer.
+  const { portion } = body;
+  if (portion != null && (![0.5, 1.5].includes(portion) || product.half_price === null || product.unit === 'kg')) throw new HttpError(400, `${product.name} yarım porsiyon satılmıyor`);
+  const options = [...(portion ? [{ name: portion < 1 ? 'Yarım porsiyon' : 'Bir buçuk porsiyon', price: 0, factor: portion }] : []), ...resolveOptions(product, body.options)];
   await assertParts(c, options);
   const weight = product.unit === 'kg' ? int(body.weight, 1, 100_000, 'gram') : null;
   if (weight && qty !== 1) throw new HttpError(400, 'Tartılı ürün tek tek eklenir');
@@ -169,7 +172,7 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
     const r = await c.query('update products set remaining = remaining - $2, sold_out = remaining = $2 where id = $1 and remaining >= $2', [productId, qty]);
     if (!r.rowCount) throw new HttpError(409, `${product.name}: ${product.remaining} porsiyon kaldı`);
   }
-  const base = channelPrice(product, type);
+  const full = channelPrice(product, type); const base = !portion ? full : portion < 1 ? product.half_price : full + product.half_price;
   const listPrice = (weight ? Math.round((base * weight) / 1000) : base) + options.reduce((a, o) => a + o.price, 0);
   const campaign = fixedPrice === null ? await activeCampaign(c, product.category_id) : null;
   const price = fixedPrice ?? (campaign ? Math.round((listPrice * (100 - campaign.percent)) / 100) : listPrice);
@@ -666,6 +669,7 @@ export function mountOrders(app, db) {
       if (amount > total - paid) throw new HttpError(409, 'Tutar kalan borçtan fazla');
       await insertPayment(c, { id, order_id: orderId, method, amount, detail, shift_id: await currentShift(c), user: req.user });
       await applyCustomer(c, order, { method, amount, creditOnly }, req.user);
+      if (method === 'cash') await openDrawer(c, req.user);
       if (method === 'account') await audit(c, who, 'account_charge', orderId, { table: order.table_name, amount });
       if (['cash', 'card', 'meal'].includes(method) && (await getSettings(c)).fiscal_device) await audit(c, req, 'fiscal_bypass', orderId, { table: order.table_name, amount });
       await settle(c, order, req.user);
@@ -705,6 +709,7 @@ export function mountOrders(app, db) {
       if (method && !['cash', 'card'].includes(p.method)) throw new HttpError(409, 'Yalnızca nakit ve kart ödemesi düzeltilebilir');
       await insertPayment(c, { ...base, method: p.method, detail: p.detail, amount: -p.amount, refund_of: id });
       await applyCustomer(c, order, { method: p.method, amount: -p.amount }, who.user);
+      if (!method && p.method === 'cash') await openDrawer(c, req.user);
       if (method) {
         const fixed = randomUUID();
         await insertPayment(c, { ...base, id: fixed, method, amount: p.amount });

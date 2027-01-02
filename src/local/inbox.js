@@ -7,6 +7,7 @@ import { saveIncoming } from './extras.js';
 import { pushOutgoing } from './merkez.js';
 import { saveVouchers, pushBalances } from './sadakat.js';
 import { REMOTE, applyRemote } from './uzaktan.js';
+import { cleanAllergens } from '../shared/marka/alerjen.js';
 import { syncCustomers } from './crm.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
@@ -24,6 +25,8 @@ const copyMenu = (db, { categories, prices, only_new: onlyNew }) => withTx(db, a
       const f = [cat.id, p.name, old && !prices ? old.price : p.price, p.vat_rate, p.name_en ?? '', p.description ?? '', p.description_en ?? ''];
       const id = old ? (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, name_en = $5, description = $6, description_en = $7, active = true where id = $8 returning id', [...f, old.id])).rows[0].id
         : (await c.query('insert into products(category_id, name, price, vat_rate, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7) returning id', f)).rows[0].id;
+      // Eski sürümdeki merkez bu alanları göndermez; o zaman şubedeki bilgi korunur.
+      if (p.contents !== undefined) await c.query('update products set contents = $2, allergens = $3, kcal = $4, half_price = case when $5 then $6::int else half_price end where id = $1', [id, String(p.contents ?? '').slice(0, 1000), p.allergens ? JSON.stringify(cleanAllergens(p.allergens)) : null, p.kcal ?? null, !old || !!prices, p.half_price ?? null]);
       later.push([id, p.options ?? []]);
       if (old && prices && old.price !== p.price) await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`, [CENTRAL_USER, JSON.stringify({ product: p.name, from: old.price, to: p.price })]);
     }
@@ -77,7 +80,7 @@ async function runCommand(db, { id, type, payload }) {
   await withTx(db, async (c) => {
     const p = (await c.query('select name, price from products where id = $1 for update', [payload.product_id])).rows[0];
     if (!p) throw new Error('Ürün bulunamadı');
-    await c.query('update products set price = $2, active = $3 where id = $1', [payload.product_id, payload.price, payload.active]);
+    await c.query('update products set price = $2::int, active = $3, half_price = round(half_price::numeric * $2::int / nullif(price, 0))::int where id = $1', [payload.product_id, payload.price, payload.active]);
     if (p.price !== payload.price) {
       await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`,
         [CENTRAL_USER, JSON.stringify({ product: p.name, from: p.price, to: payload.price })]);

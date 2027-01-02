@@ -45,7 +45,10 @@ export async function receipt({ settings, order }) {
 const CP857 = { Ç: 0x80, ü: 0x81, é: 0x82, â: 0x83, ç: 0x87, î: 0x8c, ı: 0x8d, ö: 0x94, û: 0x96, İ: 0x98, Ö: 0x99, Ü: 0x9a, Ş: 0x9e, ş: 0x9f, Ğ: 0xa6, ğ: 0xa7 };
 const encode = (s) => Buffer.from([...s].map((ch) => CP857[ch] ?? (ch >= ' ' && ch <= '~' ? ch.charCodeAt(0) : 0x3f)));
 
+// Para çekmecesi fiş yazıcısına takılır ve yazıcıya gönderilen kısa bir elektrik komutuyla açılır. İki uç da denenir.
+const DRAWER = Buffer.from([0x1b, 0x70, 0, 25, 250, 0x1b, 0x70, 1, 25, 250]);
 export function toEscPos(lines, width) {
+  if (lines[0]?.drawer) return DRAWER;
   const out = [Buffer.from([0x1b, 0x40, 0x1b, 0x74, 13])]; // sıfırla, CP857
   for (const l of lines) {
     if (l.qr) {
@@ -70,6 +73,13 @@ export function toEscPos(lines, width) {
 
 export const queuePrint = (c, printerId, title, lines) =>
   c.query('insert into print_jobs(printer_id, title, lines) values ($1, $2, $3)', [printerId, title, JSON.stringify(lines)]);
+
+// Nakit alınınca veya verilince çekmeceyi açar. Garson telefonundan alınan ödemede kasa başında kimse olmayabilir, açılmaz.
+export async function openDrawer(c, user = null) {
+  if (['mobile', 'kitchen'].includes(user?.device_kind)) return false;
+  return !!(await c.query(`insert into print_jobs(printer_id, title, lines) select p.id, 'Para çekmecesi', '[{"drawer":true}]' from printers p join settings s on s.key = 'drawer_printer_id' and s.value #>> '{}' = p.id::text
+    where p.active and not exists (select 1 from print_jobs where printer_id = p.id and status = 'pending' and lines->0 ? 'drawer')`)).rowCount;
+}
 
 // Ürünleri kategorilerinin yazıcısına (yoksa genel mutfak yazıcısına) ayırıp fişe döker.
 export async function queueKitchen(c, { title, order, items, user, settings }) {
@@ -112,9 +122,11 @@ function send({ host, port }, data) {
 // Her yazıcının sıradaki işini gönderir; bozuk yazıcı diğerlerini bekletmez.
 export async function printOnce(db) {
   await db.query(`update print_jobs set status = 'failed' where status = 'pending' and created_at < now() - interval '30 minutes'`);
+  // Geç kalan çekmece komutu uygulanmaz: yazıcı sonradan açılınca çekmece kendi kendine açılmasın.
+  await db.query(`update print_jobs set status = 'done', last_error = 'Zamanında gönderilemedi' where status = 'pending' and lines->0 ? 'drawer' and created_at < now() - interval '20 seconds'`);
   const { rows } = await db.query(
     `select distinct on (j.printer_id) j.id, j.lines, j.next_try_at <= now() due, p.host, p.port, p.width
-     from print_jobs j join printers p on p.id = j.printer_id where j.status = 'pending' order by j.printer_id, j.id`);
+     from print_jobs j join printers p on p.id = j.printer_id where j.status = 'pending' order by j.printer_id, (j.lines->0 ? 'drawer') desc, j.id`);
   const due = rows.filter((r) => r.due);
   await Promise.all(due.map(async (j) => {
     try {

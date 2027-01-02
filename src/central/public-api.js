@@ -28,7 +28,7 @@ export function mountPublicApi(app, db) {
   const menuOf = async (id, takeaway = true) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [id]),
-      db.query(`select id, category_id, name, name_en, description, description_en, case when $2 then coalesce(takeaway_price, price) else price end price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out,
+      db.query(`select id, category_id, name, name_en, description, description_en, contents, allergens, kcal, case when $2 then coalesce(takeaway_price, price) else price end price, coalesce(options, '[]') options, coalesce(sold_out, false) sold_out,
         (select hash from product_images m where m.restaurant_id = products.restaurant_id and m.product_id = products.id) image from products where restaurant_id = $1 and active and coalesce(unit, 'adet') = 'adet' and coalesce(channel, 'all') in ('all', case when $2 then 'takeaway' else 'table' end) order by name`, [id, takeaway])]);
     const out = new Set((await db.query('select id from products where restaurant_id = $1 and (sold_out or not active)', [id])).rows.map((p) => p.id));
     for (const p of products.rows) p.options = p.options.map((g) => ({ ...g, choices: g.choices.map((x) => (out.has(x.product_id) ? { ...x, out: true } : x)) }));

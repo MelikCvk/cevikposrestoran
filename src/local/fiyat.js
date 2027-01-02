@@ -30,7 +30,7 @@ async function apply(c, plan, status, back = false) {
   const who = { user: { id: plan.user_id, name: plan.user_name } }; const skipped = [];
   for (const i of plan.items) {
     const [from, to, tfrom, tto] = back ? [i.to, i.from, i.tto, i.tfrom] : [i.from, i.to, i.tfrom, i.tto];
-    const r = await c.query('update products set price = $2, takeaway_price = $3 where id = $1 and price = $4 and takeaway_price is not distinct from $5', [i.id, to, tto, from, tfrom]);
+    const r = await c.query('update products set price = $2::int, takeaway_price = $3, half_price = round(half_price::numeric * $2::int / nullif(price, 0))::int where id = $1 and price = $4 and takeaway_price is not distinct from $5', [i.id, to, tto, from, tfrom]);
     if (!r.rowCount) { skipped.push(i.name); continue; }
     await audit(c, who, 'price_change', null, { product: i.name, from: from === to ? tfrom : from, to: from === to ? tto : to, reason: back ? `${plan.title} geri alındı` : plan.title });
   }

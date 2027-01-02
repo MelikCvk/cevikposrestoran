@@ -7,6 +7,7 @@ let table = null; // { id, area, name } | { orderId, name } | { takeaway: true, 
 let soldOutMode = false;
 let query = '';
 let times = 1; // sıradaki üründen kaç adet eklenecek
+let portion = null; // sıradaki ürün yarım (0.5) veya bir buçuk (1.5)
 let lastAdded = null; // Not düğmesi son eklenen ürüne yazar
 let area = null; // masa ekranında seçili alan
 let scan = null; // barkod okuyucudan gelen kodu işleyen açık adisyon
@@ -104,7 +105,7 @@ const once = (fn) => { let busy = false; return async () => { if (busy) return; 
 const optionText = (i) => i.options.map((o) => o.name).join(', ');
 
 function renderOrder({ order, menu }, ui) {
-  const back = () => { openOrder(null); ui.reload(); };
+  const back = () => { times = 1; portion = null; openOrder(null); ui.reload(); };
   const update = (o) => {
     if (o.status !== 'open') {
       const p = o.payments.filter((x) => !x.refund_of && !x.refunded).pop(); const other = p?.method === 'cash' ? 'card' : 'cash';
@@ -135,8 +136,9 @@ function renderOrder({ order, menu }, ui) {
     return api(path, { product_id: p.id, qty: 1, ...(table.takeaway && { type: table.type, label: table.label, customer_id: table.customer_id, address: table.address, delivery_note: table.delivery_note }), ...extra });
   };
   const add = guard(async (p, extra, n = times) => {
-    let o = await send(p, { qty: extra?.weight ? 1 : n, ...extra });
-    times = 1; lastAdded = p.id;
+    if (portion && p.half_price == null) { portion = null; throw new Error(`${p.name}: yarım porsiyon fiyatı girilmemiş (Menü)`); }
+    let o = await send(p, { qty: extra?.weight ? 1 : n, ...(portion && { portion }), ...extra });
+    times = 1; portion = null; lastAdded = p.id;
     if (table.guests && !o.guests) { const { guests } = table; delete table.guests; o = await api(`/orders/${o.id}/info`, { guests }); }
     update(o);
   });
@@ -144,9 +146,9 @@ function renderOrder({ order, menu }, ui) {
   const again = (i) => {
     const p = products.find((x) => x.id === i.product_id);
     if (!p || p.sold_out) return toast(`${i.product_name} ${p ? 'tükendi' : 'satışta değil'}`);
-    const at = []; let k = 0;
+    const size = { 'Yarım porsiyon': 0.5, 'Bir buçuk porsiyon': 1.5 }[i.options[0]?.name]; const at = []; let k = size ? 1 : 0;
     p.options.forEach((g, gi) => { for (let n = 0; k < i.options.length && (g.multi || !n); n++) { const ci = g.choices.findIndex((x) => x.name === i.options[k].name); if (ci < 0) break; at.push([gi, ci]); k++; } });
-    return p.unit === 'kg' || k < i.options.length ? choose(p) : add(p, { note: i.note, options: at }, 1);
+    return p.unit === 'kg' || k < i.options.length ? choose(p) : add(p, { note: i.note, options: at, portion: size }, 1);
   };
   const choose = (p, weight) => {
     if (soldOutMode) {
@@ -313,7 +315,8 @@ function renderOrder({ order, menu }, ui) {
     h('button', { 'aria-pressed': String(times > 6), onclick: () => {
       const n = h('input', { inputmode: 'numeric', value: String(times), maxlength: 3, autocomplete: 'off', class: 'buyuk-rakam' });
       formDialog('Kaç adet?', [h('div', { class: 'stack tuslu' }, n, numPad(() => n))], () => { const v = Number(n.value); if (!Number.isInteger(v) || v < 1) throw new Error('Adet yazın'); setTimes(v); }, 'Tamam');
-    } }, times > 6 ? `${times}×` : 'Adet'));
+    } }, times > 6 ? `${times}×` : 'Adet'),
+    ...(products.some((p) => p.half_price != null) ? [[0.5, '½'], [1.5, '1½']].map(([v, label]) => h('button', { class: 'porsiyon', 'aria-pressed': String(portion === v), 'aria-label': v < 1 ? 'Yarım porsiyon' : 'Bir buçuk porsiyon', onclick: () => { portion = portion === v ? null : v; drawCounts(); } }, label)) : []));
   drawCounts();
   const held = items.filter((i) => i.status !== 'void' && i.kitchen_status === 'sent' && !i.fired);
   const c = order?.customer;

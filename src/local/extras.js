@@ -43,7 +43,7 @@ export function mountPublic(app, db) {
 }
 export async function publicMenu(db) {
   const [s, categories, products] = await Promise.all([getSettings(db), db.query('select id, name, name_en from categories order by sort, name'),
-    db.query('select id, category_id, name, name_en, description, description_en, coalesce(takeaway_price, price) price, options, sold_out, (select hash from product_images where product_id = products.id) image from products where active and unit = \'adet\' and channel <> \'table\' order by name')]);
+    db.query('select id, category_id, name, name_en, description, description_en, contents, allergens, kcal, coalesce(takeaway_price, price) price, options, sold_out, (select hash from product_images where product_id = products.id) image from products where active and unit = \'adet\' and channel <> \'table\' order by name')]);
   // Tükenen kombo parçası menüde seçilemez.
   const out = new Set((await db.query('select id from products where sold_out or not active')).rows.map((p) => p.id));
   for (const p of products.rows) p.options = p.options.map((g) => ({ ...g, choices: g.choices.map((x) => (out.has(x.product_id) ? { ...x, out: true } : x)) }));

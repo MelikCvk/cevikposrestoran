@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS = {
   void_reasons: ['Müşteri vazgeçti', 'Yanlış girildi', 'Ürün sorunlu'],
   kitchen_printer_id: null,
   receipt_printer_id: null,
+  drawer_printer_id: null, // para çekmecesinin takılı olduğu yazıcı; boşsa çekmece açılmaz
   loyalty_percent: 0,
   meal_cards: ['Multinet', 'Pluxee', 'Edenred', 'Setcard', 'Metropol'],
   backup_dir2: '',

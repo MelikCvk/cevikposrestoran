@@ -64,7 +64,7 @@ export function mountManagement(app, db) {
   app.post('/api/panel/menu/copy', json, async (req, res) => {
     const [from, to] = await fromTo(req);
     const [cats, products] = await Promise.all([db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [from]),
-      db.query('select id, category_id, name, price, vat_rate, options, name_en, description, description_en, active from products where restaurant_id = $1 order by name', [from])]);
+      db.query('select id, category_id, name, price, vat_rate, options, name_en, description, description_en, contents, allergens, kcal, half_price, active from products where restaurant_id = $1 order by name', [from])]);
     const names = new Map(products.rows.map((p) => [p.id, p.name]));
     const categories = cats.rows.map((k) => ({ name: k.name, name_en: k.name_en ?? '', products: products.rows.filter((p) => p.active && p.category_id === k.id).map(({ id: _, category_id: __, active: ___, ...p }) => ({ ...p,
       options: (p.options ?? []).map((g) => ({ ...g, choices: g.choices.map((x) => (x.product_id ? { ...x, part: names.get(x.product_id) } : x)) })) })) })).filter((k) => k.products.length);
