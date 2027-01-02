@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { uuid, text, audit, getSettings, dayParam } from './lib.js';
 import { need } from './auth.js';
+import { CHECKS } from './gorev.js';
 import { moduleOpen } from './public/moduller.js';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -54,12 +55,12 @@ export function mountLeaves(app, db) {
 // Değiştikçe merkeze gider. Ücret, avans ve bordro gönderilmez.
 export async function pushStaff(db, call, s) {
   const open = moduleOpen(s, 'staff'); const q = async (sql) => (open ? (await db.query(sql)).rows : []);
-  const [plans, hours, working, links, leaves] = await Promise.all([
+  const [plans, hours, working, links, leaves, checks] = await Promise.all([
     q(`select p.user_id, p.day::text, p.kind, to_char(p.start_time, 'HH24:MI') start_time, to_char(p.end_time, 'HH24:MI') end_time, p.note from shift_plans p join users u on u.id = p.user_id and u.active where p.day between ${BUSINESS_DAY_SQL} - 14 and ${BUSINESS_DAY_SQL} + 60 order by p.day, p.user_id`),
     q(`select user_id, (in_at at time zone 'Europe/Istanbul')::date::text as day, round((sum(extract(epoch from out_at - in_at)) / 3600)::numeric, 2)::float hours from time_entries where out_at is not null and in_at > now() - interval '62 days' group by 1, 2 order by 2, 1`),
     q('select user_id, in_at from time_entries where out_at is null order by in_at'), q('select l.user_id, l.token_hash from staff_links l join users u on u.id = l.user_id and u.active order by 1'),
-    q(`select id, user_id, kind, from_day::text, to_day::text, note, status, decided_by, created_at from leave_requests where created_at > now() - interval '180 days' order by created_at`)]);
-  const data = { plans, hours, working, links, leaves }; const hash = sha(JSON.stringify(data)); if (hash === s.staff_sent || (!s.staff_sent && !Object.values(data).some((x) => x.length))) return;
+    q(`select id, user_id, kind, from_day::text, to_day::text, note, status, decided_by, created_at from leave_requests where created_at > now() - interval '180 days' order by created_at`), q(CHECKS)]);
+  const data = { plans, hours, working, links, leaves, checks }; const hash = sha(JSON.stringify(data)); if (hash === s.staff_sent || (!s.staff_sent && !Object.values(data).some((x) => x.length))) return;
   await call('/api/sync/staff', data);
   await db.query(`insert into settings values ('staff_sent', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(hash)]);
 }

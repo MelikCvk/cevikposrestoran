@@ -5,6 +5,7 @@ import { templates } from './sablon.js';
 import { stock } from './stok.js';
 import { staff } from './personel.js';
 import { orderPage } from './siparis.js';
+import { tasks } from './gorev.js';
 import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -59,13 +60,13 @@ const many = (list) => new Set(list.map((x) => x.company)).size > 1; // birden �
 const branchLabel = (b, list) => (many(list) ? `${b.company}: ${b.name}` : b.name);
 const picker = (options, value) => h('select', {}, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
 let me = {};
-const reportState = {};
+const reportState = {}; let extra = {};
 const views = {
   summary: ['Özet', async (el, day = '') => {
     const d = await api(`/summary${day && `?day=${day}`}`);
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Özet'), h('input', { type: 'date', 'aria-label': 'Gün', value: d.day, onchange: guard((e) => e.target.value && views.summary[1](el, e.target.value)) })),
       h('section', {}, h('p', { class: 'muted' }, 'Toplam tahsilat'), h('div', { class: 'sum' }, tl(d.restaurants.reduce((a, r) => a + r.total, 0)))),
-      d.restaurants.some((r) => r.alerts.length) ? h('section', {}, h('h2', {}, 'Dikkat edilecekler'), d.restaurants.flatMap((r) => r.alerts.map((a) => h('p', {}, h('b', {}, `${branchLabel(r, d.restaurants)}: `), a)))) : '',
+      d.restaurants.some((r) => r.alerts.length) ? h('section', {}, h('div', { class: 'top' }, h('h2', { style: 'margin:0' }, 'Dikkat edilecekler'), d.rules && extra.limits && h('button', { onclick: () => extra.limits(d.rules) }, 'Uyarı sınırları')), h('div', { class: 'uyarilar' }, d.restaurants.flatMap((r) => r.alerts.map((a) => h('div', {}, h('span', {}, h('b', {}, `${branchLabel(r, d.restaurants)}: `), a), views.tasks && (/görev gecikti$/.test(a) ? h('button', { onclick: () => show('tasks') }, 'Görevleri aç') : h('button', { 'aria-label': `${r.name}: ${a}, görev ver`, onclick: guard(() => extra.assign(r.id, a.slice(0, 120), () => show('tasks'))) }, 'Görev ver'))))))) : '',
       h('section', {}, h('h2', {}, 'Şubeler'), table([['Şube'], ['Tahsilat', 1], ['Nakit', 1], ['Kart', 1], ['Adisyon', 1], ['İptal', 1], ['İkram', 1], ['İndirim', 1], ['Kasa farkı', 1], ['Kritik stok', 1], ['Son bağlantı']],
         d.restaurants.map((r) => [branchLabel(r, d.restaurants), tl(r.total), tl(r.cash), tl(r.card), r.orders, tl(r.voids), tl(r.comps), tl(r.discounts), h('span', { class: r.cash_diff ? 'stale' : '' }, r.cash_diff == null ? '–' : tl(r.cash_diff)), r.low_stock || '–',
           h('span', { class: r.stale ? 'stale' : '' }, when(r.last_seen_at) + (r.stale && r.last_seen_at ? ' (bağlantı yok)' : ''))]), 'Henüz şube yok.')),
@@ -177,7 +178,7 @@ const views = {
   }],
 };
 const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'legal', 'users']]]
-  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['templates', 'menu', 'orderpage', 'stock', 'staff', 'send', 'audits']], ['Gelir', ['royalty']]];
+  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['templates', 'menu', 'orderpage', 'stock', 'staff', 'tasks', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {
@@ -187,7 +188,7 @@ async function drawFilter() {
   const el = $('firma'); el.hidden = firms.length < 2 && !me.company;
   el.replaceChildren(me.company ? h('b', {}, me.company) : field('Firma', h('select', { onchange: (e) => { company = e.target.value; show(current); } }, [['', 'Bütün firmalar'], ...firms].map(([v, t]) => h('option', { value: v, selected: v === company }, t)))));
 }
-const symbol = (k) => icon({ legal: 'shield', crm: 'customers', templates: 'office', orderpage: 'shop' }[k] ?? k);
+const symbol = (k) => icon({ legal: 'shield', crm: 'customers', templates: 'office', orderpage: 'shop', tasks: 'report' }[k] ?? k);
 // Bölüm başlığına menüdeki simge eklenir; renk menü grubuna göredir.
 new MutationObserver(() => {
   const t = $('view').querySelector('h1'); if (!t || t.parentElement.matches('.bas') || t.previousElementSibling) return;
@@ -204,7 +205,8 @@ const { releases, ...rest } = views; for (const k of Object.keys(views)) delete 
 const scope = Object.assign(() => (company ? `?company=${company}` : ''), { ready: () => !!(company || me.company) });
 const firm = (...screens) => Object.assign({}, ...screens.map((f) => f({ h, tl, when, api, guard, table, form, field, check, many, branchLabel, picker, scope, show })));
 const ours = founder({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker });
-Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : firm(crm, templates, stock, staff, orderPage), { releases });
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : firm(crm, templates, stock, staff, orderPage, tasks), { releases });
+extra = { assign: views.assign, limits: views.limits };
 const allowed = GROUPS.flatMap(([, k]) => k); for (const k of Object.keys(views)) if (!allowed.includes(k)) delete views[k];
 $('brand').replaceWith(logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'));
 $('cikis').addEventListener('click', async () => { await fetch('/api/panel-cikis', { method: 'POST' }).catch(() => {}); location.replace(FOUNDER ? '/kurucu/' : '/'); });
@@ -214,6 +216,6 @@ if (!FOUNDER && !me.company) {
   const firm = visiting && (await api('/companies?company=')).find((c) => c.id === visiting); if (!firm) location.replace('/kurucu/');
   else document.body.prepend(h('div', { class: 'bant' }, h('b', {}, `${firm.name} panelini görüyorsunuz.`), 'Yaptığınız değişiklik müşterinin şubelerine gider.', h('a', { href: '/kurucu/' }, 'Kurucu paneline dön')));
 }
-if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k === 'setup' ? 'releases' : ['templates', 'orderpage'].includes(k) ? 'menu' : k)) delete views[k];
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k === 'setup' ? 'releases' : ['templates', 'orderpage'].includes(k) ? 'menu' : k === 'tasks' ? 'staff' : k)) delete views[k];
 const first = GROUPS.flatMap(([, k]) => k).find((k) => views[k]); if (first) show(first);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

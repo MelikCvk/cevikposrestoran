@@ -7,6 +7,7 @@ import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
+import { mountTaskSync, mountTaskAdmin, alertRules } from './gorev.js';
 import { mountOrderPageAdmin } from './siparis.js';
 import { leaveCompany, mountCrm, mountCrmSync } from './crm.js';
 import { mountTemplates, mountTemplateSync } from './sablon.js';
@@ -125,6 +126,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountCrmSync(sync, db);
   mountTemplateSync(sync, db);
   mountStaffSync(sync, db);
+  mountTaskSync(sync, db);
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
@@ -165,6 +167,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   app.use('/api/panel', companyScope);
   mountDemo(app, db, demo);
   mountOrderPageAdmin(app, db);
+  mountTaskAdmin(app, db);
   app.get('/api/panel/summary', async (req, res) => {
     const day = req.query.day || (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');
@@ -180,7 +183,10 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
            (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_void') voids,
            (select coalesce(sum((detail->>'amount')::float8), 0)::float8 from audit_log a where a.restaurant_id = r.id and a.business_day = $1 and a.action = 'item_comp') comps,
            (select sum(counted_cash - expected_cash)::float8 from cash_shifts s where s.restaurant_id = r.id and s.business_day = $1 and s.closed_at is not null) cash_diff,
-           (select coalesce(sum(p2.amount), 0)::float8 / 4 from payments p2 where p2.restaurant_id = r.id and p2.business_day in ($1::date - 7, $1::date - 14, $1::date - 21, $1::date - 28)) avg_total, $1::date < ${BUSINESS_DAY_SQL} day_over
+           (select coalesce(sum(p2.amount), 0)::float8 / 4 from payments p2 where p2.restaurant_id = r.id and p2.business_day in ($1::date - 7, $1::date - 14, $1::date - 21, $1::date - 28)) avg_total, $1::date < ${BUSINESS_DAY_SQL} day_over,
+           (select alert_rules from companies where id = r.company_id) rules, (select s.data->'checks' from staff_snapshots s where s.restaurant_id = r.id) checks,
+           (select count(*)::int from tasks t where t.restaurant_id = r.id and t.status = 'open' and t.due_day < (now() at time zone 'Europe/Istanbul')::date) late_tasks,
+           (select count(*)::int from web_orders w where w.restaurant_id = r.id and w.status = 'pending' and w.created_at between now() - interval '3 hours' and now() - interval '10 minutes') waiting_orders
          from restaurants r left join payments p on p.restaurant_id = r.id and p.business_day = $1
          where r.active and ($2::uuid is null or r.company_id = $2) group by r.id order by total desc, r.name`, [day, req.company]),
       db.query(
@@ -189,7 +195,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
          where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and ($2::uuid is null or o.restaurant_id in (select id from restaurants where company_id = $2))
          group by 1 order by total desc limit 10`, [day, req.company]),
     ]);
-    res.json({ day, restaurants: restaurants.rows.map((r) => ({ ...r, alerts: branchAlerts(r) })), products: products.rows });
+    res.json({ day, rules: req.company ? alertRules(restaurants.rows[0]?.rules) : null, restaurants: restaurants.rows.map(({ rules, checks, ...r }) => ({ ...r, alerts: branchAlerts({ ...r, checks: checks ?? [], day }, alertRules(rules)) })), products: products.rows });
   });
 
   const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };

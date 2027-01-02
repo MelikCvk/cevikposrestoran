@@ -13,10 +13,10 @@ const planText = (p) => (!p ? '–' : p.kind === 'work' ? `${p.start_time}-${p.e
 export const staff = {
   load: async () => {
     week ??= monday(today());
-    const [myLeaves, lists, mine, manage] = await Promise.all([api('/my-leaves'), api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api('/leaves'), api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets'), api(`/payslips?month=${month ?? today().slice(0, 7)}`)]) : null]);
-    return { myLeaves, lists, mine, leaves: manage?.[0], shifts: manage?.[1], payroll: manage?.[2], assets: manage?.[3], slips: manage?.[4] };
+    const [myLeaves, tasks, lists, mine, manage] = await Promise.all([api('/my-leaves'), api('/tasks'), api('/checklists'), api('/my-shifts'), can('staff') ? Promise.all([api('/leaves'), api(`/shifts?start=${week}`), api(`/payroll${month ? `?month=${month}` : ''}`), api('/assets'), api(`/payslips?month=${month ?? today().slice(0, 7)}`)]) : null]);
+    return { myLeaves, tasks, lists, mine, leaves: manage?.[0], shifts: manage?.[1], payroll: manage?.[2], assets: manage?.[3], slips: manage?.[4] };
   },
-  render({ myLeaves, lists, mine, leaves, shifts, payroll, assets, slips }, ui) {
+  render({ myLeaves, tasks, lists, mine, leaves, shifts, payroll, assets, slips }, ui) {
     const done = () => ui.reload();
     const run = (l) => () => {
       const rows = l.items.map((i) => { const c = i.kind === 'check' ? check(i.label, false) : null; const n = c ? null : input('', { inputmode: 'decimal', required: true }); const note = input('', { maxlength: 200, placeholder: 'Açıklama (sorun varsa)', 'aria-label': `${i.label} açıklama` });
@@ -40,6 +40,11 @@ export const staff = {
       });
     };
     const out = [h('h1', { class: 'head' }, 'Personel')];
+    const addTask = () => { const title = input('', { required: true, maxlength: 120 }); const who = select([['', 'Herkes'], ...shifts.users.map((u) => [u.id, u.name])]); const due = h('input', { type: 'date' }); const note = h('textarea', { rows: 3, maxlength: 500 });
+      formDialog('Görev ver', [field('Görev', title), field('Kime', who), field('Son gün (isteğe bağlı)', due), field('Açıklama', note)], async () => { await api('/tasks', { title: title.value, user_id: who.value || null, due_day: due.value || null, note: note.value }); toast('Görev verildi'); done(); }, 'Görevi ver'); };
+    const finish = (t) => () => { const note = input('', { maxlength: 300 }); formDialog(t.title, [t.note ? h('p', {}, t.note) : null, field('Not (isteğe bağlı)', note)], async () => { await api(`/tasks/${t.id}/done`, { note: note.value }); toast('Görev bitti'); done(); }, 'Bitti'); };
+    if (tasks.length || can('staff')) out.push(h('section', { class: 'panel scroll' }, head('Görevler', can('staff') ? h('button', { onclick: addTask }, 'Görev ver') : null), table([['Görev'], ['Kime'], ['Son gün'], ['', 1]], tasks.map((t) => [h('span', {}, h('b', {}, t.title), t.central ? h('small', { class: 'muted' }, ' Merkezden') : null), t.user_name ?? 'Herkes', t.due_day ? h('span', { class: t.late && t.status === 'open' ? 'bad' : '' }, shortDay(t.due_day) + (t.late && t.status === 'open' ? ', gecikti' : '')) : '–',
+      t.status === 'done' ? `${t.done_by} bitirdi` : h('span', { class: 'row end' }, can('staff') && !t.central ? h('button', { 'aria-label': `${t.title} görevini kaldır`, onclick: () => formDialog('Görevi kaldır', [h('p', {}, t.title)], async () => { await api(`/tasks/${t.id}`, undefined, 'DELETE'); done(); }, 'Kaldır') }, 'Kaldır') : null, h('button', { class: 'onay', 'aria-label': `${t.title} bitti`, onclick: finish(t) }, 'Bitti'))]), 'Açık görev yok.')));
     out.push(h('section', { class: 'panel scroll' }, head('Bugünkü kontrol listeleri', can('staff') ? h('button', { onclick: () => editList() }, 'Liste ekle') : null), table([['Liste'], ['Durum'], ['', 1]], lists.lists.filter((l) => l.active || can('staff')).map((l) => { const n = lists.runs.filter((r) => r.checklist_id === l.id); const bad = n.filter((r) => r.problems).length;
       return [l.name + (l.active ? '' : ' (kapalı)'), h('span', { class: bad ? 'bad' : '' }, `${n.length}/${l.per_day} yapıldı${bad ? `, ${bad} kayıtta sorun` : ''}`), h('span', { class: 'row end' }, n.length ? h('button', { 'aria-label': `${l.name} son kayıt`, onclick: showRun(n[0]) }, 'Son kayıt') : null, l.active ? h('button', { class: n.length < l.per_day ? 'primary' : '', 'aria-label': `${l.name} doldur`, onclick: run(l) }, 'Doldur') : null, can('staff') ? h('button', { 'aria-label': `${l.name} düzenle`, onclick: () => editList(l) }, 'Düzenle') : null)]; }), 'Açılış, kapanış ve hijyen kontrolleri için liste ekleyin.')));
     if (mine.length) out.push(panel('Benim vardiyam', table([['Gün'], ['Plan'], ['Not']], mine.map((p) => [new Date(`${p.day}T12:00:00`).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }), planText(p), p.note]))));

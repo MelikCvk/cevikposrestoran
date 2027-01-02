@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { HttpError, withTx } from '../shared/util.js';
 import { rateLimit } from '../shared/incoming.js';
 import { ownBranches } from './firma.js';
+import { phoneTasks, finishByPhone } from './gorev.js';
 
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i; const DAY = /^\d{4}-\d{2}-\d{2}$/; const HEX = /^[0-9a-f]{64}$/;
 const id = (v) => { if (typeof v !== 'string' || !UUID.test(v)) throw new HttpError(400, 'Geçersiz kayıt'); return v; };
@@ -19,7 +20,7 @@ export function mountStaffSync(sync, db) {
     const b = req.body ?? {}; const me = req.restaurant.id; const lists = ['plans', 'hours', 'working', 'links', 'leaves'].map((k) => b[k]);
     if (lists.some((x) => !Array.isArray(x) || x.length > 20_000) || lists.flat().some((x) => !UUID.test(x?.user_id ?? '')) || b.links.some((x) => !HEX.test(x.token_hash ?? ''))) throw new HttpError(400, 'Geçersiz personel özeti');
     await withTx(db, async (c) => {
-      await c.query('insert into staff_snapshots values ($1, $2, now()) on conflict (restaurant_id) do update set data = excluded.data, updated_at = now()', [me, JSON.stringify({ plans: b.plans, hours: b.hours, working: b.working })]);
+      await c.query('insert into staff_snapshots values ($1, $2, now()) on conflict (restaurant_id) do update set data = excluded.data, updated_at = now()', [me, JSON.stringify({ plans: b.plans, hours: b.hours, working: b.working, checks: Array.isArray(b.checks) ? b.checks.slice(0, 200) : [] })]);
       await c.query('delete from staff_links where restaurant_id = $1', [me]);
       for (const l of b.links) await c.query('insert into staff_links values ($1, $2, $3) on conflict do nothing', [l.token_hash, me, l.user_id]);
       for (const l of b.leaves) await c.query(`insert into leave_requests(id, restaurant_id, user_id, kind, from_day, to_day, note, status, decided_by, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -41,8 +42,9 @@ export function mountStaffPage(app, db) {
   api.get('/', async (req, res) => {
     const s = req.staff; const own = (k) => (s.data?.[k] ?? []).filter((x) => x.user_id === s.user_id).map(({ user_id: _, ...x }) => x);
     const [{ d }, leaves] = [(await db.query(`select ${TODAY}::text d`)).rows[0], (await db.query('select id, kind, from_day::text, to_day::text, note, status, decided_by from leave_requests where restaurant_id = $1 and user_id = $2 order by created_at desc limit 20', [s.restaurant_id, s.user_id])).rows];
-    res.json({ name: s.name, restaurant: s.restaurant, today: d, updated_at: s.updated_at, plans: own('plans').filter((p) => p.day >= d), hours: own('hours'), working: own('working')[0]?.in_at ?? null, leaves });
+    res.json({ name: s.name, restaurant: s.restaurant, today: d, updated_at: s.updated_at, plans: own('plans').filter((p) => p.day >= d), hours: own('hours'), working: own('working')[0]?.in_at ?? null, leaves, tasks: await phoneTasks(db, s) });
   });
+  api.post('/gorev/:id', async (req, res) => { await finishByPhone(db, req.staff, req.params.id, req.body?.note); res.json({ ok: true }); });
   api.post('/izin', async (req, res) => {
     const b = req.body ?? {}; const s = req.staff; const [from, to] = [day(b.from_day), day(b.to_day || b.from_day)]; if (!KINDS.includes(b.kind)) throw new HttpError(400, 'İzin türünü seçin');
     if (to < from) throw new HttpError(400, 'Bitiş günü başlangıçtan önce olamaz'); if ((Date.parse(to) - Date.parse(from)) / 86400_000 >= 60) throw new HttpError(400, 'Tek istek en çok 60 gün olabilir');

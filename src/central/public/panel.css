@@ -43,3 +43,5 @@ dialog button.primary { background: #1f7a33; border-color: #1f7a33; min-height: 
 label.row { flex-wrap: nowrap; }
 /* Personel */
 .hafta th, .hafta td { padding: 4px; text-align: center; } .hafta th:first-child, .hafta td:first-child { text-align: left; } .hafta td small { display: block; } .hafta .bugun { color: var(--main); font-weight: 700; } .hafta button { width: 100%; min-width: 92px; padding: 4px 6px; border-color: transparent; font-weight: 600; font-size: 14px; } .hafta button.work { background: var(--ok-soft); color: #155724; } .hafta button.off { background: #eceff1; } .hafta button.annual { background: var(--info-soft); color: #1b4f82; } .hafta button.sick { background: #fdecea; color: #8c1d17; } .hafta button.bos { background: none; color: var(--muted); border: 1px dashed var(--line); } .hafta button.giden { outline: 2px dashed #e0a100; }
+.uyarilar { display: grid; margin-top: 8px; } .uyarilar > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.uyarilar button { white-space: nowrap; flex: none; }

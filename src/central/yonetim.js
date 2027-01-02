@@ -143,14 +143,21 @@ export function mountManagement(app, db) {
 }
 
 // Özet ekranındaki uyarılar: kural tabanlı, eşikler kasadaki raporla aynıdır.
-export function branchAlerts(r) {
+export function branchAlerts(r, rules) {
   const tl = (k) => (k / 100).toLocaleString('tr-TR', { maximumFractionDigits: 0 }); const out = [];
   if (r.stale) out.push('15 dakikadan uzun süredir bağlantı yok');
   if (r.update_error) out.push(r.update_error);
   const gross = r.total + r.voids + r.comps;
-  if (gross > 50_000 && (r.voids + r.comps) / gross > 0.08) out.push(`İptal ve ikram oranı %${Math.round(((r.voids + r.comps) * 100) / gross)}`);
-  if (Math.abs(r.cash_diff ?? 0) >= 5_000) out.push(`Kasa farkı ${tl(r.cash_diff)} TL`);
-  if (r.avg_total > 0 && r.day_over && r.total < r.avg_total * 0.6) out.push(`Ciro, son 4 haftanın aynı günlerinin %${Math.round((r.total * 100) / r.avg_total)}'i`);
+  if (gross > 50_000 && ((r.voids + r.comps) * 100) / gross > rules.void_pct) out.push(`İptal ve ikram oranı %${Math.round(((r.voids + r.comps) * 100) / gross)}`);
+  if (Math.abs(r.cash_diff ?? 0) >= rules.cash_diff) out.push(`Kasa farkı ${tl(r.cash_diff)} TL`);
+  if (r.avg_total > 0 && r.day_over && r.total < r.avg_total * (1 - rules.drop_pct / 100)) out.push(`Ciro, son 4 haftanın aynı günlerinin %${Math.round((r.total * 100) / r.avg_total)}'i`);
   if (r.low_stock) out.push(`${r.low_stock} malzeme kritik seviyede`);
+  for (const c of r.checks ?? []) {
+    if (c.day === r.day && c.problems) out.push(`${c.name}: ${c.problems} sorun yazıldı`);
+    const before = !r.day_over && c.day < r.day; // dünkü eksikler bugünün özetinde görünür
+    if ((before || (r.day_over && c.day === r.day)) && c.done < c.per_day) out.push(`${c.name} ${before ? 'dün ' : ''}${c.done ? `${c.per_day} yerine ${c.done} kez yapıldı` : 'yapılmadı'}`);
+  }
+  if (!r.day_over && r.waiting_orders) out.push(`${r.waiting_orders} web siparişi 10 dakikadan uzun süredir onay bekliyor`);
+  if (!r.day_over && r.late_tasks) out.push(`${r.late_tasks} görev gecikti`);
   return out;
 }
