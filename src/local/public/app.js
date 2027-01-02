@@ -7,6 +7,7 @@ import * as modules from './modules.js';
 import { office } from './ofis.js';
 import { license } from './lisans.js';
 import { staff } from './personel.js';
+import { bank } from './banka.js';
 import { MODULES, moduleOpen, licensed } from './moduller.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -20,7 +21,7 @@ const VIEWS = {
   customers: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
   reservations: { label: 'Rezervasyon', ...modules.reservations, ok: () => can('order') && isOn('reservations') },
   stock: { label: 'Stok', ...modules.stock, ok: () => can('stock') },
-  office: { label: 'Alış ve gider', ...office, ok: () => can('finance') },
+  office: { label: 'Alış ve gider', ...office, ok: () => can('finance') }, bank: { label: 'Banka ve çek', ...bank, ok: () => can('finance') },
   staff: { label: 'Personel', ...staff, ok: () => can('staff') },
   mine: { label: 'Vardiyam', ...staff, ok: () => isOn('staff') && !can('staff') },
   crm: { label: 'Müşteriler', ...modules.customers, ok: () => can('customers') },
@@ -42,7 +43,7 @@ const moduleOf = (k) => MODULES.find((m) => m.views.includes(k));
 const screens = (m) => allowed(m.views.filter((v) => isOn(m.key) || m.keep?.includes(v)));
 const openModules = () => MODULES.map((m) => [m, screens(m)]).filter(([, v]) => v.length);
 const locked = () => state.settings?.office_lock !== false;
-const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', cashset: 'cash', loyalty: 'customers', delset: 'delivery', online: 'link', crm: 'customers', bookings: 'reservations', modules: 'settings', license: 'shield', takeaway: 'shop', mine: 'staff', back: 'shield' };
+const ICONS = { general: 'settings', people: 'users', layout: 'tables', printers: 'printer', cashset: 'cash', loyalty: 'customers', delset: 'delivery', online: 'link', crm: 'customers', bookings: 'reservations', modules: 'settings', license: 'shield', takeaway: 'shop', mine: 'staff', back: 'shield', bank: 'cash' };
 for (const [k, v] of Object.entries(VIEWS)) if (k !== 'kitchen') { const ok = v.ok; v.ok = () => state.user?.device_kind !== 'kitchen' && ok(); }
 const allowed = (keys) => keys.filter((k) => VIEWS[k].ok());
 const groups = (list) => list.map(([label, keys]) => [label, allowed(keys)]).filter(([, keys]) => keys.length);
@@ -51,7 +52,7 @@ const sum = (keys) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
 const badge = (n) => (n ? h('b', { class: 'count' }, String(n)) : null);
 // Ekranların rengi ve bir satırlık açıklaması; başlıklarda, menü kutularında ve Ana Sayfa'da aynıdır.
 const LOOK = { tables: ['turuncu', 'Masaya dokunun, siparişi girin.'], takeaway: ['mavi', 'Tezgâhtan verilen siparişler.'], delivery: ['yesil', 'Paketler, kuryeler ve yol durumu.'], kitchen: ['kirmizi', 'Hazırlanacak ürünler.'], cash: ['yesil', 'Kasa açma, kapama ve para hareketleri.'], reservations: ['mor', 'Masa ayırma ve bekleyen misafirler.'], customers: ['mavi', 'Müşteri kaydı, puan ve veresiye.'], mine: ['mor', 'Vardiya ve mesai saatleriniz.'],
-  menu: ['turuncu', 'Ürünler, fiyatlar ve kampanyalar.'], stock: ['mavi', 'Malzeme, depo ve sayım.'], office: ['yesil', 'Alış faturaları, tedarikçiler ve giderler.'], staff: ['mor', 'Vardiya, mesai ve bordro.'], report: ['turuncu', 'Günün satışı ve kasa durumu.'], analysis: ['mavi', 'Tarih aralığına göre satışlar.'],
+  menu: ['turuncu', 'Ürünler, fiyatlar ve kampanyalar.'], stock: ['mavi', 'Malzeme, depo ve sayım.'], office: ['yesil', 'Alış faturaları, tedarikçiler ve giderler.'], bank: ['mavi', 'Hesaplar, karttan yatanlar, çek ve senetler.'], staff: ['mor', 'Vardiya, mesai ve bordro.'], report: ['turuncu', 'Günün satışı ve kasa durumu.'], analysis: ['mavi', 'Tarih aralığına göre satışlar.'],
   general: ['gri', 'Restoran bilgileri ve çalışma ayarları.'], people: ['mor', 'Kim neyi yapabilir.'], layout: ['turuncu', 'Masa düzeni ve garson tabletleri.'], printers: ['mavi', 'Mutfak ve hesap yazıcıları.'], cashset: ['yesil', 'Fiş ve fatura bağlantıları.'], loyalty: ['mavi', 'Puan, seviye ve damga kartı.'], delset: ['yesil', 'Kurye firması ve arayan numara.'], online: ['mavi', 'QR menü, web sipariş ve kiosk.'], crm: ['mavi', 'Müşteri kaydı, puan ve veresiye.'], bookings: ['mor', 'Masa ayırma ve bekleyen misafirler.'], modules: ['gri', 'Kullanmadığınız bölümü kapatın, gerekince açın.'], backup: ['gri', 'Yedekler ve program sürümü.'], license: ['turuncu', 'Lisans süresi ve cihazlar.'], back: ['gri', ''] };
 const box = (k) => h('span', { class: `kutu ${LOOK[k]?.[0] ?? 'gri'}` }, icon(ICONS[k] ?? k));
 // Ekran başlığına renkli simge ve açıklama ekler.
@@ -275,7 +276,7 @@ async function refreshStatus() {
     if (s.ready > lastReady && view !== 'kitchen') beep();
     lastReady = s.ready;
     $('#messages').hidden = !s.messages; $('#messages').textContent = `Mesaj: ${s.messages}`;
-    counts = { reservations: s.reservation_requests, stock: s.transfers, office: can('finance') ? s.purchase_requests : 0, staff: can('staff') ? s.leaves + s.tasks : 0, mine: can('staff') ? 0 : s.tasks };
+    counts = { reservations: s.reservation_requests, stock: s.transfers, office: can('finance') ? s.purchase_requests : 0, bank: can('finance') ? s.cheques_due : 0, staff: can('staff') ? s.leaves + s.tasks : 0, mine: can('staff') ? 0 : s.tasks };
     if (JSON.stringify(counts) !== badges) { badges = JSON.stringify(counts); drawNav(); if (view === 'home') refresh(); }
     if (s.call && s.call.id !== lastCall && can('order') && can('customers')) {
       lastCall = s.call.id;

@@ -42,8 +42,8 @@ export const activeDevices = async (db) => (await db.query(`select id, name, kin
 // Modül kapalıyken o bölümde yeni kayıt açılamaz; eski kayıtlar, satış ve kesilmiş belgeler etkilenmez.
 // Alacak tahsilatı, iade ve kişisel veri silme modül kapalıyken de yapılabilir.
 const LOCKS = [
-  ['stock', 'Stok', (p) => /^\/api\/(stock|ingredients|depots|suppliers|purchases)(\/|$)|^\/api\/products\/[^/]+\/recipe$/.test(p)],
-  ['finance', 'Alış ve Gider', (p) => /^\/api\/(expenses|suppliers|purchases)(\/|$)/.test(p)],
+  ['stock', 'Stok', (p) => /^\/api\/(stock|ingredients|depots|suppliers|purchases|purchase-orders)(\/|$)|^\/api\/products\/[^/]+\/recipe$/.test(p)],
+  ['finance', 'Alış ve Gider', (p) => /^\/api\/(expenses|suppliers|purchases|purchase-orders|finance|bank|cheques)(\/|$)/.test(p)],
   ['crm', 'Müşteri (CRM)', (p) => /^\/api\/customers(\/|$)|^\/api\/orders\/[^/]+\/customer$/.test(p) && !/\/(collect|deposit-refund|erase)$/.test(p)],
   ['reservations', 'Rezervasyon', (p) => p === '/api/reservations'],
   ['delivery', 'Paket Servis', (p, b) => p === '/api/takeaway/items' && b?.type === 'delivery'],

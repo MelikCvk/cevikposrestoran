@@ -52,8 +52,8 @@ export const office = {
     };
     // order: onaylı satın alma isteği; malzeme ve fiyatlar hazır gelir, gelen miktar düzeltilebilir.
     const purchase = (kind = 'purchase', order = null) => () => {
-      if (!active.length) return toast('Önce tedarikçi ekleyin'); if (!ingredients.length) return toast('Önce Stok ekranında malzeme ekleyin');
-      const back = kind === 'return'; const s = select(active.map((x) => [x.id, x.name]), order?.supplier_id); s.disabled = !!order; const no = input('', { maxlength: 40 }); const day = dateInput(); const depot = select([['', 'Ana depo'], ...depots.map((d) => [d.id, d.name])], ''); const list = lines(ingredients, order ? order.items.filter((i) => order.prices[i.id] != null).map((i) => [i.id, i.qty, plain(order.prices[i.id])]) : [], 'Tutar (TL)');
+      if (!order && !active.length) return toast('Önce tedarikçi ekleyin'); if (!ingredients.length) return toast('Önce Stok ekranında malzeme ekleyin');
+      const back = kind === 'return'; const s = select(suppliers.filter((x) => x.active || x.id === order?.supplier_id).map((x) => [x.id, x.name]), order?.supplier_id); s.disabled = !!order; const no = input('', { maxlength: 40 }); const day = dateInput(); const depot = select([['', 'Ana depo'], ...depots.map((d) => [d.id, d.name])], ''); const list = lines(ingredients, order ? order.items.filter((i) => order.prices[i.id] != null).map((i) => [i.id, i.qty, plain(order.prices[i.id])]) : [], 'Tutar (TL)');
       const paid = input('0', { inputmode: 'decimal' }); const method = methods(); const sum = h('b', { class: 'num' }, tl(order?.total ?? 0));
       list.box.addEventListener('input', () => { sum.textContent = tl([...list.box.children].reduce((a, r) => a + (parseTl(r.children[2].value) ?? 0), 0)); });
       formDialog(back ? 'Tedarikçiye iade' : order ? `${order.supplier}: gelen mal` : 'Alış faturası', [field('Tedarikçi', s), field('Fatura no', no), field('Tarih', day), depots.length ? field('Depo', depot) : null, h('p', { class: 'muted' }, 'Miktarı 10 kg, 5 lt veya 24 adet gibi yazabilirsiniz. Tutar o satırın toplamıdır.'), list.el, h('div', { class: 'spread' }, 'Toplam', sum),

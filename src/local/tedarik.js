@@ -2,13 +2,15 @@
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { MAX_KURUS, uuid, optUuid, int, text, audit, dayParam, getSettings } from './lib.js';
 import { need } from './auth.js';
+import { bankPayment, dropMoves } from './banka.js';
 import { moveStock, depotQty, num } from './stock.js';
 import { assertOpenDay, receiveOrder, saveCount } from './satinalma.js';
 
 const METHODS = ['cash', 'card', 'bank'];
 const method = (v) => { if (!METHODS.includes(v)) throw new HttpError(400, 'Geçersiz ödeme türü'); return v; };
-// Nakit ödenen gider ve tedarikçi parası açık kasadan çıkar.
-export async function takeCash(c, how, amount, reason, userId) {
+// Nakit ödenen gider ve tedarikçi parası açık kasadan, havale ana banka hesabından çıkar.
+export async function takeCash(c, how, amount, reason, userId, day, ref) {
+  if (how === 'bank') return bankPayment(c, amount, reason, userId, day, ref);
   if (how !== 'cash') return;
   const s = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
   if (!s) throw new HttpError(409, 'Nakit ödeme için önce kasayı açın (Kasa ekranı)');
@@ -48,7 +50,7 @@ export function mountSupply(app, db) {
     const day = await dayParam(db, req.body.day);
     await withTx(db, async (c) => {
       await assertOpenDay(c, day); const s = await lockSupplier(c, id);
-      await takeCash(c, how, amount, `Tedarikçi: ${s.name}`, req.user.id);
+      await takeCash(c, how, amount, `Tedarikçi: ${s.name}`, req.user.id, day);
       await c.query('insert into supplier_ledger(supplier_id, amount, day, method, note, user_id) values ($1, $2, $3, $4, $5, $6)', [id, -amount, day, how, note || 'Ödeme', req.user.id]);
       await audit(c, req, 'supplier_payment', null, { name: s.name, amount, method: how });
     });
@@ -75,7 +77,7 @@ export function mountSupply(app, db) {
       const p = (await c.query('insert into purchases(supplier_id, kind, invoice_no, day, total, lines, note, user_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id', [id, kind, no, day, total, JSON.stringify(named), note, req.user.id])).rows[0];
       if (total) await c.query('insert into supplier_ledger(supplier_id, amount, day, purchase_id, note, user_id) values ($1, $2, $3, $4, $5, $6)', [id, kind === 'return' ? -total : total, day, p.id, kind === 'return' ? 'İade' : 'Alış faturası', req.user.id]);
       if (paid && kind === 'purchase') {
-        await takeCash(c, how, paid, `Tedarikçi: ${s.name}`, req.user.id);
+        await takeCash(c, how, paid, `Tedarikçi: ${s.name}`, req.user.id, day);
         await c.query(`insert into supplier_ledger(supplier_id, amount, day, method, purchase_id, note, user_id) values ($1, $2, $3, $4, $5, 'Ödeme', $6)`, [id, -paid, day, how, p.id, req.user.id]);
       }
       if (b.order_id && kind === 'purchase') await receiveOrder(c, uuid(b.order_id), id, p.id);
@@ -87,8 +89,8 @@ export function mountSupply(app, db) {
   app.post('/api/expenses', need('finance'), async (req, res) => {
     const b = req.body ?? {}; const f = [text(b.category, 40, 'gider türü'), int(b.amount, 1, MAX_KURUS * 10, 'tutar'), await dayParam(db, b.day), method(b.method), text(b.note, 200, 'not', false)];
     await withTx(db, async (c) => {
-      await assertOpenDay(c, f[2]); await takeCash(c, f[3], f[1], `Gider: ${f[0]}${f[4] ? `, ${f[4]}` : ''}`, req.user.id);
-      await c.query('insert into expenses(category, amount, day, method, note, user_id) values ($1, $2, $3, $4, $5, $6)', [...f, req.user.id]);
+      await assertOpenDay(c, f[2]); const e = (await c.query('insert into expenses(category, amount, day, method, note, user_id) values ($1, $2, $3, $4, $5, $6) returning id', [...f, req.user.id])).rows[0];
+      await takeCash(c, f[3], f[1], `Gider: ${f[0]}${f[4] ? `, ${f[4]}` : ''}`, req.user.id, f[2], e.id);
       await audit(c, req, 'expense', null, { amount: f[1], method: f[3], reason: f[0] });
     });
     res.status(201).json({ ok: true });
@@ -97,7 +99,7 @@ export function mountSupply(app, db) {
   app.delete('/api/expenses/:id', need('finance'), async (req, res) => {
     await withTx(db, async (c) => {
       const e = (await c.query('delete from expenses where id = $1 returning *, day::text as day_text', [uuid(req.params.id)])).rows[0];
-      if (!e) throw new HttpError(404, 'Gider bulunamadı'); await assertOpenDay(c, e.day_text);
+      if (!e) throw new HttpError(404, 'Gider bulunamadı'); await assertOpenDay(c, e.day_text); await dropMoves(c, e.id);
       if (e.method === 'cash') {
         const s = (await c.query('select id from cash_shifts where closed_at is null for share')).rows[0];
         if (!s) throw new HttpError(409, 'Nakit gideri silmek için kasa açık olmalı');

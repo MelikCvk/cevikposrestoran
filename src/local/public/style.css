@@ -270,3 +270,4 @@ dialog form:not(.odeme-pencere, .hizli-odeme) > .actions:last-child { position: 
 #incoming.planli { background: #fff; color: #14202c; border: 1px solid #c9d2db; } .ileri { display: block; margin: 4px 0; padding: 6px 12px; border-radius: 8px; background: #ffe08a; color: #3a2b00; }
 .ucuz { color: #1f7a33; }
 dialog:has(.genis) { width: min(980px, calc(100vw - 20px)); max-width: none; }
+@media (min-width: 1200px) { .yan nav.sik button { gap: 9px; white-space: nowrap; } .yan nav.sik .count { padding: 1px 6px; } }

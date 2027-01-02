@@ -31,11 +31,7 @@ Kaynak: [ürünler](https://docs.robotpos.com/urunler), [entegrasyonlar](https:/
 - **Kurye:** Paket Taxi, Hemen Yolda, Paketle, PackUpp
 - **Diğer:** Restajet, Ticimax, Hazır Al, Bonobo, Nescafe QR, servis robotu, arabaya servis donanımı, havalimanı sistemleri, SMS ve e-posta (e-postayla rapor dahil)
 
-## Yazılabilir, istek gelirse eklenir
-
-Personel yemeği hakkı, diplomatik satış (KDV istisnası), satış hedefi ve ödül, banka ve çek takibi.
-
-## 0.22.0 - 0.30.0 ile eklendi
+## 0.22.0 - 0.33.0 ile eklendi
 
 - Kiosk videosu ve önerileri, menü ekranı takvimi
 - “3 al 2 öde” ve hediye ürün kampanyası, ileri saatli web siparişi
@@ -44,6 +40,9 @@ Personel yemeği hakkı, diplomatik satış (KDV istisnası), satış hedefi ve 
 - Masada ve pakette ayrı KDV, merkezde Excel ile toplu menü
 - Bölge müdürü yetkisi
 - Satın alma isteği, teklif ve onay; dönemsel sayım raporu; dönem kapanışı
+- Personel yemeği hakkı, satış hedefi ödülü
+- KDV istisnalı (diplomatik) satış
+- Banka hesapları, karttan yatan karşılaştırması, çek ve senet
 
 ## 0.9.0 ile eklendi
 

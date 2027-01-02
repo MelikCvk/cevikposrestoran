@@ -25,6 +25,7 @@ import { mountLoyalty } from './sadakat.js';
 import { mountSupply } from './tedarik.js';
 import { mountStaffMeals } from './personel-yemegi.js';
 import { mountExempt } from './istisna.js';
+import { mountBank, CHEQUES_DUE } from './banka.js';
 import { mountPurchasing } from './satinalma.js';
 import { mountStaff } from './personel.js';
 import { mountPayroll } from './bordro.js';
@@ -66,6 +67,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountPurchasing(app, db);
   mountStaffMeals(app, db);
   mountExempt(app, db);
+  mountBank(app, db);
   mountStaff(app, db);
   mountPayroll(app, db);
   mountDepots(app, db);
@@ -91,7 +93,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
     // Yola çıkan paket, ayarlanan süre sonunda teslim edilmiş sayılır.
     if (settings.auto_delivered_minutes) await db.query(`update orders set delivery_status = 'delivered', delivered_at = now() where delivery_status = 'on_way' and on_way_at < now() - make_interval(mins => $1)`, [settings.auto_delivered_minutes]);
     const waiting = (await db.query(`select (select count(*)::int from messages where seen_at is null) messages, (select count(*)::int from transfers where direction = 'in' and status = 'pending') transfers,
-      (select count(*)::int from leave_requests where status = 'pending') leaves, (select count(*)::int from purchase_orders where status = 'open') purchase_requests, ${TASK_COUNT} tasks, (select count(*)::int from reservations where status = 'requested') reservation_requests, (select count(*)::int from orders where type = 'delivery' and status = 'open') open_deliveries,
+      (select count(*)::int from leave_requests where status = 'pending') leaves, (select count(*)::int from purchase_orders where status = 'open') purchase_requests, ${CHEQUES_DUE} cheques_due, ${TASK_COUNT} tasks, (select count(*)::int from reservations where status = 'requested') reservation_requests, (select count(*)::int from orders where type = 'delivery' and status = 'open') open_deliveries,
       (select count(*)::int from order_items i join orders o on o.id = i.order_id where $1 and i.kitchen_status = 'ready' and i.served_at is null and i.status in ('active', 'comp') and i.ready_at > now() - interval '3 hours' and o.type = 'table' and o.status in ('open', 'paid')) ready`, [settings.serve_tracking, req.user.id])).rows[0];
     // Abonelik bitince satış durmaz; yalnızca sahibi uyarılır.
     const { days, locked, lock_in: lockIn } = req.user.is_owner ? await licenseState(db, settings, license.central) : { days: null };

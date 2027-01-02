@@ -6,7 +6,7 @@ export const MODULES = [
   { key: 'stock', label: 'Stok', text: 'Malzeme, reçete, depo ve sayım.', tone: 'mavi', icon: 'stock', views: ['stock'], license: true, closing: 'Satış sürer. Stok ekranı ve stok girişi kapanır.' },
   { key: 'crm', label: 'Müşteri (CRM)', text: 'Müşteri kaydı, puan, veresiye ve sadakat.', tone: 'mavi', icon: 'customers', views: ['crm', 'loyalty'], closing: 'Adisyona müşteri eklenemez; puan ve yeni veresiye durur.' },
   { key: 'staff', label: 'Personel', text: 'Yetkiler, vardiya, mesai ve bordro.', tone: 'mor', icon: 'staff', views: ['staff', 'people'], keep: ['people'], closing: 'Vardiya, puantaj ve bordro kapanır. Kullanıcı ve yetki ekranı açık kalır.' },
-  { key: 'finance', label: 'Alış ve Gider', text: 'Alış faturaları, tedarikçiler ve giderler.', tone: 'yesil', icon: 'office', views: ['office'], closing: 'Yeni alış ve gider girilemez.' },
+  { key: 'finance', label: 'Alış ve Gider', text: 'Alış, tedarikçi, gider, banka ve çek.', tone: 'yesil', icon: 'office', views: ['office', 'bank'], closing: 'Yeni alış ve gider girilemez.' },
   { key: 'delivery', label: 'Paket Servis', text: 'Kurye firması ve arayan numara.', tone: 'yesil', icon: 'delivery', views: ['delset'], closing: 'Kasadan yeni paket açılmaz. Platformdan paket gelirse ekran kendiliğinden görünür.' },
   { key: 'reservations', label: 'Rezervasyon', text: 'Masa ayırma ve bekleyen misafirler.', tone: 'mor', icon: 'reservations', views: ['bookings'], closing: 'Yeni rezervasyon alınmaz; web menüdeki talep formu da kapanır.' },
   { key: 'tables', label: 'Salon', text: 'Masalar, bölümler ve garson tabletleri.', tone: 'turuncu', icon: 'tables', views: ['layout'], core: true },

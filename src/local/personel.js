@@ -100,7 +100,7 @@ export function mountStaff(app, db) {
     const day = await dayParam(db, b.day); const note = text(b.note, 200, 'not', false);
     await withTx(db, async (c) => {
       const u = (await c.query('select name from users where id = $1', [id])).rows[0]; if (!u) throw new HttpError(404, 'Personel bulunamadı');
-      await assertOpenDay(c, day); if (money) await takeCash(c, b.method, amount, `${b.kind === 'advance' ? 'Avans' : 'Maaş'}: ${u.name}`, req.user.id);
+      await assertOpenDay(c, day); if (money) await takeCash(c, b.method, amount, `${b.kind === 'advance' ? 'Avans' : 'Maaş'}: ${u.name}`, req.user.id, day);
       await c.query('insert into staff_payments(user_id, kind, amount, day, method, note, by_user) values ($1, $2, $3, $4, $5, $6, $7)', [id, b.kind, amount, day, money ? b.method : null, note, req.user.id]);
       // Kasa hareketi görünür; kime ne kadar ödendiği merkeze giden işlem kaydında yer almaz.
       await audit(c, req, 'staff_payment', null, { kind: b.kind });
