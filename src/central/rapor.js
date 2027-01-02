@@ -2,10 +2,12 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { HttpError, BUSINESS_DAY_SQL } from '../shared/util.js';
+import { menuMap, branchScores } from './karne.js';
 
 const IST = `at time zone 'Europe/Istanbul'`;
 const METHOD = { cash: 'Nakit', card: 'Kart', meal: 'Yemek kartı', online: 'Online ödeme', account: 'Veresiye', points: 'Puan' };
 const TYPE = { table: 'Masa', takeaway: 'Al götür', delivery: 'Paket' };
+const GROUP = { star: 'Yıldız', cheap: 'Çok satıyor, az kazandırıyor', hidden: 'Az satıyor, çok kazandırıyor', weak: 'Zayıf' };
 const tl = (k) => (k / 100).toFixed(2).replace('.', ',');
 const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, (c, _, s) => (/^-?\d+(,\d+)?$/.test(s) ? c : `'${c}`)).replaceAll('"', '""')}"`;
 const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
@@ -56,7 +58,8 @@ export async function sendReport(db, req, res, list) {
   const nowDay = new Map(now.map((d) => [d.day, d])); const oldDay = new Map(old.map((d) => [d.day, d])); const oldBranch = new Map(bOld.map((b) => [b.id, b])); const oldProduct = new Map(pOld.map((p) => [p.name, p])); const byId = new Map(list.map((b) => [b.id, b]));
   const branches = bNow.map((b) => ({ ...b, name: byId.get(b.id).name, company: byId.get(b.id).company, prev: oldBranch.get(b.id).total, stale: byId.get(b.id).stale, last_seen_at: byId.get(b.id).last_seen_at }))
     .filter((b) => byId.get(b.id).active || b.total || b.prev).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'tr'));
-  const report = { today, from, to, prev_from: prevFrom, prev_to: prevTo, options: list.filter((b) => b.active).map(({ id, name, company }) => ({ id, name, company })), now: sum(bNow), prev: sum(bOld),
+  const [menu, scores] = await Promise.all([menuMap(db, ids, from, to), branches.length > 1 ? branchScores(db, branches, from, to, today) : []]);
+  const report = { today, menu, scores, from, to, prev_from: prevFrom, prev_to: prevTo, options: list.filter((b) => b.active).map(({ id, name, company }) => ({ id, name, company })), now: sum(bNow), prev: sum(bOld),
     days: Array.from({ length: days }, (_, n) => { const day = plus(from, n); return { day, total: nowDay.get(day)?.total ?? 0, orders: nowDay.get(day)?.orders ?? 0, prev: oldDay.get(plus(day, -shift))?.total ?? 0 }; }),
     branches, heat, categories, methods, channels, staff: staff.map(({ id: _, ...s }) => ({ ...s, branch: byId.get(s.branch).name })), reasons, vat, products: pNow.map((p) => ({ ...p, prev: oldProduct.get(p.name)?.total ?? 0 })) };
   if (req.query.format !== 'csv') return res.json(report);
@@ -69,6 +72,7 @@ export async function sendReport(db, req, res, list) {
     ['Kanal', 'Tür', 'Adisyon', 'Ciro'], ...channels.map((c) => [c.source === 'pos' ? 'Kasa' : c.source, TYPE[c.type] ?? c.type, c.orders, tl(c.total)]), [],
     ['Kategori', 'Adet', 'Tutar (indirimden önce)'], ...categories.map((c) => [c.name, c.qty, tl(c.total)]), [],
     ['Ürün', 'Adet', 'Tutar (indirimden önce)', 'Önceki dönem'], ...report.products.map((p) => [p.name, p.qty, tl(p.total), tl(p.prev)]), [],
+    ['Ürün kârlılığı', 'Adet', 'Brüt kâr (KDV hariç)', 'Porsiyon kârı', 'Maliyet oranı', 'Grup'], ...menu.list.map((p) => [p.name, p.qty, tl(p.profit), tl(p.each), p.cost_pct === null ? '' : `%${p.cost_pct}`, GROUP[p.group]]), [],
     ['Personel', 'Şube', 'Adisyon', 'Satış', 'İptal', 'İkram'], ...report.staff.map((s) => [s.name, s.branch, s.orders, tl(s.total), tl(s.voids), tl(s.comps)])];
   res.set('content-type', 'text/csv; charset=utf-8').attachment(`rapor-${from}-${to}.csv`).send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
 }

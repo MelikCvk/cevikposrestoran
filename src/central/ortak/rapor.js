@@ -56,6 +56,26 @@ function heatmap(d) {
 }
 const longList = (title, note, head, rows, n = 15) => { const box = section(title, note); box.classList.add('uzun'); const draw = (all) => box.replaceChildren(h('h2', {}, title), h('p', { class: 'kucuk' }, note), table(head, all ? rows : rows.slice(0, n)), !all && rows.length > n ? h('button', { type: 'button', style: 'margin-top:12px', onclick: () => draw(true) }, `Tümünü göster (${num(rows.length)})`) : ''); draw(false); return box; };
 
+// Dünün özeti: panelin Özet ekranı ve patron sayfası birlikte gösterir.
+export function briefView(b) {
+  if (!b) return ''; const name = date(b.day, { weekday: 'long', day: 'numeric', month: 'long' });
+  if (!b.total && !b.orders) return h('section', { class: 'sabah' }, h('h2', {}, 'Dün'), h('p', { class: 'kucuk' }, `${name}: satış kaydı yok.`));
+  const text = [`${name}: ${tl(b.total)}, ${num(b.orders)} adisyon`, ...b.good, ...(b.watch.length ? ['Dikkat:', ...b.watch] : [])].join('\n');
+  const share = h('button', { type: 'button', onclick: async () => { try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); share.textContent = 'Kopyalandı'; } } catch { /* vazgeçildi */ } } }, navigator.share ? 'Paylaş' : 'Kopyala');
+  return h('section', { class: 'sabah' }, h('div', { class: 'ust' }, h('div', {}, h('h2', {}, `Dün, ${name}`), h('p', {}, h('b', {}, tl(b.total)), ` ${num(b.orders)} adisyon`)), share), h('ul', {}, b.good.map((t) => h('li', {}, t))), b.watch.length ? [h('h3', {}, 'Bugün bakılacaklar'), h('ul', { class: 'bak' }, b.watch.map((t) => h('li', {}, t)))] : null);
+}
+const GROUPS = [['star', 'Yıldızlar', 'Çok satıyor, çok kazandırıyor. Menüde öne koyun, kalitesini değiştirmeyin.'], ['cheap', 'Kârı düşük', 'Çok satıyor, az kazandırıyor. Fiyatını veya porsiyon maliyetini gözden geçirin.'], ['hidden', 'Gizli kazanç', 'Az satıyor, çok kazandırıyor. Garson önersin, menüde görünür yere alın.'], ['weak', 'Zayıflar', 'Az satıyor, az kazandırıyor. Yenileyin veya menüden çıkarın.']];
+function menuView(m) {
+  if (!m.list.length) return section('Menü kârlılık haritası', null, h('p', { class: 'kucuk' }, 'Ürünlere reçete ve malzemelere alış fiyatı girilince hangi ürünün kazandırdığı burada görünür.'));
+  const group = ([key, name, advice]) => { const list = m.list.filter((p) => p.group === key); const box = h('div', { class: `grup ${key}` }); const draw = (n) => box.replaceChildren(h('h3', {}, `${name} (${num(list.length)})`), h('p', { class: 'kucuk' }, advice), ...list.slice(0, n).map((p) => h('div', { class: 'urun' }, h('span', {}, p.name), h('span', {}, h('b', {}, tl(p.each)), h('small', {}, `${num(p.qty)} adet${p.cost_pct === null ? '' : `, maliyet %${num(p.cost_pct)}`}`)))), list.length > n ? h('button', { type: 'button', onclick: () => draw(999) }, `Tümünü göster (${num(list.length)})`) : ''); draw(6); return box; };
+  return section('Menü kârlılık haritası', `Sağdaki tutar bir porsiyonun brüt kârıdır: KDV ve indirim düşülür, reçete maliyeti çıkarılır. Ortalama ${tl(m.average)}. Ek seçenek ve yarım porsiyonda maliyet yaklaşıktır.`, h('div', { class: 'harita' }, GROUPS.map(group)),
+    m.unknown.length ? h('p', { class: 'kucuk' }, `Reçetesi veya alış fiyatı eksik ${num(m.unknown.length)} ürün hesaba girmedi: ${m.unknown.slice(0, 8).join(', ')}${m.unknown.length > 8 ? '…' : ''}`) : null);
+}
+const PARTS = [['sales', 'Ciro'], ['lost', 'İptal, ikram'], ['cash', 'Kasa'], ['guests', 'Müşteri'], ['tasks', 'Görev']];
+const mark = (v) => (v === null ? h('span', { class: 'kucuk' }, '–') : h('span', { class: v >= 75 ? 'fark iyi' : v < 50 ? 'fark kotu' : '' }, num(v)));
+const scoreView = (list, label) => section('Şube karnesi', '100 üzerinden. Her sütun eşit ağırlıkta; verisi olmayan (–) ortalamaya girmez.', table([['Şube'], ['Puan', 1], ...PARTS.map(([, t]) => [t, 1])], list.map((b) => [label(b), h('b', {}, b.score === null ? '–' : num(b.score)), ...PARTS.map(([k]) => mark(b.parts[k]))])),
+  h('details', {}, h('summary', {}, 'Puan nasıl hesaplanır?'), h('ul', {}, ['Ciro: önceki dönemle aynıysa 70; her %1 artış 1,5 puan ekler, her %1 düşüş 1,5 puan siler.', 'İptal, ikram: satışın %1\'ine kadar 100; sonraki her %1 için 20 puan düşer.', 'Kasa: kapanış farklarının toplamı (eksik ve fazla birlikte) cironun %1\'ine ulaşınca 0.', 'Müşteri: 5 yıldız 100, 1 yıldız 0. En az 3 değerlendirme gerekir.', 'Görev: süresinde biten görevlerin oranı.'].map((t) => h('li', {}, t)))));
+
 // state: { from, to, branch } ekranda kalır. load(query) JSON, href(query) indirme adresi döndürür.
 export async function reportView(el, state, { load, href, title = 'Raporlar' }) {
   const query = () => new URLSearchParams(Object.entries({ from: state.from, to: state.to, branch: state.branch }).filter(([, v]) => v));
@@ -79,10 +99,12 @@ export async function reportView(el, state, { load, href, title = 'Raporlar' }) 
       h('div', { class: 'kutular' }, box('Adisyon', num(now.orders), change(now.orders, prev.orders)), box('Adisyon başına', tl(avg(now)), change(avg(now), avg(prev))), now.guests ? box('Misafir', num(now.guests), change(now.guests, prev.guests)) : null, box('İndirim', tl(now.discounts), change(now.discounts, prev.discounts, false)), box('İptal', tl(now.voids), change(now.voids, prev.voids, false)), box('İkram', tl(now.comps), change(now.comps, prev.comps, false)), box('İade', tl(now.refunds), change(now.refunds, prev.refunds, false)), box('Kasa farkı', tl(now.cash_diff)))),
     d.days.length > 1 ? section(d.days.length > 62 ? 'Haftalara göre ciro' : 'Günlere göre ciro', null, columns(d.days)) : null,
     single ? null : section('Şubeler', null, table([['Şube'], ['Ciro', 1], ['Pay', 1], ['Değişim', 1], ['Adisyon', 1], ['Adisyon başına', 1], ['İndirim', 1], ['İptal', 1], ['İkram', 1], ['Kasa farkı', 1]], d.branches.map((b) => [label(b), tl(b.total), share(b.total), change(b.total, b.prev), num(b.orders), tl(avg(b)), tl(b.discounts), tl(b.voids), tl(b.comps), tl(b.cash_diff)]))),
+    d.scores?.length > 1 ? scoreView(d.scores, label) : null,
     section('Yoğun saatler', 'O gün ve saatteki ortalama ciro. Vardiyayı buna göre planlayın.', heatmap(d)),
     h('div', { class: 'ikili' }, section('Kategoriler', 'İndirimden önceki tutar', topBars(d.categories.map((c) => [c.name, c.total, `${num(c.qty)} adet`]))), section('Ödeme türleri', 'Tahsil edilen tutar, iadeler düşülmüştür', bars(d.methods.map((m) => [METHOD[m.method] ?? m.method, m.total]))),
       section('Sipariş kanalları', null, topBars(d.channels.map((c) => [`${SOURCE[c.source] ?? c.source}, ${TYPE[c.type] ?? c.type}`, c.total, `${num(c.orders)} adisyon`]))), section('İptal ve ikram sebepleri', null, table([['Sebep'], ['Tür'], ['Kez', 1], ['Tutar', 1]], d.reasons.slice(0, 10).map((r) => [r.reason, r.action === 'item_void' ? 'İptal' : 'İkram', num(r.n), tl(r.total)])))),
     longList('Ürünler', 'İndirimden önceki tutar', [['Ürün'], ['Adet', 1], ['Tutar', 1], ['Değişim', 1]], d.products.map((p) => [p.name, num(p.qty), tl(p.total), change(p.total, p.prev)])),
+    d.menu ? menuView(d.menu) : null,
     longList('Personel', 'Girdiği siparişler, indirimden önceki tutar', [['Ad'], ...(single ? [] : [['Şube']]), ['Adisyon', 1], ['Satış', 1], ['İptal', 1], ['İkram', 1]], d.staff.map((s) => [s.name, ...(single ? [] : [s.branch]), num(s.orders), tl(s.total), tl(s.voids), tl(s.comps)])),
     section('KDV', 'İndirim düşülmüş satış. Resmi beyan için mali müşavirinizin kayıtları geçerlidir.', table([['Oran'], ['KDV dahil satış', 1], ['KDV', 1], ['KDV hariç', 1]], d.vat.map((v) => [`%${v.rate}`, tl(v.gross), tl(v.vat), tl(v.gross - v.vat)])))));
 }

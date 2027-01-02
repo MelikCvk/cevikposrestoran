@@ -2,6 +2,7 @@ import express from 'express';
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { dailyBrief } from './karne.js';
 import { HttpError, withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { ownerBranches, sendReport } from './rapor.js';
 import { rateLimit } from '../shared/incoming.js';
@@ -77,7 +78,7 @@ export function mountOwner(app, db) {
     const feedback = await q(`select f.score, f.comment, f.created_at, r.name branch from feedback f join restaurants r on r.id = f.restaurant_id where f.restaurant_id = any($1::uuid[]) and f.created_at > now() - interval '30 days' order by f.created_at desc limit 20`, [scope]);
     const total = days.at(-1).total; const lastWeek = days.at(-8).total;
     const count = (await q(`select count(*)::int n from orders where restaurant_id = any($1::uuid[]) and business_day = $2 and status = 'paid'`))[0].n;
-    res.json({ name: req.owner.name, day, today, total, last_week: lastWeek, orders: count, open: open[0], days, products, methods, events, staff, feedback,
+    res.json({ name: req.owner.name, brief: day === today ? await dailyBrief(db, scope, today) : null, day, today, total, last_week: lastWeek, orders: count, open: open[0], days, products, methods, events, staff, feedback,
       branches: mine.map((r) => ({ ...r, total: branches.find((b) => b.id === r.id)?.total ?? 0 })) });
   });
   app.use('/api/patron', api);

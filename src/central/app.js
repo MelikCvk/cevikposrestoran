@@ -19,6 +19,7 @@ import { mountPanelReport, mountReportFiles } from './rapor.js';
 import { companyScope, ownBranches, mountCompanies } from './firma.js';
 import { mountActivation, mountActivationAdmin } from './aktivasyon.js';
 import { mountManagement, branchAlerts } from './yonetim.js';
+import { dailyBrief } from './karne.js';
 import { createPanelUsers, mountPanelUsers } from './kullanici.js';
 import { createPlatforms } from './platform/index.js';
 import { rateLimit } from '../shared/incoming.js';
@@ -195,7 +196,8 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
          where o.business_day = $1 and o.status = 'paid' and i.status = 'active' and ($2::uuid is null or o.restaurant_id in (select id from restaurants where company_id = $2))
          group by 1 order by total desc limit 10`, [day, req.company]),
     ]);
-    res.json({ day, rules: req.company ? alertRules(restaurants.rows[0]?.rules) : null, restaurants: restaurants.rows.map(({ rules, checks, ...r }) => ({ ...r, alerts: branchAlerts({ ...r, checks: checks ?? [], day }, alertRules(rules)) })), products: products.rows });
+    const today = (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
+    res.json({ day, brief: req.company && day === today ? await dailyBrief(db, restaurants.rows.map((r) => r.id), today) : null, rules: req.company ? alertRules(restaurants.rows[0]?.rules) : null, restaurants: restaurants.rows.map(({ rules, checks, ...r }) => ({ ...r, alerts: branchAlerts({ ...r, checks: checks ?? [], day }, alertRules(rules)) })), products: products.rows });
   });
 
   const text = (v, max) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s || s.length > max) throw new HttpError(400, 'Eksik veya hatalı bilgi'); return s; };

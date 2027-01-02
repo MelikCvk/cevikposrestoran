@@ -1,4 +1,4 @@
-import { reportView } from '/ortak/rapor.js';
+import { reportView, briefView } from '/ortak/rapor.js';
 const main = document.getElementById('main'); const logout = document.getElementById('logout');
 const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
 const dayName = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', o);
@@ -69,7 +69,7 @@ async function load() {
   const stale = d.branches.filter((b) => b.stale && (!branch || b.id === branch));
   const open = main.querySelector('details')?.open;
   main.replaceChildren(...[tabs(), h('div', { class: 'filters' }, d.branches.length > 1 ? pick : null, date, day ? h('button', { onclick: () => { day = ''; load(); } }, 'Bugün') : null), h('p', { id: 'error', class: 'bad', role: 'alert' }),
-    h('section', {}, h('p', { class: 'muted' }, d.day === d.today ? 'Bugünkü tahsilat' : `${dayName(d.day)} tahsilatı`), h('p', { class: 'hero' }, tl(d.total)),
+    briefView(d.brief), h('section', {}, h('p', { class: 'muted' }, d.day === d.today ? 'Bugünkü tahsilat' : `${dayName(d.day)} tahsilatı`), h('p', { class: 'hero' }, tl(d.total)),
       h('p', { class: 'muted' }, change === null ? 'Geçen hafta aynı gün satış yok' : `Geçen hafta aynı gün ${d.day === d.today ? 'toplam ' : ''}${tl(d.last_week)}${d.day === d.today ? '' : ` (${change > 0 ? '+' : ''}${change}%)`}`),
       h('div', { class: 'stats' }, h('span', { class: 'muted' }, h('b', {}, String(d.orders)), 'kapanan adisyon'), h('span', { class: 'muted' }, h('b', {}, d.orders ? tl(d.total / d.orders) : '–'), 'adisyon başına'),
         d.day === d.today ? h('span', { class: 'muted' }, h('b', {}, tl(d.open.total)), `${d.open.n} açık adisyonda`) : null),

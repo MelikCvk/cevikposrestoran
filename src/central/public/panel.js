@@ -6,7 +6,7 @@ import { stock } from './stok.js';
 import { staff } from './personel.js';
 import { orderPage } from './siparis.js';
 import { tasks } from './gorev.js';
-import { reportView } from '/ortak/rapor.js';
+import { reportView, briefView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
 const $ = (id) => document.getElementById(id);
@@ -65,7 +65,7 @@ const views = {
   summary: ['Özet', async (el, day = '') => {
     const d = await api(`/summary${day && `?day=${day}`}`);
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Özet'), h('input', { type: 'date', 'aria-label': 'Gün', value: d.day, onchange: guard((e) => e.target.value && views.summary[1](el, e.target.value)) })),
-      h('section', {}, h('p', { class: 'muted' }, 'Toplam tahsilat'), h('div', { class: 'sum' }, tl(d.restaurants.reduce((a, r) => a + r.total, 0)))),
+      briefView(d.brief), h('section', {}, h('p', { class: 'muted' }, 'Toplam tahsilat'), h('div', { class: 'sum' }, tl(d.restaurants.reduce((a, r) => a + r.total, 0)))),
       d.restaurants.some((r) => r.alerts.length) ? h('section', {}, h('div', { class: 'top' }, h('h2', { style: 'margin:0' }, 'Dikkat edilecekler'), d.rules && extra.limits && h('button', { onclick: () => extra.limits(d.rules) }, 'Uyarı sınırları')), h('div', { class: 'uyarilar' }, d.restaurants.flatMap((r) => r.alerts.map((a) => h('div', {}, h('span', {}, h('b', {}, `${branchLabel(r, d.restaurants)}: `), a), views.tasks && (/görev gecikti$/.test(a) ? h('button', { onclick: () => show('tasks') }, 'Görevleri aç') : h('button', { 'aria-label': `${r.name}: ${a}, görev ver`, onclick: guard(() => extra.assign(r.id, a.slice(0, 120), () => show('tasks'))) }, 'Görev ver'))))))) : '',
       h('section', {}, h('h2', {}, 'Şubeler'), table([['Şube'], ['Tahsilat', 1], ['Nakit', 1], ['Kart', 1], ['Adisyon', 1], ['İptal', 1], ['İkram', 1], ['İndirim', 1], ['Kasa farkı', 1], ['Kritik stok', 1], ['Son bağlantı']],
         d.restaurants.map((r) => [branchLabel(r, d.restaurants), tl(r.total), tl(r.cash), tl(r.card), r.orders, tl(r.voids), tl(r.comps), tl(r.discounts), h('span', { class: r.cash_diff ? 'stale' : '' }, r.cash_diff == null ? '–' : tl(r.cash_diff)), r.low_stock || '–',
