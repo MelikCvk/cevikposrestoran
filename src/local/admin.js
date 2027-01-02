@@ -202,7 +202,7 @@ export function mountAdmin(app, db) {
       account_codes: Object.fromEntries(Object.entries({ ...DEFAULT_SETTINGS.account_codes, ...b.account_codes }).filter(([k]) => /^(sale|vat)_\d{1,2}$/.test(k) || k in DEFAULT_SETTINGS.account_codes).map(([k, v]) => [k, text(v, 30, 'hesap kodu')])),
       fiscal_tracking: b.fiscal_tracking !== false, privacy_text: text(b.privacy_text, 5000, 'aydınlatma metni', false),
       backup_dir2: backupDir(b.backup_dir2),
-      central_manage: b.central_manage === true,
+      central_manage: b.central_manage === true, crm_central: b.crm_central !== false,
       modules_off: CLOSABLE.filter((k) => Array.isArray(b.modules_off) && b.modules_off.includes(k)),
       kiosk_enabled: b.kiosk_enabled === true, qr_ordering: b.qr_ordering === true, web_ordering: b.web_ordering === true,
       ask_guests: b.ask_guests === true, quick_pay: b.quick_pay === true, quick_notes: Array.isArray(b.quick_notes) ? [...new Set(b.quick_notes.slice(0, 20).map((x) => text(x, 30, 'hazır not')))] : [], serve_tracking: b.serve_tracking === true, display_enabled: b.display_enabled === true,
@@ -216,9 +216,11 @@ export function mountAdmin(app, db) {
     };
     await checkModules(next);
     await withTx(db, async (c) => {
+      const old = await getSettings(c);
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
         await c.query('insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value', [key, JSON.stringify(next[key])]);
       }
+      if (next.crm_central && !old.crm_central) await c.query('update orders set id = id where customer_id is not null'); // kapalıyken müşterisiz giden adisyonlar yeniden gider
       await audit(c, req, 'settings_save', null, next);
     });
     res.json(next);

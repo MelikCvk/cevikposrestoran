@@ -7,6 +7,7 @@ import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
+import { mountCrm, mountCrmSync } from './crm.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
@@ -25,7 +26,7 @@ const ENTITIES = {
   categories: 'id uuid, name text, sort int, name_en text',
   products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean, name_en text, description text, description_en text, channel text, takeaway_price int, unit text',
   dining_tables: 'id uuid, area text, name text, sort int, active boolean',
-  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz, guests int',
+  orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz, guests int, customer_id uuid',
   order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid, list_price int, campaign text, ready_at timestamptz, weight int',
   payments: 'id uuid, order_id uuid, method text, amount int, created_at timestamptz, business_day date, shift_id uuid, created_by uuid, refund_of uuid, reason text, detail text',
   roles: 'id uuid, name text, is_owner boolean, permissions jsonb, discount_limit int',
@@ -117,6 +118,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
     res.json({ days: rows });
   });
   mountInbox(sync, db);
+  mountCrmSync(sync, db);
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
@@ -252,6 +254,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountFounder(app, db);
   mountSales(app, db);
   mountLegalAdmin(app, db);
+  mountCrm(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

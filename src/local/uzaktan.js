@@ -1,11 +1,11 @@
 // Merkezden gelen personel, rol, yazıcı ve ayar değişiklikleri. İşletme sahibi Ayarlar > Genel bölümünden izin vermedikçe uygulanmaz.
 // Sahip rolüne ve sahip hesaplarına merkezden dokunulamaz.
 import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
-import { int, text, getSettings } from './lib.js';
+import { MAX_KURUS, int, text, getSettings } from './lib.js';
 import { PERMISSIONS } from './auth.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
-export const REMOTE = ['roles', 'staff', 'printer', 'branch_settings'];
+export const REMOTE = ['roles', 'staff', 'printer', 'branch_settings', 'customer_limit'];
 
 export const applyRemote = (db, type, p) => withTx(db, async (c) => {
   if (!(await getSettings(c)).central_manage) throw new Error('Şubede merkez yönetimi kapalı (Ayarlar > Genel)');
@@ -20,6 +20,13 @@ export const applyRemote = (db, type, p) => withTx(db, async (c) => {
       if (old) await c.query('update roles set permissions = $2, discount_limit = $3 where id = $1', [old.id, f[1], f[2]]); else await c.query('insert into roles(name, permissions, discount_limit) values ($1, $2, $3)', f);
       await log('role_save', { name: f[0] });
     }
+    return;
+  }
+  if (type === 'customer_limit') {
+    const limit = int(p.credit_limit, 0, MAX_KURUS, 'veresiye sınırı');
+    const old = (await c.query('select name, credit_limit from customers where id = $1 and active for update', [p.customer_id])).rows[0]; if (!old) throw new Error('Müşteri bulunamadı');
+    await c.query('update customers set credit_limit = $2 where id = $1', [p.customer_id, limit]);
+    await log('credit_limit', { from: old.credit_limit, to: limit });
     return;
   }
   if (type === 'staff') {

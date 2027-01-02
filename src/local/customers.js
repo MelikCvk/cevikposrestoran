@@ -19,6 +19,24 @@ const VIEW = `select c.id, c.name, c.phone, c.note, c.credit_limit, c.active, c.
   (select coalesce(json_agg(json_build_object('id', a.id, 'label', a.label, 'address', a.address) order by a.label), '[]') from customer_addresses a where a.customer_id = c.id and a.active) addresses
   from customers c`;
 
+// KVKK silme talebi: satış tutarları kalır, kişiyi tanıtan her alan temizlenir.
+export const eraseCustomer = (db, who, id) => withTx(db, async (c) => {
+  const cust = (await c.query('select name, phone from customers where id = $1 for update', [id])).rows[0];
+  if (!cust) throw new HttpError(404, 'Müşteri bulunamadı');
+  if ((await balanceOf(c, id)).balance !== 0) throw new HttpError(409, 'Borcu veya kaporası olan müşteri silinemez');
+  if ((await c.query(`select 1 from orders where customer_id = $1 and status = 'open'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin açık adisyonu var');
+  if ((await c.query(`select 1 from reservations where customer_id = $1 and status = 'booked'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin bekleyen rezervasyonu var');
+  await c.query(`update incoming_orders set name = '', phone = '', address = '', note = '' where phone = $2 and $2 <> '' or order_id in (select id from orders where customer_id = $1)`, [id, cust.phone ?? '']);
+  await c.query(`update orders set customer_label = '', phone = '', address = '', delivery_note = '' where customer_id = $1`, [id]);
+  await c.query(`update reservations set name = 'Silindi', phone = '', note = '', place = '' where customer_id = $1`, [id]);
+  await c.query('update balance_links set customer_id = null where customer_id = $1', [id]);
+  await c.query('delete from customer_addresses where customer_id = $1', [id]);
+  await c.query(`delete from messages where title like 'Müşteri kaydı:%' and starts_with(body, $1 || ' için')`, [cust.name]);
+  await c.query(`update customers set name = 'Silinen müşteri', phone = null, note = '', card_no = null, birthday = null, credit_limit = 0, active = false where id = $1`, [id]);
+  await c.query('insert into customer_sync(customer_id, erased) values ($1, true) on conflict (customer_id) do update set erased = true, erase_wanted = false, base = null', [id]);
+  await audit(c, who, 'customer_erase');
+});
+
 export function mountCustomers(app, db) {
   app.post('/api/customers/:id/deposit-refund', async (req, res) => {
     const id = uuid(req.params.id);
@@ -73,7 +91,7 @@ export function mountCustomers(app, db) {
     const addresses = Array.isArray(b.addresses) ? b.addresses.slice(0, 10).map((a) => [text(a?.label || 'Adres', 30, 'adres adı'), text(a?.address, 300, 'adres')]) : [];
     return withTx(db, async (c) => {
       const old = id && (await c.query('select credit_limit from customers where id = $1 for update', [id])).rows[0];
-      if (id && !old) throw new HttpError(404, 'Müşteri bulunamadı');
+      if (id && (!old || (await c.query('select 1 from customer_sync where customer_id = $1 and erased', [id])).rowCount)) throw new HttpError(404, 'Müşteri bulunamadı');
       // Veresiye sınırı parasal bir karardır; yalnızca cari yetkisi olan değiştirir.
       if (f[3] !== (old?.credit_limit ?? 0)) {
         if (!req.user.is_owner && req.user.permissions.account !== 'allow') throw new HttpError(403, 'Veresiye sınırını değiştirme yetkiniz yok');
@@ -91,25 +109,7 @@ export function mountCustomers(app, db) {
   app.post('/api/customers', need('customers'), async (req, res) => res.status(201).json(await save(req)));
   app.put('/api/customers/:id', need('customers'), async (req, res) => res.json(await save(req, uuid(req.params.id))));
 
-  // KVKK silme talebi: satış tutarları kalır, kişiyi tanıtan her alan temizlenir.
-  app.post('/api/customers/:id/erase', ownerHere, async (req, res) => {
-    const id = uuid(req.params.id);
-    await withTx(db, async (c) => {
-      const cust = (await c.query('select phone from customers where id = $1 for update', [id])).rows[0];
-      if (!cust) throw new HttpError(404, 'Müşteri bulunamadı');
-      if ((await balanceOf(c, id)).balance !== 0) throw new HttpError(409, 'Borcu veya kaporası olan müşteri silinemez');
-      if ((await c.query(`select 1 from orders where customer_id = $1 and status = 'open'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin açık adisyonu var');
-      if ((await c.query(`select 1 from reservations where customer_id = $1 and status = 'booked'`, [id])).rowCount) throw new HttpError(409, 'Müşterinin bekleyen rezervasyonu var');
-      await c.query(`update incoming_orders set name = '', phone = '', address = '', note = '' where phone = $2 and $2 <> '' or order_id in (select id from orders where customer_id = $1)`, [id, cust.phone ?? '']);
-      await c.query(`update orders set customer_label = '', phone = '', address = '', delivery_note = '' where customer_id = $1`, [id]);
-      await c.query(`update reservations set name = 'Silindi', phone = '', note = '', place = '' where customer_id = $1`, [id]);
-      await c.query('update balance_links set customer_id = null where customer_id = $1', [id]);
-      await c.query('delete from customer_addresses where customer_id = $1', [id]);
-      await c.query(`update customers set name = 'Silinen müşteri', phone = null, note = '', card_no = null, birthday = null, credit_limit = 0, active = false where id = $1`, [id]);
-      await audit(c, req, 'customer_erase');
-    });
-    res.json({ ok: true });
-  });
+  app.post('/api/customers/:id/erase', ownerHere, async (req, res) => { await eraseCustomer(db, req, uuid(req.params.id)); res.json({ ok: true }); });
 
   // Veresiye tahsilatı: nakitse açık kasaya işlenir.
   app.post('/api/customers/:id/collect', need('payment'), async (req, res) => {

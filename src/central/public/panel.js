@@ -1,5 +1,6 @@
 import { management } from './yonetim.js';
 import { founder } from './kurucu.js';
+import { crm } from './crm.js';
 import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -172,7 +173,7 @@ const views = {
   }],
 };
 const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'legal', 'users']]]
-  : [['Günlük', ['summary', 'reports', 'feedback']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
+  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {
@@ -185,12 +186,12 @@ async function drawFilter() {
 const show = guard(async (name) => {
   current = name;
   await drawFilter();
-  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon(k === 'legal' ? 'shield' : k), views[k][0]))] : []; }));
+  $('nav').replaceChildren(...GROUPS.flatMap(([title, keys]) => { const list = keys.filter((k) => views[k]); return list.length ? [h('span', { class: 'alan' }, title), ...list.map((k) => h('button', { 'aria-current': k === name && 'page', onclick: () => show(k) }, icon({ legal: 'shield', crm: 'customers' }[k] ?? k), views[k][0]))] : []; }));
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
 const ours = founder({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker });
-Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : {}, { releases });
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : crm({ h, tl, when, api, guard, table, form, field, scope: Object.assign(() => (company ? `?company=${company}` : ''), { ready: () => !!(company || me.company) }) }), { releases });
 const allowed = GROUPS.flatMap(([, k]) => k); for (const k of Object.keys(views)) if (!allowed.includes(k)) delete views[k];
 $('brand').replaceWith(logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'));
 $('cikis').addEventListener('click', async () => { await fetch('/api/panel-cikis', { method: 'POST' }).catch(() => {}); location.replace(FOUNDER ? '/kurucu/' : '/'); });

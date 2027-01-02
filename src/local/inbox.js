@@ -7,6 +7,7 @@ import { saveIncoming } from './extras.js';
 import { pushOutgoing } from './merkez.js';
 import { saveVouchers, pushBalances } from './sadakat.js';
 import { REMOTE, applyRemote } from './uzaktan.js';
+import { syncCustomers } from './crm.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
@@ -98,6 +99,7 @@ export async function pollInbox({ db, url, apiKey }) {
   if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
   // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
   if (peers) for (const push of [pushOutgoing, pushBalances]) await push(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));
+  if (peers) await syncCustomers(db, call, await getSettings(db)).catch((e) => console.error('Müşteriler eşitlenemedi:', e.message));
   for (const id of missing) {
     const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];
     // Tek bir fotoğraf yüzünden sipariş alımı durmasın.

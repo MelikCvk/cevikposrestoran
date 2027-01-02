@@ -22,7 +22,7 @@ export function mountManagement(app, db) {
   const send = async (c, to, type, payload) => (await c.query('insert into commands(restaurant_id, type, payload) select id, $2, $3 from restaurants where id = any($1::uuid[]) and active', [to, type, JSON.stringify(payload)])).rowCount;
 
   app.get('/api/panel/sent', async (req, res) => res.json((await db.query(`select c.id, c.type, r.name restaurant, coalesce(c.payload->>'title', nullif(c.payload->>'name', ''), c.payload->>'code', '') title, c.created_at, c.done_at, c.error
-    from commands c join restaurants r on r.id = c.restaurant_id where c.type in ('message', 'campaign', 'voucher', 'menu_copy', 'roles', 'staff', 'printer', 'branch_settings') and ${OF} order by c.created_at desc limit 100`, [req.company])).rows));
+    from commands c join restaurants r on r.id = c.restaurant_id where c.type in ('message', 'campaign', 'voucher', 'menu_copy', 'roles', 'staff', 'printer', 'branch_settings', 'customer_limit') and ${OF} order by c.created_at desc limit 100`, [req.company])).rows));
   app.post('/api/panel/messages', json, async (req, res) => res.json({ sent: await send(db, await ids(req, true), 'message', { title: str(req.body.title, 200), body: str(req.body.body, 4000, false) }) }));
   app.post('/api/panel/campaigns', json, async (req, res) => {
     const b = req.body ?? {}; const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 14:30 gibi olmalı'); return v; };
