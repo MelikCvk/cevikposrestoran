@@ -8,6 +8,7 @@ import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
 import { mountCrm, mountCrmSync } from './crm.js';
+import { mountTemplates, mountTemplateSync } from './sablon.js';
 import { mountDemo, mountDownload } from './deneme.js';
 import { mountFounder } from './kurucu.js';
 import { mountPanelReport, mountReportFiles } from './rapor.js';
@@ -119,6 +120,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   });
   mountInbox(sync, db);
   mountCrmSync(sync, db);
+  mountTemplateSync(sync, db);
   mountUpdates(sync, db);
   app.use('/api/sync', sync);
   mountPublicApi(app, db);
@@ -255,6 +257,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
   mountSales(app, db);
   mountLegalAdmin(app, db);
   mountCrm(app, db);
+  mountTemplates(app, db);
   mountPanelReport(app, db);
   mountOwnerAdmin(app, db);
   mountActivationAdmin(app, db);

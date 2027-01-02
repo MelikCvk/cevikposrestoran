@@ -1,4 +1,5 @@
 import { ALLERGENS, allergenNames } from '/marka/alerjen.js';
+import { optionsToText, textToOptions } from '/marka/secenek.js';
 import { moduleOpen } from './moduller.js';
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
@@ -10,22 +11,7 @@ const text = (value = '', props = {}) => h('input', { value, autocomplete: 'off'
 const edit = (label, onclick) => h('button', { 'aria-label': `${label} düzenle`, onclick }, 'Düzenle');
 const head = (title, ...buttons) => h('div', { class: 'spread head' }, h('h2', {}, title), h('div', { class: 'row wrap' }, buttons));
 
-// Seçenekler satır satır yazılır: "Porsiyon*: Tam, Bir buçuk +150" (* zorunlu, + birden çok seçim, +2 iki seçim). @Ayran: menü parçası, kendi stoğundan düşer.
-const optionsToText = (groups) => groups.map((g) => `${g.name}${g.required ? '*' : ''}${g.multi ? '+' : ''}${g.count ?? ''}: ${g.choices.map((c) => (c.product_id ? '@' : '') + c.name + (c.price ? ` +${plain(c.price).replace(',00', '').replace(',', '.')}` : '') + (c.factor ? ` x${c.factor}` : '')).join(', ')}`).join('\n');
-function textToOptions(t, products) {
-  return t.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
-    const m = /^([^:*+]+?)\s*([*+]*)(\d*)\s*:\s*(.+)$/.exec(line);
-    if (!m) throw new Error(`Seçenek satırı anlaşılamadı: ${line}`);
-    return { name: m[1], required: m[2].includes('*'), multi: m[2].includes('+'), ...(m[3] && { count: Number(m[3]) }), choices: m[4].split(',').map((c) => {
-      let [, name, price, factor] = /^(.*?)(?:\s*\+\s*([\d.]+))?(?:\s+x([\d.]+))?$/.exec(c.trim());
-      const kurus = price ? parseTl(price) : 0;
-      if (!name || kurus === null) throw new Error(`Seçenek anlaşılamadı: ${c}`);
-      let part;
-      if (name.startsWith('@')) { name = name.slice(1).trim(); part = products.find((p) => p.active && p.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr')); if (!part) throw new Error(`Menü parçası bulunamadı: ${name}. Ürün adını aynen yazın.`); name = part.name; }
-      return { name, price: kurus, ...(part && { product_id: part.id }), ...(factor && { factor: Number(factor) }) };
-    }) };
-  });
-}
+const readOptions = (t, products) => textToOptions(t, (name) => { const p = products.find((x) => x.active && x.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr')); return p && { name: p.name, product_id: p.id }; });
 
 // Türkçe Excel CSV'yi çoğu zaman windows-1254 olarak kaydeder.
 const readText = async (file) => { const b = await file.arrayBuffer(); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1254').decode(b); } };
@@ -90,7 +76,7 @@ export function renderMenu({ categories, products, printers, campaigns, vouchers
       field('Açıklama (QR menüde görünür)', desc), field('İngilizce ad', nameEn), field('İngilizce açıklama', descEn),
       p?.image ? h('img', { src: `/api/public/images/${p.id}?v=${p.image}`, alt: '', style: 'width:120px;border-radius:8px' }) : null, field(p?.image ? 'Fotoğrafı değiştir' : 'Fotoğraf (QR menü ve kioskta görünür)', photo), p?.image ? noPhoto.el : null, active.el], async () => {
       const data = photo.files[0] ? await shrink(photo.files[0]) : p?.image && noPhoto.value ? null : undefined;
-      const saved = await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: textToOptions(options.value, products), barcode: barcode.value, unit: unit.value, channel: channel.value, takeaway_price: outside.value.trim() ? needTl(outside, 'Paket fiyatı') : null, half_price: half.value.trim() ? needTl(half, 'Yarım porsiyon fiyatı') : null, contents: contents.value, kcal: kcal.value ? Number(kcal.value) : null, allergens: known.value ? marks.filter(([, el]) => el.checked).map(([k]) => k) : null, name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
+      const saved = await api(p ? `/products/${p.id}` : '/products', { name: name.value, price: needTl(price, 'Fiyat'), category_id: cat.value, vat_rate: Number(vat.value), active: active.value, options: readOptions(options.value, products), barcode: barcode.value, unit: unit.value, channel: channel.value, takeaway_price: outside.value.trim() ? needTl(outside, 'Paket fiyatı') : null, half_price: half.value.trim() ? needTl(half, 'Yarım porsiyon fiyatı') : null, contents: contents.value, kcal: kcal.value ? Number(kcal.value) : null, allergens: known.value ? marks.filter(([, el]) => el.checked).map(([k]) => k) : null, name_en: nameEn.value, description: desc.value, description_en: descEn.value }, p ? 'PUT' : 'POST');
       if (data !== undefined) await api(`/products/${saved.id}/image`, { data }, 'PUT');
       ui.reload();
     });

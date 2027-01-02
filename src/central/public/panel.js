@@ -1,6 +1,7 @@
 import { management } from './yonetim.js';
 import { founder } from './kurucu.js';
 import { crm } from './crm.js';
+import { templates } from './sablon.js';
 import { reportView } from '/ortak/rapor.js';
 import { icon, logo } from '/marka/simge.js';
 
@@ -109,7 +110,7 @@ const views = {
       }, 'Şubelere gönder');
     });
     el.replaceChildren(h('div', { class: 'top' }, h('h1', {}, 'Menü ve fiyat'), h('button', { class: 'primary', onclick: add }, 'Yeni ürün'), waiting ? h('span', { class: 'muted' }, `${waiting} değişiklik şubeye ulaşmayı bekliyor`) : null),
-      h('section', {}, table([['Ürün'], ...(many(products) ? [['Firma']] : []), ['Şube', 1], ['Fiyat', 1], ['', 1]], products.map((p) => { const prices = [...new Set(p.branches.map((b) => b.price))].sort((a, b) => a - b); return [p.name, ...(many(products) ? [p.company] : []), p.branches.length, prices.length > 1 ? `${tl(prices[0])} - ${tl(prices.at(-1))}` : tl(prices[0]), h('button', { 'aria-label': `${p.name} fiyatını değiştir`, onclick: () => edit(p) }, 'Değiştir')]; }), 'Şubelerden menü geldiğinde burada görünür.')));
+      h('section', {}, h('p', { class: 'muted', style: 'margin-bottom:8px' }, FOUNDER ? '' : 'Tek ürünün fiyatını hızlıca değiştirmek için. Bütün menüyü birlikte yönetmek için Menü şablonu ekranını kullanın.'), table([['Ürün'], ...(many(products) ? [['Firma']] : []), ['Şube', 1], ['Fiyat', 1], ['', 1]], products.map((p) => { const prices = [...new Set(p.branches.map((b) => b.price))].sort((a, b) => a - b); return [p.name, ...(many(products) ? [p.company] : []), p.branches.length, prices.length > 1 ? `${tl(prices[0])} - ${tl(prices.at(-1))}` : tl(prices[0]), h('button', { 'aria-label': `${p.name} fiyatını değiştir`, onclick: () => edit(p) }, 'Değiştir')]; }), 'Şubelerden menü geldiğinde burada görünür.')));
   }],
   branches: ['Şubeler', async (el) => {
     const [list, firms] = await Promise.all([api('/branches'), api('/companies?company=')]); const firmPick = (v) => picker(firms.filter((f) => f.active || f.id === v).map((f) => [f.id, f.name]), v);
@@ -173,7 +174,7 @@ const views = {
   }],
 };
 const GROUPS = FOUNDER ? [['Takip', ['home', 'setup', 'feedback', 'send']], ['Müşteriler', ['companies', 'branches', 'licenses', 'owners']], ['Gelir', ['invoices']], ['Satışlar', ['summary', 'reports']], ['Sistem', ['platforms', 'releases', 'legal', 'users']]]
-  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['menu', 'send', 'audits']], ['Gelir', ['royalty']]];
+  : [['Günlük', ['summary', 'reports', 'feedback']], ['Müşteriler', ['crm']], ['Şubeler', ['templates', 'menu', 'send', 'audits']], ['Gelir', ['royalty']]];
 let current;
 // Firma süzgeci: tek firma varsa gizlidir. Firma kullanıcısı yalnız kendi firmasını görür.
 async function drawFilter() {
@@ -183,7 +184,7 @@ async function drawFilter() {
   const el = $('firma'); el.hidden = firms.length < 2 && !me.company;
   el.replaceChildren(me.company ? h('b', {}, me.company) : field('Firma', h('select', { onchange: (e) => { company = e.target.value; show(current); } }, [['', 'Bütün firmalar'], ...firms].map(([v, t]) => h('option', { value: v, selected: v === company }, t)))));
 }
-const symbol = (k) => icon({ legal: 'shield', crm: 'customers' }[k] ?? k);
+const symbol = (k) => icon({ legal: 'shield', crm: 'customers', templates: 'office' }[k] ?? k);
 // Bölüm başlığına menüdeki simge eklenir; renk menü grubuna göredir.
 new MutationObserver(() => {
   const t = $('view').querySelector('h1'); if (!t || t.parentElement.matches('.bas') || t.previousElementSibling) return;
@@ -196,8 +197,11 @@ const show = guard(async (name) => {
   await views[name][1]($('view'));
 });
 const { releases, ...rest } = views; for (const k of Object.keys(views)) delete views[k];
+// Firma panelinin ekranları: her biri aynı yardımcıları alır.
+const scope = Object.assign(() => (company ? `?company=${company}` : ''), { ready: () => !!(company || me.company) });
+const firm = (...screens) => Object.assign({}, ...screens.map((f) => f({ h, tl, when, api, guard, table, form, field, check, many, branchLabel, picker, scope, show })));
 const ours = founder({ h, tl, when, api, guard, table, form, field, check, show, showCode, showKey, picker });
-Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : crm({ h, tl, when, api, guard, table, form, field, scope: Object.assign(() => (company ? `?company=${company}` : ''), { ready: () => !!(company || me.company) }) }), { releases });
+Object.assign(views, rest, management({ h, tl, when, api, guard, table, form, field, check, show, many, branchLabel, me: () => me }), FOUNDER ? ours.views : firm(crm, templates), { releases });
 const allowed = GROUPS.flatMap(([, k]) => k); for (const k of Object.keys(views)) if (!allowed.includes(k)) delete views[k];
 $('brand').replaceWith(logo(FOUNDER ? 'KURUCU' : 'FİRMA PANELİ'));
 $('cikis').addEventListener('click', async () => { await fetch('/api/panel-cikis', { method: 'POST' }).catch(() => {}); location.replace(FOUNDER ? '/kurucu/' : '/'); });
@@ -207,6 +211,6 @@ if (!FOUNDER && !me.company) {
   const firm = visiting && (await api('/companies?company=')).find((c) => c.id === visiting); if (!firm) location.replace('/kurucu/');
   else document.body.prepend(h('div', { class: 'bant' }, h('b', {}, `${firm.name} panelini görüyorsunuz.`), 'Yaptığınız değişiklik müşterinin şubelerine gider.', h('a', { href: '/kurucu/' }, 'Kurucu paneline dön')));
 }
-if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k === 'setup' ? 'releases' : k)) delete views[k];
+if (me.sections) for (const k of Object.keys(views)) if (!me.sections.includes(['companies', 'home', 'licenses'].includes(k) ? 'branches' : k === 'invoices' ? 'subscriptions' : k === 'setup' ? 'releases' : k === 'templates' ? 'menu' : k)) delete views[k];
 const first = GROUPS.flatMap(([, k]) => k).find((k) => views[k]); if (first) show(first);
 setInterval(() => { if (current === 'summary' && !document.hidden && !document.activeElement?.matches('input')) guard(() => views.summary[1]($('view'), document.querySelector('input[type=date]')?.value))(); }, 30000);

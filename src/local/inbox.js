@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { moduleOpen } from './public/moduller.js';
 import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
 import { activeDevices } from './cihaz.js';
@@ -12,21 +13,40 @@ import { syncCustomers } from './crm.js';
 
 const CENTRAL_USER = '00000000-0000-0000-0000-000000000000';
 
+// Reçetedeki malzeme şubede yoksa açılır. Birimi farklıysa miktar yanlış düşeceği için gönderim bütünüyle geri alınır.
+async function setRecipe(c, product, { name, recipe }) {
+  await c.query('delete from recipe_items where product_id = $1', [product]);
+  for (const i of recipe) {
+    const own = (await c.query('select id, unit from ingredients where lower(name) = lower($1) order by active desc, id limit 1', [i.name])).rows[0] ?? (await c.query('insert into ingredients(name, unit) values ($1, $2) returning id, unit', [i.name, i.unit])).rows[0];
+    if (own.unit !== i.unit) throw new Error(`${name}: ${i.name} birimi şubede ${own.unit}, merkezde ${i.unit}`);
+    await c.query('insert into recipe_items(product_id, ingredient_id, qty) values ($1, $2, $3)', [product, own.id, i.qty]);
+  }
+}
+// Şubenin reçeteleri değiştikçe merkeze gider: merkez, şablonu bu şubeden başlatabilsin.
+async function pushRecipes(db, call, s) {
+  const recipes = (await db.query(`select p.name product, json_agg(json_build_object('name', i.name, 'unit', i.unit, 'qty', r.qty::float) order by i.name) items from recipe_items r join products p on p.id = r.product_id join ingredients i on i.id = r.ingredient_id where p.active group by p.id order by p.name`)).rows;
+  const hash = createHash('sha256').update(JSON.stringify(recipes)).digest('hex'); if (hash === s.recipes_sent || (!recipes.length && !s.recipes_sent)) return;
+  await call('/api/sync/recipes', { recipes });
+  await db.query(`insert into settings values ('recipes_sent', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(hash)]);
+}
+
 // Merkezden gelen menü: adla eşleşen ürün güncellenir, olmayan eklenir. Şubede fazladan olan ürüne dokunulmaz.
-const copyMenu = (db, { categories, prices, only_new: onlyNew }) => withTx(db, async (c) => {
+const copyMenu = (db, { categories, prices, only_new: onlyNew, closed = [] }) => withTx(db, async (c) => {
   await c.query('lock table categories, products in share row exclusive mode');
   const later = [];
   for (const k of categories) {
     const cat = (await c.query('select id from categories where lower(name) = lower($1) limit 1', [k.name])).rows[0]
       ?? (await c.query('insert into categories(name, name_en, sort) values ($1, $2, (select coalesce(max(sort), 0) + 1 from categories)) returning id', [k.name, k.name_en ?? ''])).rows[0];
     for (const p of k.products) {
-      const old = (await c.query('select id, price from products where lower(name) = lower($1) order by active desc limit 1', [p.name])).rows[0];
+      // was: ürünün merkezdeki eski adları. Adı değişen ürün yeni ürün sanılmaz.
+      let old; for (const name of [p.name, ...(p.was ?? [])]) old ??= (await c.query('select id, price from products where lower(name) = lower($1) order by active desc limit 1', [name])).rows[0];
       if (old && onlyNew) continue; // merkezden yeni ürün, şubedekinin üstüne yazmaz
       const f = [cat.id, p.name, old && !prices ? old.price : p.price, p.vat_rate, p.name_en ?? '', p.description ?? '', p.description_en ?? ''];
       const id = old ? (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, name_en = $5, description = $6, description_en = $7, active = true where id = $8 returning id', [...f, old.id])).rows[0].id
         : (await c.query('insert into products(category_id, name, price, vat_rate, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7) returning id', f)).rows[0].id;
       // Eski sürümdeki merkez bu alanları göndermez; o zaman şubedeki bilgi korunur.
       if (p.contents !== undefined) await c.query('update products set contents = $2, allergens = $3, kcal = $4, half_price = case when $5 then $6::int else half_price end where id = $1', [id, String(p.contents ?? '').slice(0, 1000), p.allergens ? JSON.stringify(cleanAllergens(p.allergens)) : null, p.kcal ?? null, !old || !!prices, p.half_price ?? null]);
+      if (Array.isArray(p.recipe)) await setRecipe(c, id, p);
       later.push([id, p.options ?? []]);
       if (old && prices && old.price !== p.price) await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`, [CENTRAL_USER, JSON.stringify({ product: p.name, from: old.price, to: p.price })]);
     }
@@ -37,6 +57,8 @@ const copyMenu = (db, { categories, prices, only_new: onlyNew }) => withTx(db, a
     const own = options.map((g) => ({ ...g, choices: g.choices.map(({ part, product_id: _, ...x }) => { const pid = part && ids.get(part.toLocaleLowerCase('tr')); return pid ? { ...x, product_id: pid } : x; }) }));
     await c.query('update products set options = $2 where id = $1', [id, JSON.stringify(own)]);
   }
+  // Merkezde satıştan kaldırılan ürün şubede de kapanır; silinmez.
+  if (closed.length) await c.query('update products set active = false where active and lower(name) = any(select lower(x) from unnest($1::text[]) x)', [closed]);
 });
 
 async function runCommand(db, { id, type, payload }) {
@@ -101,7 +123,7 @@ export async function pollInbox({ db, url, apiKey }) {
   if (rights !== undefined) for (const [k, v] of [['device_rights', rights], ['modules', modules ?? null], ['closed_modules', closed ?? []], ['license_due', due ?? null]]) await db.query(`insert into settings values ($1, $2) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [k, JSON.stringify(v)]);
   if (peers) await db.query(`insert into settings values ('peers', $1) on conflict (key) do update set value = excluded.value where settings.value <> excluded.value`, [JSON.stringify(peers)]);
   // Eski sürümdeki merkez bu uçları tanımaz; sipariş alımı aksamasın.
-  if (peers) for (const push of [pushOutgoing, pushBalances]) await push(db, call).catch((e) => console.error('Merkeze iletilemedi:', e.message));
+  if (peers) for (const push of [pushOutgoing, pushBalances, pushRecipes]) await push(db, call, s).catch((e) => console.error('Merkeze iletilemedi:', e.message));
   if (peers) await syncCustomers(db, call, await getSettings(db)).catch((e) => console.error('Müşteriler eşitlenemedi:', e.message));
   for (const id of missing) {
     const r = (await db.query('select data from product_images where product_id = $1', [id])).rows[0];
