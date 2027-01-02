@@ -145,6 +145,7 @@ async function assertParts(c, options) {
   if (out) throw new HttpError(409, `${out.name} tükendi, başka seçim yapın`);
 }
 export const channelPrice = (p, type) => (type !== 'table' && p.takeaway_price != null ? p.takeaway_price : p.price);
+export const channelVat = (p, type) => (type !== 'table' && p.takeaway_vat_rate != null ? p.takeaway_vat_rate : p.vat_rate);
 async function activeCampaign(c, categoryId, productId) {
   return (await c.query(
     `select name, percent from campaigns, (select now() at time zone 'Europe/Istanbul' t) x
@@ -186,7 +187,7 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
     await c.query(
       `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by, list_price, campaign, weight, course, price_by)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-      [orderId, productId, product.name, price, product.vat_rate, qty, note, JSON.stringify(options), user.id, listPrice, campaign?.name, weight, product.course, fixedPrice === null ? null : user.id]);
+      [orderId, productId, product.name, price, channelVat(product, type), qty, note, JSON.stringify(options), user.id, listPrice, campaign?.name, weight, product.course, fixedPrice === null ? null : user.id]);
   }
   await applyDeals(c, orderId);
   if ((await totals(c, orderId)).subtotal > MAX_KURUS) throw new HttpError(400, 'Adisyon tutarı çok yüksek');
@@ -195,7 +196,7 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
 // Platformda satılmış ürün: fiyatı ve seçenekleri platformdan gelir. Menüde karşılığı yoksa adıyla yazılır, sipariş kaybolmaz.
 const UNMATCHED = 'Eşleşmemiş platform ürünü';
 async function addPlatformItem(c, orderId, i, user) {
-  let p = i.product_id && (await c.query('select id, name, price, vat_rate from products where id = $1', [uuid(i.product_id)])).rows[0];
+  let p = i.product_id && (await c.query('select id, name, price, coalesce(takeaway_vat_rate, vat_rate) vat_rate from products where id = $1', [uuid(i.product_id)])).rows[0];
   if (!p) {
     await c.query(`insert into products(category_id, name, price, vat_rate, active) select (select id from categories order by sort, name limit 1), $1, 0, 10, false where not exists (select 1 from products where name = $1)`, [UNMATCHED]);
     p = { ...(await c.query('select id, vat_rate from products where name = $1 limit 1', [UNMATCHED])).rows[0], name: text(i.name, 200, 'ürün adı') };
@@ -628,6 +629,8 @@ export function mountOrders(app, db) {
       if (source.table_id === target) throw new HttpError(400, 'Adisyon zaten bu masada');
       const name = `${table.area} ${table.name}`;
       const detail = { from: source.table_name, to: name, ...(why && { reason: why }) };
+      // Paket oranıyla yazılan ürün masaya geçince masa oranına döner; ödeme alındıysa kesilen fişle uyuşsun diye dokunulmaz.
+      await c.query(`update order_items i set vat_rate = p.vat_rate from products p where i.order_id = $1 and p.id = i.product_id and p.takeaway_vat_rate is not null and i.vat_rate = p.takeaway_vat_rate and not exists (select 1 from payments where order_id = $1)`, [id]);
       if (!other) {
         await c.query(`update orders set table_id = $2, table_name = $3, type = 'table', delivery_status = null where id = $1`, [id, target, name]);
         await audit(c, who, 'table_move', id, detail);

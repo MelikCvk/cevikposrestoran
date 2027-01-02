@@ -25,7 +25,8 @@ const options = (v) => list(v ?? [], 10, 'seçenekler').map((g) => ({ name: str(
   choices: list(g.choices, 30, 'seçenekler').map((c) => ({ name: str(c?.name, 80, 'seçenek'), price: int(c.price ?? 0, 0, MAX, 'seçenek fiyatı'), ...(c.part && { part: str(c.part, 80, 'menü parçası') }), ...(typeof c.factor === 'number' && c.factor > 0 && c.factor <= 20 && c.factor !== 1 && { factor: c.factor }) })) }));
 function product(p) {
   const name = str(p?.name, 80, 'ürün adı'); if (![0, 1, 10, 20].includes(p.vat_rate)) throw new HttpError(400, `${name}: KDV oranı hatalı`);
-  return { name, was: [...new Set(list(p.was ?? [], 20, 'eski adlar').map((x) => str(x, 80, 'eski ad')))].filter((x) => low(x) !== low(name)), price: int(p.price, 0, MAX, 'fiyat'), half_price: p.half_price == null ? null : int(p.half_price, 1, MAX, 'yarım porsiyon fiyatı'), vat_rate: p.vat_rate, active: p.active !== false,
+  if (p.takeaway_vat_rate != null && ![0, 1, 10, 20].includes(p.takeaway_vat_rate)) throw new HttpError(400, `${name}: paket KDV oranı hatalı`);
+  return { name, was: [...new Set(list(p.was ?? [], 20, 'eski adlar').map((x) => str(x, 80, 'eski ad')))].filter((x) => low(x) !== low(name)), price: int(p.price, 0, MAX, 'fiyat'), half_price: p.half_price == null ? null : int(p.half_price, 1, MAX, 'yarım porsiyon fiyatı'), vat_rate: p.vat_rate, ...(p.takeaway_vat_rate !== undefined && { takeaway_vat_rate: p.takeaway_vat_rate }), active: p.active !== false,
     name_en: str(p.name_en, 80, 'İngilizce ad', false), description: str(p.description, 300, 'açıklama', false), description_en: str(p.description_en, 300, 'İngilizce açıklama', false), contents: str(p.contents, 1000, 'içindekiler', false),
     allergens: cleanAllergens(p.allergens), kcal: p.kcal == null ? null : int(p.kcal, 0, 20_000, 'kalori'), options: options(p.options), recipe: recipe(p.recipe, name) };
 }
@@ -44,7 +45,7 @@ export function cleanTemplate(v) {
 // Şubedeki menüyü şablon biçimine çevirir; kombo parçaları ada bağlanır.
 export async function branchMenu(db, branch) {
   const [cats, products, r] = await Promise.all([db.query('select id, name, name_en from categories where restaurant_id = $1 order by sort, name', [branch]),
-    db.query('select id, category_id, name, price, vat_rate, options, name_en, description, description_en, contents, allergens, kcal, half_price from products where restaurant_id = $1 and active order by name', [branch]), db.query('select recipes from restaurants where id = $1', [branch])]);
+    db.query('select id, category_id, name, price, vat_rate, options, name_en, description, description_en, contents, allergens, kcal, half_price, takeaway_vat_rate from products where restaurant_id = $1 and active order by name', [branch]), db.query('select recipes from restaurants where id = $1', [branch])]);
   const names = new Map(products.rows.map((p) => [p.id, p.name])); const recipes = new Map((r.rows[0]?.recipes ?? []).map((x) => [low(x.product), x.items]));
   return cats.rows.map((k) => ({ name: k.name, name_en: k.name_en ?? '', products: products.rows.filter((p) => p.category_id === k.id).map(({ id: _, category_id: __, ...p }) => ({ ...p, recipe: recipes.get(low(p.name)) ?? null,
     options: (p.options ?? []).map((g) => ({ ...g, choices: g.choices.map((x) => (x.product_id ? { ...x, part: names.get(x.product_id) } : x)) })) })) })).filter((k) => k.products.length);

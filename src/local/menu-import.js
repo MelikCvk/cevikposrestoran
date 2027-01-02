@@ -32,14 +32,14 @@ function parseMenu(text) {
   if (rows.length > 1000) throw new HttpError(400, 'Bir seferde en fazla 1000 ürün yüklenebilir');
   const errors = []; const seen = new Set();
   const items = rows.map((r, n) => {
-    const [category = '', name = '', p = '', vat = '', description = ''] = r.map((c) => c.replace(/^'(?=[=+\-@])/, ''));
-    const kurus = price(p); const rate = vat === '' ? null : Number(vat.replace('%', ''));
+    const [category = '', name = '', p = '', vat = '', description = '', pvat = ''] = r.map((c) => c.replace(/^'(?=[=+\-@])/, ''));
+    const kurus = price(p); const pct = (v) => (v === '' ? null : Number(v.replace('%', ''))); const rate = pct(vat); const takeaway = pct(pvat); const wrong = (v) => v !== null && !(Number.isInteger(v) && v >= 0 && v <= 100);
     const bad = !category || category.length > 60 ? 'kategori eksik veya uzun' : !name || name.length > 80 ? 'ürün adı eksik veya uzun'
-      : kurus === null || kurus > 10_000_000 ? `fiyat anlaşılamadı (${p})` : rate !== null && !(Number.isInteger(rate) && rate >= 0 && rate <= 100) ? `KDV anlaşılamadı (${vat})`
+      : kurus === null || kurus > 10_000_000 ? `fiyat anlaşılamadı (${p})` : wrong(rate) ? `KDV anlaşılamadı (${vat})` : wrong(takeaway) ? `paket KDV’si anlaşılamadı (${pvat})`
         : description.length > 300 ? 'açıklama uzun' : seen.has(lower(name)) ? 'aynı ürün iki kez yazılmış' : null;
     if (bad) errors.push(`${n + 1}. ürün${name ? ` (${name.slice(0, 40)})` : ''}: ${bad}`);
     seen.add(lower(name));
-    return { category, name, price: kurus, rate, description };
+    return { category, name, price: kurus, rate, description, takeaway };
   });
   if (errors.length) throw new HttpError(400, errors.slice(0, 5).join('\n') + (errors.length > 5 ? `\nve ${errors.length - 5} satır daha` : ''));
   return items;
@@ -53,7 +53,7 @@ export function mountMenuImport(app, db) {
     res.json(await withTx(db, async (c) => {
       await c.query('lock table categories, products in share row exclusive mode');
       const cats = new Map((await c.query('select id, name from categories')).rows.map((x) => [lower(x.name), x.id]));
-      const products = new Map((await c.query('select id, name, price, vat_rate, category_id, description from products order by active')).rows.map((x) => [lower(x.name), x]));
+      const products = new Map((await c.query('select id, name, price, vat_rate, takeaway_vat_rate, category_id, description from products order by active')).rows.map((x) => [lower(x.name), x]));
       const out = { added: 0, changed: 0, same: 0, categories: 0, prices: [] };
       for (const i of items) {
         let cat = cats.get(lower(i.category));
@@ -65,24 +65,24 @@ export function mountMenuImport(app, db) {
         const old = products.get(lower(i.name));
         if (!old) {
           out.added++;
-          if (!preview) await c.query('insert into products(category_id, name, price, vat_rate, description) values ($1, $2, $3, $4, $5)', [cat, i.name, i.price, i.rate ?? 10, i.description]);
+          if (!preview) await c.query('insert into products(category_id, name, price, vat_rate, description, takeaway_vat_rate) values ($1, $2, $3, $4, $5, $6)', [cat, i.name, i.price, i.rate ?? 10, i.description, i.takeaway]);
           continue;
         }
-        const vat = i.rate ?? old.vat_rate; const description = i.description || old.description;
-        if (old.price === i.price && old.vat_rate === vat && old.category_id === cat && (old.description ?? '') === (description ?? '')) { out.same++; continue; }
+        const vat = i.rate ?? old.vat_rate; const description = i.description || old.description; const paket = i.takeaway ?? old.takeaway_vat_rate;
+        if (old.price === i.price && old.vat_rate === vat && old.takeaway_vat_rate === paket && old.category_id === cat && (old.description ?? '') === (description ?? '')) { out.same++; continue; }
         out.changed++;
         if (old.price !== i.price) out.prices.push({ name: old.name, from: old.price, to: i.price });
         if (preview) continue;
-        await c.query('update products set category_id = $2, price = $3::int, half_price = round(half_price::numeric * $3::int / nullif(price, 0))::int, vat_rate = $4, description = $5 where id = $1', [old.id, cat, i.price, vat, description]);
+        await c.query('update products set category_id = $2, price = $3::int, half_price = round(half_price::numeric * $3::int / nullif(price, 0))::int, vat_rate = $4, description = $5, takeaway_vat_rate = $6 where id = $1', [old.id, cat, i.price, vat, description, paket]);
         if (old.price !== i.price) await audit(c, req, 'price_change', null, { product: old.name, from: old.price, to: i.price });
       }
       return out;
     }));
   });
   app.get('/api/menu/export', need('menu'), async (req, res) => {
-    const { rows } = await db.query('select c.name cat, p.name, p.price, p.vat_rate, p.description from products p join categories c on c.id = p.category_id where p.active order by c.sort, c.name, p.name');
+    const { rows } = await db.query('select c.name cat, p.name, p.price, p.vat_rate, p.description, p.takeaway_vat_rate from products p join categories c on c.id = p.category_id where p.active order by c.sort, c.name, p.name');
     const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replaceAll('"', '""')}"`;
-    const lines = [['Kategori', 'Ürün', 'Fiyat', 'KDV', 'Açıklama'], ...rows.map((r) => [r.cat, r.name, (r.price / 100).toFixed(2).replace('.', ','), r.vat_rate, r.description])];
+    const lines = [['Kategori', 'Ürün', 'Fiyat', 'KDV', 'Açıklama', 'Paket KDV'], ...rows.map((r) => [r.cat, r.name, (r.price / 100).toFixed(2).replace('.', ','), r.vat_rate, r.description, r.takeaway_vat_rate])];
     res.set('content-type', 'text/csv; charset=utf-8').attachment('menu.csv').send(`\ufeff${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
   });
 }

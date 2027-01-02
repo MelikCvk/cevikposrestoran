@@ -30,7 +30,7 @@ const sha256 = (s) => createHash('sha256').update(s).digest();
 // Kabul edilen tablolar ve kolonlar. Bu listenin dışındaki hiçbir şey SQL'e giremez.
 const ENTITIES = {
   categories: 'id uuid, name text, sort int, name_en text',
-  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean, name_en text, description text, description_en text, channel text, takeaway_price int, unit text, contents text, allergens jsonb, kcal int, half_price int',
+  products: 'id uuid, category_id uuid, name text, price int, vat_rate int, active boolean, options jsonb, sold_out boolean, name_en text, description text, description_en text, channel text, takeaway_price int, unit text, contents text, allergens jsonb, kcal int, half_price int, takeaway_vat_rate int',
   dining_tables: 'id uuid, area text, name text, sort int, active boolean',
   orders: 'id uuid, order_no bigint, table_id uuid, table_name text, status text, opened_at timestamptz, closed_at timestamptz, business_day date, type text, discount_kind text, discount_value int, discount_reason text, subtotal int, discount_amount int, total int, opened_by uuid, closed_by uuid, source text, courier_id uuid, delivery_status text, delivered_at timestamptz, guests int, customer_id uuid',
   order_items: 'id uuid, order_id uuid, product_id uuid, product_name text, unit_price int, vat_rate int, qty int, note text, status text, void_reason text, kitchen_status text, created_at timestamptz, sent_at timestamptz, options jsonb, created_by uuid, list_price int, campaign text, ready_at timestamptz, weight int',

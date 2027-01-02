@@ -50,6 +50,7 @@ const copyMenu = (db, { categories, prices, only_new: onlyNew, closed = [] }) =>
         : (await c.query('insert into products(category_id, name, price, vat_rate, name_en, description, description_en) values ($1, $2, $3, $4, $5, $6, $7) returning id', f)).rows[0].id;
       // Eski sürümdeki merkez bu alanları göndermez; o zaman şubedeki bilgi korunur.
       if (p.contents !== undefined) await c.query('update products set contents = $2, allergens = $3, kcal = $4, half_price = case when $5 then $6::int else half_price end where id = $1', [id, String(p.contents ?? '').slice(0, 1000), p.allergens ? JSON.stringify(cleanAllergens(p.allergens)) : null, p.kcal ?? null, !old || !!prices, p.half_price ?? null]);
+      if (p.takeaway_vat_rate !== undefined) await c.query('update products set takeaway_vat_rate = $2 where id = $1', [id, p.takeaway_vat_rate]);
       if (Array.isArray(p.recipe)) await setRecipe(c, id, p);
       later.push([id, p.options ?? []]);
       if (old && prices && old.price !== p.price) await c.query(`insert into audit_log(business_day, user_id, user_name, action, detail) values (${BUSINESS_DAY_SQL}, $1, 'Merkez', 'price_change', $2)`, [CENTRAL_USER, JSON.stringify({ product: p.name, from: old.price, to: p.price })]);

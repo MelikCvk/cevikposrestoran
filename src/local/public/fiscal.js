@@ -63,7 +63,7 @@ export async function editFiscal(ui) {
   const s = state.settings;
   const device = select([['', 'Bağlı değil, fişi elle keseceğim'], ['token', 'Beko X30TR veya 300TR (Token, kablolu)'], ['deneme', 'Deneme cihazı (gerçek fiş basmaz)']], s.fiscal_device);
   const limit = h('input', { inputmode: 'decimal', required: true, value: plain(s.invoice_limit) });
-  const rates = f.connected ? [...new Set(menu.products.map((p) => p.vat_rate))].sort((a, b) => a - b) : [];
+  const rates = f.connected ? [...new Set(menu.products.flatMap((p) => [p.vat_rate, p.takeaway_vat_rate]).filter((r) => r != null))].sort((a, b) => a - b) : [];
   const maps = rates.map((r) => { const list = f.sections.filter((x) => x.taxPercent === r * 100);
     return [r, list.length ? select([['', 'Kendiliğinden'], ...list.map((x) => [String(x.sectionNo), `${x.sectionNo}: ${x.name}`])], String(s.fiscal_sections[r] ?? '')) : h('p', { class: 'bad' }, 'Cihazda bu oranda kısım yok. Yazarkasa servisinden isteyin.')]; });
   formDialog('Yazarkasa', [field('Cihaz', device), f.enabled ? h('p', { class: f.connected ? 'muted' : 'bad' }, f.connected ? `${f.model} bağlı. Mali no: ${f.id}` : f.error || 'Cihaz bağlı değil') : null,

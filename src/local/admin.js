@@ -38,7 +38,7 @@ export function mountAdmin(app, db) {
   app.get('/api/menu', async (req, res) => {
     const [categories, products] = await Promise.all([
       db.query('select id, name, name_en, printer_id, course from categories order by sort, name'),
-      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, barcode, unit, channel, takeaway_price, half_price, contents, allergens, kcal, remaining, (select hash from product_images where product_id = products.id) image from products order by name'),
+      db.query('select id, category_id, name, price, vat_rate, active, options, sold_out, name_en, description, description_en, barcode, unit, channel, takeaway_price, takeaway_vat_rate, half_price, contents, allergens, kcal, remaining, (select hash from product_images where product_id = products.id) image from products order by name'),
     ]);
     res.json({ categories: categories.rows, products: products.rows, top: await popular() });
   });
@@ -57,7 +57,7 @@ export function mountAdmin(app, db) {
     const f = [uuid(b.category_id), text(b.name, 80, 'ürün adı'), int(b.price, 0, 10_000_000, 'fiyat'), int(b.vat_rate, 0, 100, 'KDV oranı'),
       b.active !== false, JSON.stringify(parseOptions(b.options ?? [])), text(b.name_en, 80, 'İngilizce ad', false), text(b.description, 300, 'açıklama', false), text(b.description_en, 300, 'İngilizce açıklama', false),
       text(b.barcode, 30, 'barkod', false) || null, b.unit === 'kg' ? 'kg' : 'adet', ['table', 'takeaway'].includes(b.channel) ? b.channel : 'all', b.takeaway_price == null ? null : int(b.takeaway_price, 0, 10_000_000, 'paket fiyatı'),
-      b.half_price == null || b.unit === 'kg' ? null : int(b.half_price, 0, 10_000_000, 'yarım porsiyon fiyatı'), text(b.contents, 1000, 'içindekiler', false), b.allergens == null ? null : JSON.stringify(cleanAllergens(b.allergens) ?? []), b.kcal == null ? null : int(b.kcal, 0, 20_000, 'kalori')];
+      b.half_price == null || b.unit === 'kg' ? null : int(b.half_price, 0, 10_000_000, 'yarım porsiyon fiyatı'), text(b.contents, 1000, 'içindekiler', false), b.allergens == null ? null : JSON.stringify(cleanAllergens(b.allergens) ?? []), b.kcal == null ? null : int(b.kcal, 0, 20_000, 'kalori'), b.takeaway_vat_rate == null ? null : int(b.takeaway_vat_rate, 0, 100, 'paket KDV oranı')];
     for (const x of JSON.parse(f[5]).flatMap((g) => g.choices)) {
       if (!x.product_id) continue;
       if (x.product_id === id) throw new HttpError(400, 'Ürün kendi menüsünün parçası olamaz');
@@ -65,10 +65,10 @@ export function mountAdmin(app, db) {
     }
     if (!(await db.query('select 1 from categories where id = $1', [f[0]])).rowCount) throw new HttpError(400, 'Kategori bulunamadı');
     return withTx(db, async (c) => {
-      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options, name_en, description, description_en, barcode, unit, channel, takeaway_price, half_price, contents, allergens, kcal) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning *', f)).rows[0];
+      if (!id) return (await c.query('insert into products(category_id, name, price, vat_rate, active, options, name_en, description, description_en, barcode, unit, channel, takeaway_price, half_price, contents, allergens, kcal, takeaway_vat_rate) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning *', f)).rows[0];
       const old = mustExist(await c.query('select price from products where id = $1 for update', [id]), 'Ürün');
       if (old.price !== f[2]) await audit(c, req, 'price_change', null, { product: f[1], from: old.price, to: f[2] });
-      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6, name_en = $7, description = $8, description_en = $9, barcode = $10, unit = $11, channel = $12, takeaway_price = $13, half_price = $14, contents = $15, allergens = $16, kcal = $17 where id = $18 returning *', [...f, id])).rows[0];
+      return (await c.query('update products set category_id = $1, name = $2, price = $3, vat_rate = $4, active = $5, options = $6, name_en = $7, description = $8, description_en = $9, barcode = $10, unit = $11, channel = $12, takeaway_price = $13, half_price = $14, contents = $15, allergens = $16, kcal = $17, takeaway_vat_rate = $18 where id = $19 returning *', [...f, id])).rows[0];
     }).catch(uniqueName('Bu barkod başka bir üründe kayıtlı'));
   };
   app.post('/api/products', need('menu'), async (req, res) => res.status(201).json(await saveProduct(req)));
