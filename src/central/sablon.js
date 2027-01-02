@@ -2,6 +2,7 @@
 import express from 'express';
 import { HttpError, withTx } from '../shared/util.js';
 import { cleanAllergens } from '../shared/marka/alerjen.js';
+import { parseMenu, menuCsv } from '../shared/menu-tablo.js';
 import { ownBranches } from './firma.js';
 
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -88,6 +89,27 @@ export function mountTemplates(app, db) {
       }
       return (await c.query(`update menu_templates set name = coalesce($2, name), categories = coalesce($3::jsonb, categories), updated_at = case when $3::jsonb is null then updated_at else date_trunc('milliseconds', clock_timestamp()) end where id = $1 returning updated_at`, [t.id, name, cats])).rows[0];
     }).catch(taken));
+  });
+  app.get('/api/panel/templates/:id/export', async (req, res) => { const t = await find(db, req); res.set('content-type', 'text/csv; charset=utf-8').attachment('menu-sablonu.csv').send(menuCsv(t.categories.flatMap((k) => k.products.filter((p) => p.active).map((p) => ({ ...p, cat: k.name }))))); });
+  // Önce preview ile ne olacağı gösterilir. Tabloda olmayan ürüne, seçeneğe ve reçeteye dokunulmaz.
+  app.post('/api/panel/templates/:id/import', json, async (req, res) => {
+    const items = parseMenu(typeof req.body?.text === 'string' ? req.body.text : ''); const preview = req.body.preview !== false;
+    res.json(await withTx(db, async (c) => {
+      const t = await find(c, req, 'for update'); if (!preview && new Date(req.body.updated_at).getTime() !== t.updated_at.getTime()) throw new HttpError(409, 'Bu şablonu başka biri değiştirdi. Sayfayı yenileyip tekrar deneyin.');
+      const cats = t.categories; const out = { added: 0, changed: 0, same: 0, categories: 0, prices: [] };
+      for (const i of items) {
+        let k = cats.find((x) => low(x.name) === low(i.category)); if (!k) { k = { name: i.category, name_en: '', products: [] }; cats.push(k); out.categories++; }
+        const from = cats.find((x) => x.products.some((p) => low(p.name) === low(i.name))); const old = from?.products.find((p) => low(p.name) === low(i.name));
+        if (!old) { k.products.push({ name: i.name, price: i.price, vat_rate: i.rate ?? 10, takeaway_vat_rate: i.takeaway, description: i.description }); out.added++; continue; }
+        const next = { ...old, price: i.price, vat_rate: i.rate ?? old.vat_rate, description: i.description || old.description, ...(i.takeaway !== null && { takeaway_vat_rate: i.takeaway }) };
+        if (from === k && ['price', 'vat_rate', 'description', 'takeaway_vat_rate'].every((x) => (next[x] ?? '') === (old[x] ?? ''))) { out.same++; continue; }
+        if (old.price !== i.price) { out.prices.push({ name: old.name, from: old.price, to: i.price }); if (old.half_price != null && old.price) next.half_price = Math.max(1, Math.round((old.half_price * i.price) / old.price)); }
+        out.changed++; from.products.splice(from.products.indexOf(old), 1); k.products.push(next);
+      }
+      for (const k of cats) k.products.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+      const clean = JSON.stringify(cleanTemplate(cats)); if (preview) return out;
+      return { ...out, ...(await c.query(`update menu_templates set categories = $2, updated_at = date_trunc('milliseconds', clock_timestamp()) where id = $1 returning updated_at`, [t.id, clean])).rows[0] };
+    }));
   });
   app.delete('/api/panel/templates/:id', async (req, res) => { const t = await find(db, req); await db.query('delete from menu_templates where id = $1', [t.id]); res.json({ ok: true }); });
   app.post('/api/panel/templates/:id/publish', json, async (req, res) => {

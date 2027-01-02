@@ -1,5 +1,6 @@
 import { ALLERGENS, allergenNames } from '/marka/alerjen.js';
 import { optionsToText, textToOptions } from '/marka/secenek.js';
+import { readTable } from '/marka/tablo.js';
 import { moduleOpen } from './moduller.js';
 import { h, tl, plain, parseTl, needTl, toast, guard, formDialog, field, select, check, api, can, state, shrink } from './core.js';
 import { editFiscal } from './fiscal.js';
@@ -14,12 +15,10 @@ const head = (title, ...buttons) => h('div', { class: 'spread head' }, h('h2', {
 
 const readOptions = (t, products) => textToOptions(t, (name) => { const p = products.find((x) => x.active && x.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr')); return p && { name: p.name, product_id: p.id }; });
 
-// Türkçe Excel CSV'yi çoğu zaman windows-1254 olarak kaydeder.
-const readText = async (file) => { const b = await file.arrayBuffer(); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1254').decode(b); } };
 function importMenu(ui) {
   const area = h('textarea', { rows: 8, placeholder: 'Kategori\tÜrün\tFiyat\tKDV\tAçıklama\nİçecekler\tAyran\t40\t10' });
-  const file = h('input', { type: 'file', accept: '.csv,.txt,text/csv', onchange: guard(async () => { if (file.files[0]) area.value = await readText(file.files[0]); }) });
-  formDialog('Excel\'den menü yükle', [h('p', {}, 'Sütun sırası: Kategori, Ürün, Fiyat, KDV, Açıklama, Paket KDV. Excel\'de tabloyu seçip kopyalayın ve buraya yapıştırın. KDV boşsa %10 yazılır; paket KDV’si farklı değilse son sütunu boş bırakın.'), field('Tablo', area), field('ya da CSV dosyası', file),
+  const file = h('input', { type: 'file', accept: '.xlsx,.csv,.txt,text/csv', onchange: guard(async () => { if (file.files[0]) area.value = await readTable(file.files[0]); }) });
+  formDialog('Excel\'den menü yükle', [h('p', {}, 'Sütun sırası: Kategori, Ürün, Fiyat, KDV, Açıklama, Paket KDV. Excel\'de tabloyu seçip kopyalayın ve buraya yapıştırın. KDV boşsa %10 yazılır; paket KDV’si farklı değilse son sütunu boş bırakın.'), field('Tablo', area), field('ya da Excel (.xlsx) veya CSV dosyası', file),
     h('p', { class: 'muted' }, 'Aynı adlı ürünün fiyatı güncellenir. Tabloda olmayan ürünlere dokunulmaz.')], async () => {
     const r = await api('/menu/import', { text: area.value });
     formDialog('Yükleme özeti', [h('p', {}, `${r.added} yeni ürün, ${r.categories} yeni kategori, ${r.changed} değişen ürün, ${r.same} aynı kalan.`),
