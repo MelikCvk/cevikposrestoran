@@ -1,3 +1,4 @@
+import { dealFields, dealText } from '/marka/kampanya.js';
 import { h, tl, clock, plain, needTl, toast, guard, dialog, formDialog, field, select, check, api, can, state } from './core.js';
 import { courierPart } from './invoices.js';
 import { lines, qty, readQty } from './ofis.js';
@@ -350,18 +351,20 @@ export function voucherPanel(vouchers, ui) {
   return h('section', { class: 'panel scroll' }, h('div', { class: 'spread head' }, h('h2', {}, 'Kuponlar'), h('button', { onclick: add }, 'Kupon oluştur')), table([['Kod'], ['İndirim', 1], ['En az', 1], ['Son gün'], ['Kullanım', 1], ['', 1]], vouchers.slice(0, 50).map((v) => [`${v.code}${v.name ? ` (${v.name})` : ''}`, v.kind === 'percent' ? `%${v.value}` : tl(v.value), v.min_total ? tl(v.min_total) : '–', localDay(v.expires_on), `${v.used}/${v.max_uses}`,
     h('button', { 'aria-label': `${v.code} ${v.active ? 'kapat' : 'aç'}`, onclick: guard(async () => { await api(`/vouchers/${v.id}/active`, { active: !v.active }); ui.reload(); }) }, v.active ? 'Kapat' : 'Aç')]), 'Müşterilerinize kodla kullanılan indirim verin.'));
 }
-export function campaignPanel(campaigns, categories, ui) {
+export function campaignPanel(campaigns, categories, ui, products = []) {
   const edit = (c) => {
-    const name = input(c?.name, { required: true, maxlength: 60, placeholder: 'Mutlu saatler' }); const pct = h('input', { type: 'number', min: 1, max: 100, required: true, value: c?.percent ?? 20 });
+    const name = input(c?.name, { required: true, maxlength: 60, placeholder: 'Mutlu saatler' }); const rule = dealFields({ h, field, pick: select }, c);
+    const list = products.filter((p) => p.active || p.id === c?.product_id || p.id === c?.gift_product_id).map((p) => [p.id, p.name]); const prod = select([['', 'Kategorinin tamamı'], ...list], c?.product_id ?? ''); const gift = select([['', 'Seçin'], ...list], c?.gift_product_id ?? ''); const giftBox = field('Hediye ürün', gift); rule.onKind((k) => { giftBox.hidden = k !== 'gift'; });
     const cat = select([['', 'Tüm menü'], ...categories.map((x) => [x.id, x.name])], c?.category_id ?? ''); const days = DAYS.map((d, i) => check(d, c ? c.days.includes(i + 1) : true));
     const a = h('input', { type: 'time', required: true, value: c?.start_time ?? '14:00' }); const b = h('input', { type: 'time', required: true, value: c?.end_time ?? '17:00' }); const on = check('Etkin', c?.active ?? true);
-    formDialog(c ? 'Kampanyayı düzenle' : 'Yeni kampanya', [field('Ad', name), field('İndirim (%)', pct), field('Geçerli olduğu yer', cat), h('div', { class: 'row wrap' }, days.map((d) => d.el)), field('Başlangıç', a), field('Bitiş', b), on.el], async () => {
-      await api(c ? `/campaigns/${c.id}` : '/campaigns', { name: name.value, percent: Number(pct.value), category_id: cat.value, days: days.flatMap((d, i) => (d.value ? [i + 1] : [])), start_time: a.value, end_time: b.value, active: on.value }, c ? 'PUT' : 'POST'); ui.reload();
+    formDialog(c ? 'Kampanyayı düzenle' : 'Yeni kampanya', [field('Ad', name), rule.el, giftBox, field('Kategori', cat), field('Yalnız bu ürün', prod), h('div', { class: 'row wrap' }, days.map((d) => d.el)), field('Başlangıç', a), field('Bitiş', b), on.el], async () => {
+      if (rule.value.kind === 'gift' && !gift.value) throw new Error('Hediye ürünü seçin');
+      await api(c ? `/campaigns/${c.id}` : '/campaigns', { name: name.value, ...rule.value, category_id: cat.value, product_id: prod.value || null, gift_product_id: gift.value || null, days: days.flatMap((d, i) => (d.value ? [i + 1] : [])), start_time: a.value, end_time: b.value, active: on.value }, c ? 'PUT' : 'POST'); ui.reload();
     });
   };
   return h('section', { class: 'panel scroll' }, h('div', { class: 'spread head' }, h('h2', {}, 'Kampanyalar'), h('button', { onclick: () => edit() }, 'Kampanya ekle')),
-    table([['Ad'], ['İndirim', 1], ['Nerede'], ['Ne zaman'], ['', 1]], campaigns.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), `%${c.percent}`, categories.find((x) => x.id === c.category_id)?.name ?? 'Tüm menü',
-      `${c.days.length === 7 ? 'Her gün' : c.days.map((d) => DAYS[d - 1]).join(', ')} ${c.start_time}-${c.end_time}`, h('button', { 'aria-label': `${c.name} düzenle`, onclick: () => edit(c) }, 'Düzenle')]), 'Belirli gün ve saatlerde otomatik indirim uygulayın.'));
+    table([['Ad'], ['Kampanya'], ['Nerede'], ['Ne zaman'], ['', 1]], campaigns.map((c) => [c.name + (c.active ? '' : ' (kapalı)'), dealText(c, products.find((p) => p.id === c.gift_product_id)?.name), products.find((p) => p.id === c.product_id)?.name ?? categories.find((x) => x.id === c.category_id)?.name ?? 'Tüm menü',
+      `${c.days.length === 7 ? 'Her gün' : c.days.map((d) => DAYS[d - 1]).join(', ')} ${c.start_time}-${c.end_time}`, h('button', { 'aria-label': `${c.name} düzenle`, onclick: () => edit(c) }, 'Düzenle')]), 'Yüzde indirim, “3 al 2 öde” veya hediye ürün. Belirli gün ve saatlerde kendiliğinden uygulanır.'));
 }
 export const printQrCodes = guard(async () => {
   const codes = await api('/qr-codes');

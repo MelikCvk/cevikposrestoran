@@ -1,4 +1,5 @@
 // Şube yönetimi: duyuru, kampanya, kupon, menü kopyalama, denetim, değerlendirme, destek, franchise bedeli.
+import { campaignRule } from '../shared/kampanya.js';
 import express from 'express';
 import { randomInt } from 'node:crypto';
 import { HttpError, withTx } from '../shared/util.js';
@@ -27,8 +28,8 @@ export function mountManagement(app, db) {
   app.post('/api/panel/messages', json, async (req, res) => res.json({ sent: await send(db, await ids(req, true), 'message', { title: str(req.body.title, 200), body: str(req.body.body, 4000, false) }) }));
   app.post('/api/panel/campaigns', json, async (req, res) => {
     const b = req.body ?? {}; const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 14:30 gibi olmalı'); return v; };
-    if (!Array.isArray(b.days) || !b.days.length || b.days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new HttpError(400, 'En az bir gün seçin');
-    res.json({ sent: await send(db, await ids(req), 'campaign', { name: str(b.name, 60), percent: num(b.percent, 1, 100, 'indirim'), category: str(b.category, 60, false), days: b.days, start_time: time(b.start_time), end_time: time(b.end_time), active: b.active !== false }) });
+    if (!Array.isArray(b.days) || !b.days.length || b.days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new HttpError(400, 'En az bir gün seçin'); const rule = campaignRule(b);
+    res.json({ sent: await send(db, await ids(req), 'campaign', { name: str(b.name, 60), ...rule, product: str(b.product, 80, false), gift_product: str(b.gift_product, 80, rule.kind === 'gift'), category: str(b.category, 60, false), days: b.days, start_time: time(b.start_time), end_time: time(b.end_time), active: b.active !== false }) });
   });
   // Aynı kod her şubede açılır. Kullanım hakkı şube başınadır: şubeler birbirinin kullanımını görmez.
   app.post('/api/panel/vouchers', json, async (req, res) => {

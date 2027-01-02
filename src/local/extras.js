@@ -8,6 +8,7 @@ import { uuid, optUuid, int, text, audit, getSettings } from './lib.js';
 import { need, needHere, ownerOnly, levelOf } from './auth.js';
 import { acceptIncoming, eventToOrder } from './orders.js';
 import { randomUUID } from 'node:crypto';
+import { campaignRule } from '../shared/kampanya.js';
 import { videoVersion } from './medya.js';
 
 const found = (r, what) => { if (!r.rowCount) throw new HttpError(404, `${what} bulunamadı`); return r.rows[0]; };
@@ -100,14 +101,16 @@ export function mountExtras(app, db) {
   const campaign = (b = {}) => {
     const time = (v) => { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '')) throw new HttpError(400, 'Saat 14:30 gibi olmalı'); return v; };
     if (!Array.isArray(b.days) || !b.days.length || b.days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new HttpError(400, 'En az bir gün seçin');
-    return [text(b.name, 60, 'kampanya adı'), int(b.percent, 1, 100, 'indirim'), optUuid(b.category_id), b.days, time(b.start_time), time(b.end_time), b.active !== false];
+    const r = campaignRule(b); const product = optUuid(b.product_id); const gift = r.kind === 'gift' ? uuid(b.gift_product_id) : null;
+    if (gift && gift === product) throw new HttpError(400, 'Aynı ürün hediye edilecekse “3 al 2 öde” türünü seçin');
+    return [text(b.name, 60, 'kampanya adı'), r.percent, product ? null : optUuid(b.category_id), b.days, time(b.start_time), time(b.end_time), b.active !== false, r.kind, r.buy_qty, r.pay_qty, r.gift_qty, product, gift];
   };
   app.get('/api/campaigns', need('menu'), async (req, res) => res.json((await db.query(
-    `select id, name, percent, category_id, days, to_char(start_time, 'HH24:MI') start_time, to_char(end_time, 'HH24:MI') end_time, active from campaigns order by active desc, name`)).rows));
+    `select id, name, kind, percent, buy_qty, pay_qty, gift_qty, product_id, gift_product_id, category_id, days, to_char(start_time, 'HH24:MI') start_time, to_char(end_time, 'HH24:MI') end_time, active from campaigns order by active desc, name`)).rows));
   app.post('/api/campaigns', need('menu'), async (req, res) => res.status(201).json((await db.query(
-    'insert into campaigns(name, percent, category_id, days, start_time, end_time, active) values ($1, $2, $3, $4, $5, $6, $7) returning id', campaign(req.body))).rows[0]));
+    'insert into campaigns(name, percent, category_id, days, start_time, end_time, active, kind, buy_qty, pay_qty, gift_qty, product_id, gift_product_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id', campaign(req.body))).rows[0]));
   app.put('/api/campaigns/:id', need('menu'), async (req, res) => res.json(found(await db.query(
-    'update campaigns set name = $1, percent = $2, category_id = $3, days = $4, start_time = $5, end_time = $6, active = $7 where id = $8 returning id', [...campaign(req.body), uuid(req.params.id)]), 'Kampanya')));
+    'update campaigns set name = $1, percent = $2, category_id = $3, days = $4, start_time = $5, end_time = $6, active = $7, kind = $8, buy_qty = $9, pay_qty = $10, gift_qty = $11, product_id = $12, gift_product_id = $13 where id = $14 returning id', [...campaign(req.body), uuid(req.params.id)]), 'Kampanya')));
 
   // Rezervasyon -----------------------------------------------------------------------
   const reservation = (b = {}) => {

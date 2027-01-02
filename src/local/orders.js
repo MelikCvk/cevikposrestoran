@@ -5,6 +5,7 @@ import { authorize, need } from './auth.js';
 import { balanceOf } from './customers.js';
 import { consumeStock } from './stock.js';
 import { queueKitchen, queuePrint, openDrawer, receipt, kitchenTicket } from './printing.js';
+import { applyDeals, pendingGifts, RUNNING } from './kampanya.js';
 import { loyaltyOf, checkVoucher } from './sadakat.js';
 
 export const totals = async (c, id) => (await c.query('select * from order_totals($1)', [id])).rows[0];
@@ -16,7 +17,7 @@ export async function orderView(c, id) {
        u.name opened_by from orders o left join users u on u.id = o.opened_by where o.id = $1`, [id])).rows[0];
   if (!order) throw new HttpError(404, 'Adisyon bulunamadı');
   const items = (await c.query(
-    `select id, product_id, product_name, unit_price, list_price, campaign, qty, note, options, status, void_reason, kitchen_status, weight, course, fired, served_at
+    `select id, product_id, product_name, unit_price, list_price, campaign, deal_price, qty, note, options, status, void_reason, kitchen_status, weight, course, fired, served_at
      from order_items where order_id = $1 order by created_at, id`, [id])).rows;
   const payments = (await c.query(
     `select p.id, p.method, p.detail, p.amount, p.refund_of, p.created_at, exists(select 1 from payments r where r.refund_of = p.id) refunded
@@ -24,7 +25,7 @@ export async function orderView(c, id) {
   const customer = order.customer_id && {
     ...(await c.query('select id, name, credit_limit from customers where id = $1', [order.customer_id])).rows[0], ...(await balanceOf(c, order.customer_id)), ...(await loyaltyOf(c, order.customer_id)),
   };
-  return { ...order, customer, items, payments, ...(await totals(c, id)) };
+  return { ...order, customer, items, payments, gifts: order.status === 'open' ? await pendingGifts(c, id) : [], ...(await totals(c, id)) };
 }
 
 // Adisyonu kilitler; iki cihaz aynı anda ödeme alıp iptal yapamaz.
@@ -144,12 +145,11 @@ async function assertParts(c, options) {
   if (out) throw new HttpError(409, `${out.name} tükendi, başka seçim yapın`);
 }
 export const channelPrice = (p, type) => (type !== 'table' && p.takeaway_price != null ? p.takeaway_price : p.price);
-async function activeCampaign(c, categoryId) {
+async function activeCampaign(c, categoryId, productId) {
   return (await c.query(
     `select name, percent from campaigns, (select now() at time zone 'Europe/Istanbul' t) x
-     where active and (category_id is null or category_id = $1) and extract(isodow from t)::int = any(days)
-       and case when start_time < end_time then t::time >= start_time and t::time < end_time else t::time >= start_time or t::time < end_time end
-     order by percent desc limit 1`, [categoryId])).rows[0];
+     where kind = 'percent' and (category_id is null or category_id = $1) and (product_id is null or product_id = $2) and ${RUNNING}
+     order by percent desc limit 1`, [categoryId, productId])).rows[0];
 }
 async function addItem(c, orderId, body, user, fixedPrice = null) {
   const productId = uuid(body?.product_id);
@@ -174,20 +174,21 @@ async function addItem(c, orderId, body, user, fixedPrice = null) {
   }
   const full = channelPrice(product, type); const base = !portion ? full : portion < 1 ? product.half_price : full + product.half_price;
   const listPrice = (weight ? Math.round((base * weight) / 1000) : base) + options.reduce((a, o) => a + o.price, 0);
-  const campaign = fixedPrice === null ? await activeCampaign(c, product.category_id) : null;
+  const campaign = fixedPrice === null ? await activeCampaign(c, product.category_id, productId) : null;
   const price = fixedPrice ?? (campaign ? Math.round((listPrice * (100 - campaign.percent)) / 100) : listPrice);
   // Aynı ürün henüz mutfağa gitmediyse adedi artır.
   const merged = weight ? { rowCount: 0 } : await c.query(
     `update order_items set qty = qty + $1 where id = (
        select id from order_items where order_id = $2 and product_id = $3 and unit_price = $4 and note = $5 and options = $6::jsonb
-         and status = 'active' and kitchen_status = 'new' and price_by is null limit 1)`,
+         and status = 'active' and kitchen_status = 'new' and price_by is null and deal_id is null limit 1)`,
     [qty, orderId, productId, price, note, JSON.stringify(options)]);
   if (!merged.rowCount) {
     await c.query(
-      `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by, list_price, campaign, weight, course)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-      [orderId, productId, product.name, price, product.vat_rate, qty, note, JSON.stringify(options), user.id, listPrice, campaign?.name, weight, product.course]);
+      `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, created_by, list_price, campaign, weight, course, price_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [orderId, productId, product.name, price, product.vat_rate, qty, note, JSON.stringify(options), user.id, listPrice, campaign?.name, weight, product.course, fixedPrice === null ? null : user.id]);
   }
+  await applyDeals(c, orderId);
   if ((await totals(c, orderId)).subtotal > MAX_KURUS) throw new HttpError(400, 'Adisyon tutarı çok yüksek');
 }
 
@@ -210,8 +211,8 @@ async function markItem(c, item, qty, status, reason) {
   if (qty === item.qty) return c.query('update order_items set status = $2, void_reason = $3 where id = $1', [item.id, status, reason || null]);
   await c.query('update order_items set qty = qty - $2 where id = $1', [item.id, qty]);
   return c.query(
-    `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, status, void_reason, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by)
-     select order_id, product_id, product_name, unit_price, vat_rate, $2, note, options, $3, $4, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by
+    `insert into order_items(order_id, product_id, product_name, unit_price, vat_rate, qty, note, options, status, void_reason, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by, deal_id, deal_price)
+     select order_id, product_id, product_name, unit_price, vat_rate, $2, note, options, $3, $4, kitchen_status, created_at, sent_at, created_by, list_price, campaign, ready_at, weight, course, fired, served_at, price_by, deal_id, deal_price
      from order_items where id = $1`, [item.id, qty, status, reason || null]);
 }
 
@@ -472,7 +473,7 @@ export function mountOrders(app, db) {
         if (!allowed.includes(item.status) || qty > item.qty || item.order_id !== order.id || (item.kitchen_status === 'new') !== isNew) {
           throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
         }
-        await markItem(c, item, qty, kind, reason);
+        await markItem(c, item, qty, kind, reason); await applyDeals(c, order.id);
         await assertNotBelowPaid(c, order.id);
         if (kind === 'comp' || !isNew) {
           await audit(c, who, `item_${kind}`, order.id, { table: order.table_name, product: item.product_name, qty, amount: qty * item.unit_price, reason });
@@ -526,7 +527,7 @@ export function mountOrders(app, db) {
       const order = await lockOpenOrder(c, seen.order_id);
       const old = (await c.query(`select unit_price from order_items where id = $1 and status = 'active'`, [seen.id])).rows[0];
       if (!old) throw new HttpError(409, 'Adisyon değişmiş, tekrar deneyin');
-      await c.query('update order_items set unit_price = $2, price_by = $3 where id = $1', [seen.id, price, (who.approver ?? who.user).id]);
+      await c.query('update order_items set unit_price = $2, price_by = $3, deal_id = null, deal_price = null where id = $1', [seen.id, price, (who.approver ?? who.user).id]); await applyDeals(c, order.id);
       await assertNotBelowPaid(c, order.id);
       if ((await totals(c, order.id)).subtotal > MAX_KURUS) throw new HttpError(400, 'Adisyon tutarı çok yüksek');
       await audit(c, who, 'item_price', order.id, { table: order.table_name, product: seen.product_name, from: old.unit_price, to: price, reason });
@@ -577,7 +578,7 @@ export function mountOrders(app, db) {
       const item = (await c.query(`select i.*, p.category_id from order_items i join products p on p.id = i.product_id where i.id = $1 and i.status = 'active'`, [seen.id])).rows[0];
       if (!item || !stamps?.free) throw new HttpError(409, 'Kullanılabilir damga hakkı yok');
       if (item.category_id !== stamps.category_id) throw new HttpError(409, 'Damga hakkı bu ürüne uygulanmaz');
-      await markItem(c, item, 1, 'comp', 'Damga kartı');
+      await markItem(c, item, 1, 'comp', 'Damga kartı'); await applyDeals(c, order.id);
       await assertNotBelowPaid(c, order.id);
       await audit(c, req, 'item_comp', order.id, { table: order.table_name, product: item.product_name, qty: 1, amount: item.unit_price, reason: 'Damga kartı' });
       return orderView(c, order.id);
@@ -636,6 +637,7 @@ export function mountOrders(app, db) {
       await c.query('update order_items set order_id = $2 where order_id = $1', [id, other.id]);
       await c.query('update payments set order_id = $2 where order_id = $1', [id, other.id]);
       await c.query('update fiscal_jobs set order_id = $2 where order_id = $1', [id, other.id]);
+      await applyDeals(c, other.id);
       await closeOrder(c, source, 'merged', who.user);
       await audit(c, who, 'table_merge', other.id, detail);
       return orderView(c, other.id);

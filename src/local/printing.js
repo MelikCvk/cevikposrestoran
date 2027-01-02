@@ -28,7 +28,7 @@ export async function receipt({ settings, order }) {
     { t: `Adisyon ${order.order_no}`, r: time(new Date()) },
     ...[order.customer_label, order.phone, order.address, order.delivery_note].filter(Boolean).map((t) => ({ t })), { hr: true },
     ...order.items.filter((i) => i.status !== 'void').flatMap((i) => [
-      { t: `${i.qty} x ${nameOf(i)}`, r: i.status === 'comp' ? 'İKRAM' : tl(i.unit_price * i.qty) },
+      { t: `${i.qty} x ${nameOf(i)}`, r: i.status === 'comp' ? 'İKRAM' : i.deal_price != null ? 'KAMPANYA' : tl(i.unit_price * i.qty) },
       ...(i.options.length ? [{ t: `  ${optionText(i)}` }] : []),
     ]),
     { hr: true },

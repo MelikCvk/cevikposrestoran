@@ -1,3 +1,4 @@
+import { campaignRule } from '../shared/kampanya.js';
 import { createHash } from 'node:crypto';
 import { moduleOpen } from './public/moduller.js';
 import { withTx, BUSINESS_DAY_SQL } from '../shared/util.js';
@@ -89,12 +90,14 @@ async function runCommand(db, { id, type, payload }) {
   // Aynı komut yeniden gelirse kuponlar ikinci kez açılmaz: kodu merkez belirler.
   if (type === 'voucher') { await withTx(db, (c) => saveVouchers(c, payload)).catch((e) => { if (e.code !== '23505') throw e; }); return; }
   if (type === 'campaign') {
-    const f = [payload.name, payload.percent, payload.days, payload.start_time, payload.end_time, payload.active !== false];
+    const rule = campaignRule(payload); const f = [payload.name, rule.percent, payload.days, payload.start_time, payload.end_time, payload.active !== false];
     await withTx(db, async (c) => {
       const cat = payload.category ? (await c.query('select id from categories where lower(name) = lower($1) limit 1', [payload.category])).rows[0]?.id : null;
       if (payload.category && !cat) throw new Error(`Kategori yok: ${payload.category}`);
-      const r = await c.query('update campaigns set percent = $2, days = $3, start_time = $4, end_time = $5, active = $6, category_id = $7 where name = $1', [...f, cat]);
-      if (!r.rowCount) await c.query('insert into campaigns(name, percent, days, start_time, end_time, active, category_id) values ($1, $2, $3, $4, $5, $6, $7)', [...f, cat]);
+      const find = async (name) => { if (!name) return null; const p = (await c.query('select id from products where lower(name) = lower($1) and active order by id limit 1', [name])).rows[0]; if (!p) throw new Error(`Ürün yok: ${name}`); return p.id; };
+      const more = [cat, rule.kind, rule.buy_qty, rule.pay_qty, rule.gift_qty, await find(payload.product), rule.kind === 'gift' ? await find(payload.gift_product) : null];
+      const r = await c.query('update campaigns set percent = $2, days = $3, start_time = $4, end_time = $5, active = $6, category_id = $7, kind = $8, buy_qty = $9, pay_qty = $10, gift_qty = $11, product_id = $12, gift_product_id = $13 where name = $1', [...f, ...more]);
+      if (!r.rowCount) await c.query('insert into campaigns(name, percent, days, start_time, end_time, active, category_id, kind, buy_qty, pay_qty, gift_qty, product_id, gift_product_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)', [...f, ...more]);
     });
     return;
   }

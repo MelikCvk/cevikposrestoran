@@ -102,7 +102,7 @@ export function renderMenu({ categories, products, printers, campaigns, vouchers
       products.filter((p) => p.category_id === c.id).map((p) => h('button', { class: p.active && !p.sold_out ? '' : 'pasif', 'aria-label': `${p.name} düzenle`, onclick: () => editProduct(p) }, h('b', {}, p.name),
         h('small', {}, [!p.active && 'Satışta değil', p.sold_out && 'Tükendi', p.options.map((g) => g.name).join(', '), p.takeaway_price != null && `paket ${tl(p.takeaway_price)}`].filter(Boolean).join(' · ')), h('span', { class: 'num' }, `${tl(p.price)}${p.unit === 'kg' ? ' / kg' : ''}`))),
       h('button', { class: 'yeni-urun', 'aria-label': `${c.name}: ürün ekle`, onclick: () => editProduct(null, c.id) }, '+ Ürün')))),
-    campaignPanel(campaigns, categories, ui), voucherPanel(vouchers, ui),
+    campaignPanel(campaigns, categories, ui, products), voucherPanel(vouchers, ui),
   ];
 }
 

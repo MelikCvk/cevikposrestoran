@@ -338,9 +338,10 @@ function renderOrder({ order, menu }, ui) {
           ? h('div', {}, h('s', {}, `${i.qty} × ${itemName(i)}`), h('div', { class: 'muted' }, i.void_reason ? `İptal: ${i.void_reason}` : 'Silindi'))
           : h('button', { class: 'item', 'aria-label': `${i.product_name} işlemleri`, onclick: () => itemMenu(i) }, `${i.qty} × ${itemName(i)}`,
             h('span', { class: 'muted' }, [optionText(i), i.note, i.campaign, i.course > 1 && `${i.course}. servis`, i.served_at ? 'Teslim edildi' : i.kitchen_status === 'sent' && !i.fired ? 'Marş bekliyor' : { new: 'Gönderilmedi', sent: 'Mutfakta', ready: 'Hazır' }[i.kitchen_status]].filter(Boolean).join(' · '))),
-        h('span', { class: 'num' }, i.status === 'comp' ? 'İkram' : tl(i.unit_price * i.qty)),
+        h('span', { class: 'num' }, i.status === 'comp' ? 'İkram' : i.deal_price != null ? 'Bedava' : tl(i.unit_price * i.qty)),
         i.status === 'active' ? h('button', { 'aria-label': `${i.product_name} 1 adet eksilt`, onclick: () => voidItem(i) }, '−') : h('span'),
         i.status === 'active' && can('order') ? h('button', { 'aria-label': `${i.product_name} 1 adet artır`, onclick: () => again(i) }, '+') : h('span')))),
+      (order?.gifts ?? []).map((g) => h('button', { class: 'hediye', onclick: () => { const p = products.find((x) => x.id === g.product_id); if (!p || p.sold_out) return toast(`${g.name} ${p ? 'tükendi' : 'bu satışta yok'}`); if (p.options.length) choose(p); else add(p, {}, g.qty); } }, `Hediyeyi ekle: ${g.qty} × ${g.name}`, h('span', {}, g.campaign))),
       h('div', {},
         order?.discount ? h('div', { class: 'spread muted' }, `İndirim${order.discount_kind === 'percent' ? ` %${order.discount_value}` : ''}`, h('span', { class: 'num' }, `−${tl(order.discount)}`)) : null,
         order?.paid ? h('div', { class: 'spread muted' }, 'Ödenen', h('span', { class: 'num' }, tl(order.paid))) : null,
