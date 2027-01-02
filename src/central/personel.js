@@ -39,10 +39,22 @@ export function mountStaffPage(app, db) {
     req.staff = token && (await db.query(`select l.user_id, l.restaurant_id, u.name, r.name restaurant, s.data, s.updated_at from staff_links l join restaurants r on r.id = l.restaurant_id and r.active join users u on u.restaurant_id = l.restaurant_id and u.id = l.user_id and u.active left join staff_snapshots s on s.restaurant_id = l.restaurant_id where l.token_hash = $1`, [sha(token)])).rows[0];
     if (!req.staff) { limit.hit(req.ip); throw new HttpError(401, 'Bu bağlantı geçersiz veya kapatılmış. Müdürünüzden yenisini isteyin.'); } next();
   });
+  const lastClock = async (s) => (await db.query(`select payload->>'action' "action", created_at at, done_at is not null done, error from commands where restaurant_id = $1 and type = 'clock' and payload->>'user_id' = $2 and created_at > now() - interval '12 hours' order by created_at desc limit 1`, [s.restaurant_id, s.user_id])).rows[0] ?? null;
+  // Kodun doğruluğunu şubenin kasası denetler; merkez yalnız iletir.
+  api.post('/mesai', async (req, res) => {
+    const s = req.staff; const { action, code } = req.body ?? {}; if (!['in', 'out'].includes(action) || typeof code !== 'string' || !/^[0-9a-z]{4,10}\.[\w-]{20}$/.test(code)) throw new HttpError(400, 'Karekod okunamadı, yeniden okutun');
+    await withTx(db, async (c) => {
+      await c.query('select pg_advisory_xact_lock(hashtext($1))', [s.user_id]);
+      if (!(await c.query(`select 1 from restaurants where id = $1 and last_seen_at > now() - interval '3 minutes'`, [s.restaurant_id])).rowCount) throw new HttpError(409, 'Şubenin internet bağlantısı yok. Mesainizi kasadan başlatın veya bitirin.');
+      if ((await lastClock(s))?.done === false) throw new HttpError(409, 'Önceki okutmanız işleniyor, birkaç saniye bekleyin');
+      await c.query(`insert into commands(restaurant_id, type, payload) values ($1, 'clock', $2)`, [s.restaurant_id, JSON.stringify({ user_id: s.user_id, action, code, at: new Date().toISOString() })]);
+    });
+    res.status(201).json({ ok: true });
+  });
   api.get('/', async (req, res) => {
     const s = req.staff; const own = (k) => (s.data?.[k] ?? []).filter((x) => x.user_id === s.user_id).map(({ user_id: _, ...x }) => x);
     const [{ d }, leaves] = [(await db.query(`select ${TODAY}::text d`)).rows[0], (await db.query('select id, kind, from_day::text, to_day::text, note, status, decided_by from leave_requests where restaurant_id = $1 and user_id = $2 order by created_at desc limit 20', [s.restaurant_id, s.user_id])).rows];
-    res.json({ name: s.name, restaurant: s.restaurant, today: d, updated_at: s.updated_at, plans: own('plans').filter((p) => p.day >= d), hours: own('hours'), working: own('working')[0]?.in_at ?? null, leaves, tasks: await phoneTasks(db, s) });
+    res.json({ name: s.name, restaurant: s.restaurant, today: d, updated_at: s.updated_at, plans: own('plans').filter((p) => p.day >= d), hours: own('hours'), working: own('working')[0]?.in_at ?? null, clock: await lastClock(s), leaves, tasks: await phoneTasks(db, s) });
   });
   api.post('/gorev/:id', async (req, res) => { await finishByPhone(db, req.staff, req.params.id, req.body?.note); res.json({ ok: true }); });
   api.post('/izin', async (req, res) => {

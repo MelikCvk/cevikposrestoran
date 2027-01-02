@@ -11,6 +11,7 @@ import { saveVouchers, pushBalances } from './sadakat.js';
 import { REMOTE, applyRemote } from './uzaktan.js';
 import { cleanAllergens } from '../shared/marka/alerjen.js';
 import { pushStaff, addLeave } from './izin.js';
+import { clockFromPhone } from './mesai.js';
 import { addTask, finishFromCentral, pushTasks } from './gorev.js';
 import { syncCustomers } from './crm.js';
 
@@ -104,6 +105,7 @@ async function runCommand(db, { id, type, payload }) {
   if (type === 'task') { if (!moduleOpen(await getSettings(db), 'staff')) throw new Error('Şubede Personel modülü kapalı'); await addTask(db, { ...payload, central: true }); return; }
   if (type === 'task_done') { await finishFromCentral(db, payload); return; }
   if (type === 'task_cancel') { await db.query(`delete from tasks where id = $1 and central and status = 'open'`, [payload.id]); return; }
+  if (type === 'clock') { await clockFromPhone(db, payload); return; }
   if (type === 'leave_request') { await withTx(db, (c) => addLeave(c, payload)); return; }
   if (type === 'stock_items') {
     // Merkez boş bıraktıysa şubenin kendi kritik ve hedef seviyesi kalır.

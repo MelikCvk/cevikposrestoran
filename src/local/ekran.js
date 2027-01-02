@@ -1,6 +1,7 @@
 // Giriş istemeyen salon ekranları: /ekran/ (sipariş numaraları ve menü). Kişisel bilgi veya tutar göstermez.
 import { HttpError } from '../shared/util.js';
 import { getSettings } from './lib.js';
+import { clockQr } from './mesai.js';
 
 // Takvimde şu an geçerli kategoriler; yoksa null (bütün menü). Gece yarısını geçen satır başladığı güne aittir.
 export function activeMenu(menus, screen, now = new Date()) {
@@ -18,6 +19,7 @@ export function mountDisplay(app, db) {
       having not bool_and(i.kitchen_status = 'ready') or max(i.ready_at) > now() - interval '20 minutes' order by o.order_no`);
     res.json({ name: req.settings.restaurant_name, preparing: rows.filter((r) => !r.ready).map((r) => r.no), ready: rows.filter((r) => r.ready).sort((a, b) => b.ready_at - a.ready_at).map((r) => r.no) });
   });
+  app.get('/api/display/clock', on, async (req, res) => res.json(await clockQr(db)));
   app.get('/api/display/menu', on, async (req, res) => {
     const [categories, products] = await Promise.all([db.query('select id, name from categories order by sort, name'),
       db.query(`select id, category_id, name, description, price, unit, sold_out, (select hash from product_images where product_id = products.id) image from products where active and channel <> 'takeaway' order by name`)]);

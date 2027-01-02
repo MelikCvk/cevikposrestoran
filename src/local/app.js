@@ -1,5 +1,6 @@
 import express from 'express';
 import { mountLeaves } from './izin.js';
+import { mountClock } from './mesai.js';
 import { mountTasks, TASK_COUNT } from './gorev.js';
 import { mountVideo, videoVersion } from './medya.js';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +67,7 @@ export function createLocalApp(db, { fiscal = createFiscal(db), invoices = creat
   mountReports(app, db);
   mountExtras(app, db);
   mountLeaves(app, db);
+  mountClock(app, db);
   mountTasks(app, db);
   video.admin();
   app.get('/api/kiosk-info', (req, res) => res.json({ video: videoVersion() }));
