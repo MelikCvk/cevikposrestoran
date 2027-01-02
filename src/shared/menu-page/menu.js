@@ -8,6 +8,7 @@ const EN = {
   "Bağlantı kurulamadı": "No connection",
   "İşlem yapılamadı": "Something went wrong",
   "Şu an çevrimiçi sipariş alınamıyor.": "Online ordering is currently unavailable.",
+  "Şu an kapalıyız. Sipariş saatlerimiz": "We are closed now. Ordering hours", "Başka şube seç": "Choose another branch", "Paket siparişinde en az tutar": "Minimum delivery order",
   "Ürüne dokunarak sepete ekleyin.": "Tap an item to add it to your order.",
   " · Tükendi": " · Sold out",
   "Örn. soğansız": "e.g. no onions",
@@ -91,14 +92,14 @@ function render() {
   $('lang').lang = en ? 'tr' : 'en';
   $('gizlilik').hidden = !!menu.kiosk; $('gizlilik').textContent = t('Gizlilik ve çerezler'); // kiosk kasadan açılır, orada bu sayfa yoktur
   document.title = $('title').textContent = menu.name;
-  $('info').textContent = [menu.table, menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
+  $('info').textContent = [menu.table, menu.closed ? `${t('Şu an kapalıyız. Sipariş saatlerimiz')}: ${menu.closed}` : menu.offline ? t('Şu an çevrimiçi sipariş alınamıyor.') : menu.modes.length ? t('Ürüne dokunarak sepete ekleyin.') : ''].filter(Boolean).join(' · ');
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
   $('cats').replaceChildren(...cats.map((c, n) => h('button', { class: `renk-${(n % 7) + 1}`, onclick: () => document.getElementById(c.id).scrollIntoView({ behavior: 'smooth' }) }, nameOf(c))));
   $('main').replaceChildren(...cats.map((c, n) => h('section', { id: c.id, class: `renk-${(n % 7) + 1}` }, h('h2', {}, nameOf(c)), h('div', { class: 'liste' }, menu.products.filter((p) => p.category_id === c.id).map((p) => {
     const inner = [p.image ? h('img', { src: `${base}/images/${p.id}?v=${p.image}`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'what' }, nameOf(p), p.sold_out ? h('span', { class: 'muted' }, t(' · Tükendi')) : null, ((en && p.description_en) || p.description) ? h('span', { class: 'muted', style: 'display:block' }, (en && p.description_en) || p.description) : null, facts(p) ? h('span', { class: 'muted besin', style: 'display:block' }, facts(p)) : null), h('span', { class: 'num' }, tl(p.price)), menu.modes.length && !p.sold_out ? h('span', { class: 'ekle', 'aria-hidden': 'true' }, '+') : null];
     return menu.modes.length && !p.sold_out ? h('button', { class: `item${p.image ? ' resimli' : ''}`, onclick: () => choose(p) }, inner) : h('div', { class: `item${p.image ? ' resimli' : ''}${p.sold_out ? ' yok' : ''}` }, inner.filter(Boolean));
   })))));
-  $('extra').replaceChildren(...(slug ? [menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
+  $('extra').replaceChildren(...(slug ? [menu.firm ? h('a', { class: 'tus', href: `/s/${menu.firm}` }, t('Başka şube seç')) : null, menu.reservations ? h('button', { onclick: reserve }, t('Rezervasyon')) : null, h('button', { onclick: rate }, t('Bizi değerlendirin'))].filter(Boolean) : []));
   const n = cart.reduce((a, i) => a + i.qty, 0);
   $('cart').hidden = !n;
   $('cart').replaceChildren(h('button', { class: 'primary', onclick: checkout }, h('span', {}, `${t('Sepet')} (${n})`), h('span', { class: 'num' }, tl(total()))));
@@ -144,8 +145,8 @@ function checkout() {
     const note = h('input', { maxlength: 300 });
     const field = (label, el) => h('label', {}, label, el);
     const addressField = field(t('Adres'), address);
-    const sync = () => { const d = type() === 'delivery'; addressField.hidden = !d; address.required = d; phone.required = d; };
-    mode?.addEventListener('change', sync); sync();
+    const sync = () => { const d = type() === 'delivery'; addressField.hidden = !d; address.required = d; phone.required = d; low.hidden = !d || !(total() < (menu.min ?? 0)); };
+    const low = h('p', { class: 'error' }, `${t('Paket siparişinde en az tutar')}: ${tl(menu.min ?? 0)}`); mode?.addEventListener('change', sync); sync(); lines.addEventListener('click', sync);
     const error = h('p', { class: 'error', role: 'alert' });
     const send = h('button', { class: 'primary' }, t('Siparişi gönder'));
     return h('form', { onsubmit: async (e) => {
@@ -158,7 +159,7 @@ function checkout() {
     mode, type() === 'table' ? null : [field(t('Adınız'), name), menu.kiosk ? null : field(t('Telefon'), phone), menu.kiosk ? null : addressField], field(t('Sipariş notu'), note),
     h('p', { class: 'muted' }, type() === 'table' ? t('Sipariş, personel onaylayınca mutfağa gider.') : t('Ödeme teslimatta veya kasada yapılır. Bilgileriniz yalnızca siparişi hazırlamak için kullanılır.')),
     menu.privacy_text && type() !== 'table' ? h('details', {}, h('summary', { class: 'muted' }, t('Kişisel verilerin korunması')), h('p', { class: 'muted', style: 'white-space:pre-line' }, menu.privacy_text)) : null,
-    error, send, h('button', { type: 'button', onclick: close }, t('Menüye dön')));
+    low, error, send, h('button', { type: 'button', onclick: close }, t('Menüye dön')));
   });
 }
 function track(id) {
@@ -203,7 +204,7 @@ async function showBalance(token) {
     h('button', { class: 'primary', onclick: () => { close(); showBalance(token); } }, t('Yenile')), h('button', { onclick: close }, t('Menüye dön'))));
 }
 async function load() {
-  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); if (slug && new URLSearchParams(location.search).get('anket')) { history.replaceState(null, '', location.pathname); rate(); } const card = slug && /^#bakiye=([\w-]+)$/.exec(location.hash)?.[1]; if (card) showBalance(card); } catch (e) { $('info').textContent = e.message; }
+  try { menu = await api(`/menu${slug && tableId ? `?t=${encodeURIComponent(tableId)}` : ''}`); render(); if (slug && new URLSearchParams(location.search).get('anket')) { history.replaceState(null, '', location.pathname); rate(); } if (slug && menu.reservations && new URLSearchParams(location.search).get('rezervasyon')) { history.replaceState(null, '', location.pathname); reserve(); } const card = slug && /^#bakiye=([\w-]+)$/.exec(location.hash)?.[1]; if (card) showBalance(card); } catch (e) { $('info').textContent = e.message; }
 }
 $('lang').addEventListener('click', () => { en = !en; localStorage.setItem('dil', en ? 'en' : 'tr'); render(); });
 load();

@@ -1,0 +1,15 @@
+// Firmanın sipariş sayfası: semt veya şube adıyla arama, açık şubeler üstte.
+const main = document.getElementById('main'); const low = (s) => s.toLocaleLowerCase('tr'); const tl = (k) => (k / 100).toLocaleString('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: k % 100 ? 2 : 0 });
+function h(tag, props = {}, ...children) { const el = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v); } el.append(...children.flat(3).filter((c) => c != null && c !== false && c !== '')); return el; }
+const card = (b) => h('article', { class: b.open ? '' : 'kapali' }, h('div', { class: 'bas' }, h('h2', {}, b.name), h('span', { class: 'durum' }, b.open ? 'Sipariş alıyor' : b.closed ? 'Şu an kapalı' : b.ordering ? 'Şu an alınamıyor' : 'Menü')),
+  b.address && h('p', {}, b.address), b.ordering && b.areas && h('p', { class: 'muted' }, `Teslimat: ${b.areas}`), b.ordering && (b.hours || b.min > 0) && h('p', { class: 'muted' }, [b.hours && `Sipariş saatleri ${b.hours}`, b.min > 0 && `Pakette en az ${tl(b.min)}`].filter(Boolean).join(', ')),
+  h('div', { class: 'tus' }, h('a', { class: b.open ? 'ana' : '', href: `/m/${b.slug}` }, b.open ? 'Sipariş ver' : 'Menüye bak'), b.reservations && h('a', { href: `/m/${b.slug}?rezervasyon=1` }, 'Rezervasyon'), b.phone && h('a', { href: `tel:${b.phone.replace(/[^\d+]/g, '')}` }, 'Ara'), b.address && h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${b.name} ${b.address}`)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Yol tarifi')));
+async function load() {
+  const res = await fetch(`/api/siparis/${encodeURIComponent(location.pathname.split('/')[2] ?? '')}`).catch(() => null); const d = await res?.json().catch(() => null);
+  if (!res?.ok) { main.replaceChildren(h('p', { role: 'alert' }, d?.error ?? 'Bağlantı kurulamadı. Sayfayı yenileyin.')); return; }
+  document.title = document.getElementById('ad').textContent = d.name; document.getElementById('not').textContent = d.note || (d.branches.length > 1 ? 'Size yakın şubeyi seçin.' : '');
+  const list = d.branches.sort((a, b) => b.open - a.open || b.ordering - a.ordering || a.name.localeCompare(b.name, 'tr')); const box = h('div', { style: 'display:grid;gap:12px;grid-template-columns:minmax(0,1fr)', 'aria-live': 'polite' });
+  const draw = (q = '') => { const words = low(q).split(/\s+/).filter(Boolean); const hit = list.filter((b) => { const s = low(`${b.name} ${b.address} ${b.areas}`); return words.every((w) => s.includes(w)); }); box.replaceChildren(...(hit.length ? hit.map(card) : [h('p', { class: 'muted' }, q ? 'Aradığınız semte teslimat yazan şube yok. Şubelerimizden gelip alabilirsiniz.' : 'Henüz yayında şube yok.')])); };
+  main.replaceChildren(list.length > 3 ? h('input', { type: 'search', placeholder: 'Semt, mahalle veya şube adı', 'aria-label': 'Şube ara', oninput: (e) => draw(e.target.value) }) : '', box); draw();
+}
+load();

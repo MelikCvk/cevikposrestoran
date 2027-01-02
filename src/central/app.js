@@ -7,6 +7,7 @@ import { mountOwner, mountOwnerAdmin } from './owner.js';
 import { createSessions } from './oturum.js';
 import { mountSales } from './satis.js';
 import { mountPrivacyPage, mountLegalAdmin } from './yasal.js';
+import { mountOrderPageAdmin } from './siparis.js';
 import { leaveCompany, mountCrm, mountCrmSync } from './crm.js';
 import { mountTemplates, mountTemplateSync } from './sablon.js';
 import { mountStockAdmin } from './stok.js';
@@ -163,6 +164,7 @@ export function createCentralApp(db, { panelPassword, platforms = createPlatform
 
   app.use('/api/panel', companyScope);
   mountDemo(app, db, demo);
+  mountOrderPageAdmin(app, db);
   app.get('/api/panel/summary', async (req, res) => {
     const day = req.query.day || (await db.query(`select ${BUSINESS_DAY_SQL}::text d`)).rows[0].d;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new HttpError(400, 'Geçersiz tarih');

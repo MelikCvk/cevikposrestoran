@@ -1,5 +1,6 @@
 import express from 'express';
 import { relay } from './stok.js';
+import { mountOrderPage, WEB_CLOSED, WEB_NOW, WEB_HOURS } from './siparis.js';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../shared/util.js';
@@ -17,7 +18,8 @@ export function mountPublicApi(app, db) {
   app.get('/m/:slug', (req, res) => res.sendFile('index.html', { root: page }));
 
   const branch = async (slug) => {
-    const r = (await db.query(`select r.id, r.name, r.profile, r.last_seen_at > now() - interval '3 minutes' online, ${OPEN_MODULES} modules from restaurants r where r.slug = $1 and r.active`, [slug])).rows[0];
+    const r = (await db.query(`select r.id, r.name, r.profile, r.last_seen_at > now() - interval '3 minutes' online, ${OPEN_MODULES} modules, r.slug, r.web_address, r.web_phone, r.web_areas, r.web_min, ${WEB_HOURS} hours, ${WEB_CLOSED} closed, (select c.web_slug from companies c where c.id = r.company_id and c.web_open and c.active and r.web_listed) firm
+      from restaurants r ${WEB_NOW} where r.slug = $1 and r.active`, [slug])).rows[0];
     if (!r) throw new HttpError(404, 'Menü bulunamadı');
     // Satın alınmayan veya ödemesi geciken modül burada kapanır; sipariş durumu sorgusu açık kalır.
     const has = (k) => !r.modules || r.modules.includes(k);
@@ -25,6 +27,7 @@ export function mountPublicApi(app, db) {
     r.profile = { ...r.profile, qr_ordering: r.profile.qr_ordering && has('qr'), web_ordering: r.profile.web_ordering && has('online'), online_reservations: r.profile.online_reservations && has('online') };
     return r;
   };
+  mountOrderPage(app, db, branch);
   // takeaway: true paket ve al götür menüsü, false masa menüsü.
   const menuOf = async (id, takeaway = true) => {
     const [categories, products] = await Promise.all([
@@ -42,7 +45,7 @@ export function mountPublicApi(app, db) {
     const r = await branch(req.params.slug);
     const table = await tableOf(r.id, req.query.t);
     const modes = table ? (r.profile.qr_ordering ? ['table'] : []) : r.profile.web_ordering ? ['takeaway', 'delivery'] : [];
-    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id, !table && modes.length > 0)), reservations: r.profile.online_reservations === true && r.online, table: table?.label ?? null, modes: r.online ? modes : [], offline: !r.online && modes.length > 0 });
+    res.json({ name: r.profile.name || r.name, privacy_text: r.profile.privacy_text ?? '', ...(await menuOf(r.id, !table && modes.length > 0)), reservations: r.profile.online_reservations === true && r.online, table: table?.label ?? null, modes: r.online && (table || !r.closed) ? modes : [], offline: !r.online && modes.length > 0, closed: !table && modes.length > 0 && r.closed ? r.hours : null, min: r.web_min, firm: table ? null : r.firm });
   });
   app.get('/api/public/:slug/images/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) throw new HttpError(400, 'Geçersiz ürün');
@@ -53,8 +56,10 @@ export function mountPublicApi(app, db) {
     const o = parseIncoming(req.body);
     if (!r.online) throw new HttpError(409, 'Restoran şu an çevrimiçi sipariş alamıyor');
     if (!(o.type === 'table' ? r.profile.qr_ordering : r.profile.web_ordering)) throw new HttpError(403, 'Bu restoran buradan sipariş almıyor');
+    if (o.type !== 'table' && r.closed) throw new HttpError(409, `Sipariş saatlerimiz: ${r.hours}`);
     if (o.type === 'table' && !(await tableOf(r.id, o.table_id))) throw new HttpError(404, 'Masa bulunamadı');
     o.total = estimateTotal((await menuOf(r.id, o.type !== 'table')).products, o.items);
+    if (o.type === 'delivery' && o.total < r.web_min) throw new HttpError(409, `Paket siparişi en az ${(r.web_min / 100).toLocaleString('tr-TR')} TL olmalı`);
     // Sahte sipariş yığılmasın: masa veya telefon başına en fazla 3 bekleyen sipariş.
     const waiting = await db.query(`select count(*)::int n from web_orders where restaurant_id = $1 and status = 'pending' and created_at > now() - interval '30 minutes'
       and ($2::uuid is not null and table_id = $2 or $2::uuid is null and payload->>'phone' = $3)`, [r.id, o.table_id, o.phone]);
